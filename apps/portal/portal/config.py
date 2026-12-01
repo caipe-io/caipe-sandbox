@@ -74,6 +74,7 @@ class Settings:
     caipe_verification_key: str = field(default="", repr=False)
     terminal_url: str = ""
     mcp_policy: str = '{"enabled":false}'
+    a2a_policy: str = '{"enabled":false}'
     pod_uid: str = ""
     pod_ip: str = ""
     base_path: str = "/agent-sandbox-portal"
@@ -181,6 +182,9 @@ class Settings:
         from .mcp.auth import MCPPolicy
 
         MCPPolicy.model_validate_json(settings.mcp_policy).validate_settings(settings)
+        from .a2a import A2APolicy
+
+        A2APolicy.model_validate_json(settings.a2a_policy).validate_settings(settings)
         return settings
 
 

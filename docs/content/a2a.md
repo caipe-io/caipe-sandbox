@@ -1,0 +1,46 @@
+---
+title: A2A relay
+---
+
+The portal can relay a signed A2A JSON-RPC `SendMessage` request to a named
+listener inside a running sandbox. The relay uses the existing verified
+sandbox execution target for both runtime backends. The configured listener
+port is reached over loopback from inside the sandbox.
+
+## Configure the relay
+
+Set the issuer, JWKS endpoint and resource audience for access tokens, then
+enable the relay for specific sandbox profiles and listener ports. For example:
+
+```yaml
+a2a:
+  enabled: true
+  resource_url: https://sandbox.example.org/agent-sandbox-portal/api/a2a
+  issuer: https://identity.example.org/realms/sandbox
+  jwks_url: https://identity.example.org/realms/sandbox/protocol/openid-connect/certs
+  allowed_profiles: [engineering-a2a]
+  listeners:
+    claude-code: 37101
+    codex: 37102
+```
+
+Use the `sandbox:a2a` scope and the exact `resource_url` as the token audience.
+Each request is authorized against the immutable sandbox ID and the sandbox's
+owner. The profile must appear in `allowed_profiles`, and the target must be
+running. Use an image with Python 3 and listeners bound to the configured
+loopback ports. Configure the listener's own DID verification and admission
+policy inside the sandbox.
+
+The endpoint accepts `POST <resource_url>/<sandbox-id>/<listener>` with
+`Content-Type: application/json` and a bearer access token. The relay sends the
+request bytes intact and keeps the bearer token at the portal boundary. The
+listener returns the JSON-RPC response over the same connection. This endpoint
+covers unary delegation. Streaming subscriptions use a separate transport.
+
+## Verify
+
+Send a signed `SendMessage` request with a valid token as the selected sandbox
+owner and check the matching JSON-RPC response. Repeat with a token for the MCP
+audience and expect HTTP 401. Repeat with a valid A2A token from another user
+and expect HTTP 404. Send an untrusted DID through the authorized route and
+check the listener's admission response.

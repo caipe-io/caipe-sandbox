@@ -788,6 +788,73 @@
         }
       }
     },
+    "a2a": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "resource_url": {
+          "default": "",
+          "title": "Resource Url",
+          "type": "string"
+        },
+        "issuer": {
+          "default": "",
+          "title": "Issuer",
+          "type": "string"
+        },
+        "jwks_url": {
+          "default": "",
+          "title": "Jwks Url",
+          "type": "string"
+        },
+        "algorithms": {
+          "default": [
+            "RS256"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Algorithms",
+          "type": "array"
+        },
+        "identity": {
+          "$ref": "#/definitions/OIDCPolicy"
+        },
+        "allowed_profiles": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Profiles",
+          "type": "array"
+        },
+        "listeners": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Listeners",
+          "type": "object"
+        },
+        "timeout_seconds": {
+          "default": 120,
+          "maximum": 300,
+          "minimum": 1,
+          "title": "Timeout Seconds",
+          "type": "integer"
+        },
+        "max_inflight": {
+          "default": 8,
+          "maximum": 32,
+          "minimum": 1,
+          "title": "Max Inflight",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "mcp": {
       "additionalProperties": false,
       "properties": {

@@ -140,11 +140,15 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
     placement = namespace_config(settings)
     drain = Drain(settings.drain_file)
     telemetry = Tracing()
+    from .a2a import A2APolicy, A2ARelay
     from .mcp.auth import MCPPolicy
 
     mcp_policy = MCPPolicy.model_validate_json(settings.mcp_policy)
     mcp_policy.validate_settings(settings)
     mcp_service = None
+    a2a_policy = A2APolicy.model_validate_json(settings.a2a_policy)
+    a2a_policy.validate_settings(settings)
+    a2a_relay = A2ARelay(a2a_policy) if a2a_policy.enabled else None
 
     def public_mcp():
         return {
@@ -279,6 +283,8 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
             finally:
                 if mcp_service:
                     await mcp_service.close()
+                if a2a_relay:
+                    await a2a_relay.close()
                 reconciliation_stop.set()
                 for task in tasks:
                     task.cancel()
@@ -300,6 +306,8 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
 
         mcp_service = MCPService(settings, app, drain)
     app.state.mcp = mcp_service
+    if a2a_relay:
+        app.post(prefix + "/api/a2a/{sandbox_id}/{listener}")(a2a_relay.delegate)
     if auth.oidc:
         app.add_middleware(
             SessionMiddleware,

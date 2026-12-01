@@ -56,6 +56,7 @@ module.exports = {
             "mcp-claude-app",
           ],
         },
+        "a2a",
         "contributing",
       ],
     },
