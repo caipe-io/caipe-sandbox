@@ -6,6 +6,8 @@
 !sandbox-images/**
 !charts/
 !charts/**
+!scripts/
+!scripts/a2a_delegate.py
 apps/portal/node_modules/
 apps/portal/.venv/
 apps/portal/*.egg-info/
