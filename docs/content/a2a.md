@@ -37,6 +37,26 @@ request bytes intact and keeps the bearer token at the portal boundary. The
 listener returns the JSON-RPC response over the same connection. This endpoint
 covers unary delegation. Streaming subscriptions use a separate transport.
 
+## Delegate from AgentBridge
+
+For a client without an Authorization header option, use
+`scripts/a2a_delegate.py` from a checkout. Supply a current access token for
+the relay in `CAIPE_A2A_ACCESS_TOKEN`. Use the listener's destination DID and
+the name of your enrolled laptop signing identity.
+
+```sh
+python3 scripts/a2a_delegate.py \
+  --relay-url "$SANDBOX_A2A_RELAY_URL" \
+  --agent-id "$LAPTOP_AGENT_ID" \
+  --to "$SANDBOX_LISTENER_DID" \
+  'Reply with a short message confirming the sandbox is reachable.'
+```
+
+The helper starts a temporary loopback endpoint for the AgentBridge process
+and attaches the token to requests sent to the configured HTTPS relay. The
+token stays in the helper. AgentBridge signs the request with its existing
+local key. The helper closes the loopback endpoint when delegation exits.
+
 ## Verify
 
 Send a signed `SendMessage` request with a valid token as the selected sandbox
