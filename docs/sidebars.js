@@ -39,6 +39,7 @@ module.exports = {
             "authentication-keycloak",
             "authentication-okta",
             "mcp-authentication",
+            "authentication-keycloak-agentbridge",
           ],
         },
         "packaging",

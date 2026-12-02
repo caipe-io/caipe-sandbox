@@ -1,6 +1,6 @@
 ---
 title: Keycloak
-description: Configure Keycloak SSO and optional Sandbox MCP authorization.
+description: Configure Keycloak SSO and optional Sandbox MCP and AgentBridge authorization.
 ---
 
 Use an existing operator-managed Keycloak realm. Keycloak is not required to run with CAIPE;
@@ -82,3 +82,8 @@ Use the helper's `--configure-dcr` option only for an existing DCR deployment.
 Keep the same canonical owner email across browser and MCP identities. Finish the
 [portal checks](authentication.md#4-verify-before-admitting-users) and
 [MCP checks](mcp-authentication.md#verify-the-connection) independently.
+
+## Set up AgentBridge
+
+Use the [AgentBridge Keycloak setup](authentication-keycloak-agentbridge.md) to issue
+SHADI credentials and configure access tokens for the Sandbox A2A relay.

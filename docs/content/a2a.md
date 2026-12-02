@@ -9,6 +9,8 @@ port is reached over loopback from inside the sandbox.
 
 ## Configure the relay
 
+If Keycloak is your issuer, follow the [AgentBridge Keycloak setup](authentication-keycloak-agentbridge.md).
+
 Set the issuer, JWKS endpoint and resource audience for access tokens, then
 enable the relay for specific sandbox profiles and listener ports. For example:
 

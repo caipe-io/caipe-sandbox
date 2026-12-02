@@ -173,6 +173,17 @@ export const groups = [
     "Applied after portal rollout; existing cookies and sessions may need renewal. Store actual secrets in a Secret, not values or profiles.",
   ),
   group(
+    "platform-a2a",
+    "deployment",
+    "A2A relay",
+    /^a2a\./,
+    "Platform operator",
+    ["helm", "portal"],
+    "The portal verifies the access token, sandbox ownership, profile, and listener selection before forwarding the signed request.",
+    "Deployment-managed. Configure AgentBridge credential admission in each listener.",
+    "Applied after portal rollout.",
+  ),
+  group(
     "platform-db",
     "deployment",
     "Metadata database",
@@ -307,6 +318,29 @@ export const groups = [
 ];
 
 const notes = {
+  "a2a.enabled":
+    "Enable the OAuth-protected A2A relay for approved profiles and listeners.",
+  "a2a.resource_url":
+    "Public relay base URL and exact OAuth access-token audience. Its path must match settings.basePath plus /api/a2a.",
+  "a2a.issuer": "Expected issuer of the OAuth access token.",
+  "a2a.jwks_url": "URL of the OAuth issuer's public JWT verification keys.",
+  "a2a.algorithms": "Allowed asymmetric access-token signature algorithms.",
+  "a2a.allowed_profiles": "Sandbox profile IDs eligible for A2A delegation.",
+  "a2a.listeners":
+    "Map of listener names to loopback ports inside the sandbox, from 1024 through 65535.",
+  "a2a.timeout_seconds": "Deadline in seconds for the sandbox listener relay.",
+  "a2a.max_inflight": "Maximum concurrent relay operations per portal replica.",
+  "a2a.identity.issuer": "Use a2a.issuer to select the access-token issuer.",
+  "a2a.identity.client_id":
+    "Register the OAuth client at the issuer. The relay uses the resource audience for token validation.",
+  "a2a.identity.scopes":
+    "Request sandbox:a2a through your OAuth client. The relay checks this scope in the access token.",
+  "a2a.identity.use_userinfo":
+    "Include identity claims directly in the access token for the relay.",
+  "a2a.identity.session_seconds":
+    "The OAuth access token's expiry controls relay authorization.",
+  "a2a.identity.default_role":
+    "Fallback role for eligible callers. Delegation requires the user role and sandbox ownership.",
   "record.mcp.enabled":
     "Owner/admin opt-in for MCP access, disabled initially. Existing sharing, role and shell permissions still apply; this is not a native Pod field.",
   "mcp.enabled":
@@ -635,6 +669,7 @@ const envValues = {
   AUTH_MODE: "auth.mode",
   ADMIN_EMAILS: "auth.adminEmails",
   OIDC_POLICY: "auth.oidc",
+  A2A_POLICY: "JSON A2A relay policy from the chart's a2a values",
   CAIPE_POLICY: "auth.caipe (issuer, app_id, default_role and session_seconds)",
   CAIPE_VERIFICATION_KEY:
     "Secret reference: auth.caipe.existingSecret / auth.caipe.verificationKeyKey",
@@ -780,6 +815,8 @@ export function describe(entry, scope) {
     return undefined;
   }
   if (notes[path]) return notes[path];
+  if (path.startsWith("a2a.identity."))
+    return notes[path.replace("a2a.identity.", "auth.oidc.")];
   if (path.startsWith("mcp.identity."))
     return "Verified JWT email/group mapping and admission policy, using the same identity rules as browser OIDC. Match browser ownership identities; this does not grant access to another user's sandbox.";
   if (scope === "profile" && path.startsWith("ui.resources.")) {
