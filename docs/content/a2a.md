@@ -41,18 +41,24 @@ covers unary delegation. Streaming subscriptions use a separate transport.
 
 ## Delegate from AgentBridge
 
-For a client without an Authorization header option, use
-`scripts/a2a_delegate.py` from a checkout. Supply a current access token for
-the relay in `CAIPE_A2A_ACCESS_TOKEN`. Use the listener's destination DID and
-the name of your enrolled laptop signing identity.
+Use `scripts/a2a_delegate.py` from a checkout. With an approved OAuth device
+client, give the helper the issuer URL and client ID, then approve the printed
+code in your browser. The helper uses the resulting A2A access token for this
+invocation. Use the listener's destination DID and the name of your enrolled
+laptop signing identity.
 
 ```sh
 python3 scripts/a2a_delegate.py \
   --relay-url "$SANDBOX_A2A_RELAY_URL" \
+  --issuer "$SANDBOX_A2A_ISSUER" \
+  --client-id "$SANDBOX_A2A_CLIENT_ID" \
   --agent-id "$LAPTOP_AGENT_ID" \
   --to "$SANDBOX_LISTENER_DID" \
   'Reply with a short message confirming the sandbox is reachable.'
 ```
+
+If you already have a current relay access token, supply it in
+`CAIPE_A2A_ACCESS_TOKEN` and omit `--issuer` and `--client-id`.
 
 The helper starts a temporary loopback endpoint for the AgentBridge process
 and attaches the token to requests sent to the configured HTTPS relay. The

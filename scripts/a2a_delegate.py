@@ -3,17 +3,20 @@
 import argparse
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 import os
 import secrets
 import subprocess
 import sys
 from threading import Thread
-from urllib.parse import SplitResult, urlsplit
+import time
+from urllib.parse import SplitResult, urlencode, urlsplit
 
 
 TOKEN_ENV = "CAIPE_A2A_ACCESS_TOKEN"
 REQUEST_LIMIT = 256 * 1024
 RESPONSE_LIMIT = 2 * 1024 * 1024
+DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 
 
 def relay_url(value: str) -> SplitResult:
@@ -35,6 +38,68 @@ def relay_url(value: str) -> SplitResult:
     except ValueError:
         raise argparse.ArgumentTypeError("Invalid sandbox relay port") from None
     return url
+
+
+def issuer_endpoint(issuer: SplitResult, value: str) -> SplitResult:
+    endpoint = relay_url(value)
+    if (endpoint.hostname, endpoint.port or 443) != (issuer.hostname, issuer.port or 443):
+        raise ValueError("The identity provider advertised an endpoint on a different origin")
+    return endpoint
+
+
+def oauth_json(url: SplitResult, form: dict[str, str] | None = None) -> dict:
+    connection = http.client.HTTPSConnection(url.hostname, url.port, timeout=15)
+    try:
+        headers = {"Accept": "application/json"}
+        if form is None:
+            connection.request("GET", url.path, headers=headers)
+        else:
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+            connection.request("POST", url.path, urlencode(form), headers)
+        response = connection.getresponse()
+        if 300 <= response.status < 400:
+            raise ValueError("The identity provider returned a redirect")
+        body = response.read(65537)
+        if len(body) > 65536:
+            raise ValueError("The identity provider response exceeded its limit")
+        result = json.loads(body)
+        if not isinstance(result, dict) or (response.status >= 400 and not result.get("error")):
+            raise ValueError("The identity provider returned an invalid response")
+        return result
+    finally:
+        connection.close()
+
+
+def device_access_token(issuer: SplitResult, client_id: str) -> str:
+    issuer_url = issuer.geturl().rstrip("/")
+    metadata = oauth_json(relay_url(issuer_url + "/.well-known/openid-configuration"))
+    if metadata.get("issuer") != issuer_url:
+        raise ValueError("The discovery document does not match the requested issuer")
+    device_url = issuer_endpoint(issuer, metadata["device_authorization_endpoint"])
+    token_url = issuer_endpoint(issuer, metadata["token_endpoint"])
+    device = oauth_json(device_url, {"client_id": client_id, "scope": "openid sandbox:a2a"})
+    verification_uri = issuer_endpoint(issuer, device["verification_uri"]).geturl()
+    user_code = device["user_code"]
+    if not isinstance(user_code, str) or not user_code.isprintable() or not user_code.isascii():
+        raise ValueError("The identity provider returned an invalid device user code")
+    deadline = time.monotonic() + min(int(device["expires_in"]), 900)
+    interval = max(1, int(device.get("interval", 5)))
+    print(f"Open {verification_uri} and enter {user_code} to authorize Sandbox A2A access.", file=sys.stderr)
+    while time.monotonic() + interval < deadline:
+        time.sleep(interval)
+        token = oauth_json(token_url, {
+            "grant_type": DEVICE_GRANT, "device_code": device["device_code"], "client_id": client_id,
+        })
+        error = token.get("error")
+        if error == "authorization_pending":
+            continue
+        if error == "slow_down":
+            interval += 5
+            continue
+        if error or str(token.get("token_type", "")).lower() != "bearer":
+            raise ValueError("The identity provider did not grant Sandbox A2A access")
+        return token["access_token"]
+    raise ValueError("The device authorization expired before it was approved")
 
 
 def post(url: SplitResult, token: str, body: bytes, timeout: int) -> tuple[int, bytes]:
@@ -112,15 +177,24 @@ def delegate(url: SplitResult, token: str, agent_id: str, peer_did: str, prompt:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--relay-url", required=True, type=relay_url)
+    parser.add_argument("--issuer", type=relay_url, help="HTTPS OIDC issuer for browser device approval")
+    parser.add_argument("--client-id", help="OAuth device client registered for the Sandbox A2A scope")
     parser.add_argument("--agent-id", required=True, help="The local SHADI signing identity")
     parser.add_argument("--to", required=True, help="The sandbox listener DID")
     parser.add_argument("prompt")
     args = parser.parse_args()
-    token = os.environ.get(TOKEN_ENV, "")
-    if not token or len(token) > 16384 or not token.isascii() or any(character.isspace() for character in token):
-        parser.error(f"Set {TOKEN_ENV} to a current CAIPE A2A access token")
     if not args.to.startswith("did:key:"):
         parser.error("--to must be the sandbox listener's did:key")
+    token = os.environ.get(TOKEN_ENV, "")
+    if bool(args.issuer) != bool(args.client_id) or (token and args.issuer):
+        parser.error(f"Provide --issuer and --client-id together, or use {TOKEN_ENV}")
+    if args.issuer:
+        try:
+            token = device_access_token(args.issuer, args.client_id)
+        except (ValueError, KeyError, TypeError, argparse.ArgumentTypeError, OSError, http.client.HTTPException):
+            parser.exit(1, "Could not get a Sandbox A2A access token from the configured issuer\n")
+    if not isinstance(token, str) or not token or len(token) > 16384 or not token.isascii() or any(character.isspace() for character in token):
+        parser.error(f"Provide --issuer and --client-id or set {TOKEN_ENV} to a current CAIPE A2A access token")
     try:
         return delegate(args.relay_url, token, args.agent_id, args.to, args.prompt, timeout=310)
     except FileNotFoundError:

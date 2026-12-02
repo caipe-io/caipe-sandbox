@@ -60,14 +60,17 @@ and the [SHADI device enrollment implementation](https://github.com/agntcy/shadi
 1. Create a separate **OpenID Connect** client scope named `sandbox:a2a`. Enable **Include in token
    scope** and add an **Audience** mapper. Set **Included Custom Audience** to the exact
    `a2a.resource_url` and include it in the access token.
-2. Attach the scope as **Optional** on the approved OAuth client that obtains the user's relay
-   token. Request `sandbox:a2a` through that client's user sign-in flow. The JWT access token
+2. Create a dedicated public OIDC client for the laptop, for example `sandbox-a2a-cli`.
+   Enable **OAuth 2.0 Device Authorization Grant** and disable standard flow, direct access
+   grants, service accounts, and **Full scope allowed**. Attach `sandbox:a2a` as an
+   **Optional** scope on this client. Configure user consent for the A2A permission.
+   The helper requests `openid sandbox:a2a` through this device sign-in flow. The JWT access token
    must carry the realm issuer, `sub`, `iat`, `exp`, and the same canonical email that owns the
    sandbox. Map `email_verified` from the account's actual verification status if required by
    `a2a.identity`, and emit a string-array group claim when enforcing group admission.
 3. Set `a2a.issuer` to the realm URL and `a2a.jwks_url` to the realm's `jwks_uri` from OIDC discovery.
-   Match `a2a.algorithms` to the realm's access-token signing algorithm. Supply a current relay
-   token to the [laptop delegation helper](a2a.md#delegate-from-agentbridge).
+   Match `a2a.algorithms` to the realm's access-token signing algorithm. Pass the issuer URL
+   and this device client ID to the [laptop delegation helper](a2a.md#delegate-from-agentbridge).
 
 ## Verify enrollment and delegation
 

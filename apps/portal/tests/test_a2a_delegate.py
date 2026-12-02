@@ -6,6 +6,7 @@ import importlib.util
 import io
 from pathlib import Path
 import subprocess
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
@@ -27,6 +28,48 @@ RESPONSE = b'{"jsonrpc":"2.0","id":7,"result":{}}'
 def test_relay_requires_https_and_a_credential_free_url(value):
     with pytest.raises(argparse.ArgumentTypeError):
         adapter.relay_url(value)
+
+
+def test_device_flow_requests_only_the_a2a_scope_and_honors_slow_down(monkeypatch, capsys):
+    issuer = adapter.relay_url("https://identity.example.org/realms/sandbox")
+    delays = []
+    requests = []
+    responses = iter([
+        {"issuer": issuer.geturl(), "device_authorization_endpoint": "https://identity.example.org/device",
+         "token_endpoint": "https://identity.example.org/token"},
+        {"verification_uri": "https://identity.example.org/approve", "user_code": "EXAMPLE",
+         "device_code": "private-device-code", "expires_in": 90, "interval": 5},
+        {"error": "authorization_pending"}, {"error": "slow_down"},
+        {"access_token": "private-token", "token_type": "Bearer"},
+    ])
+
+    def request(url, form=None):
+        requests.append((url.geturl(), form))
+        return next(responses)
+
+    monkeypatch.setattr(adapter, "oauth_json", request)
+    monkeypatch.setattr(adapter, "time", SimpleNamespace(monotonic=lambda: sum(delays), sleep=delays.append))
+    assert adapter.device_access_token(issuer, "sandbox-cli") == "private-token"
+    assert delays == [5, 5, 10]
+    assert requests[1] == ("https://identity.example.org/device", {"client_id": "sandbox-cli", "scope": "openid sandbox:a2a"})
+    assert requests[2:] == [("https://identity.example.org/token", {
+        "client_id": "sandbox-cli", "device_code": "private-device-code", "grant_type": adapter.DEVICE_GRANT,
+    })] * 3
+    output = capsys.readouterr().err
+    assert "https://identity.example.org/approve" in output and "EXAMPLE" in output
+    assert "private-device-code" not in output and "private-token" not in output
+
+
+def test_device_flow_rejects_an_endpoint_on_a_different_origin(monkeypatch):
+    issuer = adapter.relay_url("https://identity.example.org/realms/sandbox")
+
+    def discovery(url, form=None):
+        assert form is None
+        return {"issuer": issuer.geturl(), "device_authorization_endpoint": "https://elsewhere.example.org/device"}
+
+    monkeypatch.setattr(adapter, "oauth_json", discovery)
+    with pytest.raises(ValueError, match="different origin"):
+        adapter.device_access_token(issuer, "sandbox-cli")
 
 
 def test_loopback_passes_signed_bytes_and_keeps_token_out_of_child(monkeypatch):
