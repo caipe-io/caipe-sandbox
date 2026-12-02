@@ -39,6 +39,28 @@ request bytes intact and keeps the bearer token at the portal boundary. The
 listener returns the JSON-RPC response over the same connection. This endpoint
 covers unary delegation. Streaming subscriptions use a separate transport.
 
+## Start AgentBridge listeners inside the sandbox
+
+Sign in to Claude Code and Codex inside the sandbox. Configure the listeners'
+SHADI signing identities inside that sandbox and use a credential admission
+policy that trusts the issuer and checks the caller's expected claims.
+
+AgentBridge v0.4.0 requires `shadictl` to enforce network isolation for A2A
+listeners. Linux guests need Landlock TCP controls. Start each listener on its
+configured loopback port and allow the model API connections required by its
+tool through both SHADI and the sandbox's network policy. For example, with
+those model connections configured in the SHADI policy:
+
+```sh
+shadictl --policy "$SHADI_NETWORK_POLICY" --net-block --net-allow 127.0.0.1:37101 -- \
+  agentbridge register --tool claude-code --name sandbox-claude \
+  --a2a-binding jsonrpc --a2a-listen 127.0.0.1:37101 \
+  --admission-policy "$SHADI_ADMISSION_POLICY"
+```
+
+For Codex, use `--tool codex --name sandbox-codex` and allow and listen on
+port `37102`. Share each listener's public DID with the user for delegation.
+
 ## Delegate from AgentBridge
 
 Use `scripts/a2a_delegate.py` from a checkout. With an approved OAuth device
