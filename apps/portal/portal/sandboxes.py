@@ -1209,6 +1209,16 @@ class Store:
             )
         return self.integrations.execution(sandbox)
 
+    def a2a_execution(self, sandbox_id, actor, allowed_profiles):
+        record = self._record(sandbox_id, owner=actor)
+        if (record.profile_snapshot or {}).get("id") not in allowed_profiles:
+            raise HTTPException(404, "Sandbox A2A listener not found")
+        sandbox = self.check_access(self._observe(record))
+        self._native(sandbox)
+        if record.operation or record.requested_mode != "running":
+            raise HTTPException(409, "Sandbox A2A listener is unavailable")
+        return self.integrations.execution(sandbox)
+
     def mcp_sandbox(self, sandbox_id, actor, *, shell=False):
         record = self._record(str(uuid.UUID(str(sandbox_id))))
         sandbox = self.shared_get(str(record.id), actor, record.owner, shell=shell)

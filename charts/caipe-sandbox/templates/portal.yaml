@@ -130,6 +130,8 @@ spec:
                   fieldPath: status.podIP
             - name: PORTAL_MCP_POLICY
               value: {{ .Values.mcp | toJson | quote }}
+            - name: PORTAL_A2A_POLICY
+              value: {{ .Values.a2a | toJson | quote }}
             - name: OTEL_RESOURCE_ATTRIBUTES
               value: {{ printf "helm.chart.version=%s,container.image.id=%s@%s,k8s.namespace.name=%s,k8s.pod.uid=$(PORTAL_POD_UID),service.instance.id=$(PORTAL_POD_UID)" .Chart.Version .Values.image.repository .Values.image.digest .Release.Namespace | quote }}
             {{- if .Values.observability.tracing.endpoint }}

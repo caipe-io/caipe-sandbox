@@ -654,6 +654,107 @@
       "pattern": "^[a-z][a-z0-9-]{0,39}$"
     },
     {
+      "path": "a2a.enabled",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "path": "a2a.resource_url",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "path": "a2a.issuer",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "path": "a2a.jwks_url",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "path": "a2a.algorithms",
+      "type": "array",
+      "default": [
+        "RS256"
+      ]
+    },
+    {
+      "path": "a2a.allowed_profiles",
+      "type": "array",
+      "default": []
+    },
+    {
+      "path": "a2a.listeners",
+      "type": "object",
+      "default": {}
+    },
+    {
+      "path": "a2a.timeout_seconds",
+      "type": "integer",
+      "default": 120,
+      "minimum": 1,
+      "maximum": 300
+    },
+    {
+      "path": "a2a.max_inflight",
+      "type": "integer",
+      "default": 8,
+      "minimum": 1,
+      "maximum": 32
+    },
+    {
+      "path": "a2a.identity.issuer",
+      "type": "string"
+    },
+    {
+      "path": "a2a.identity.client_id",
+      "type": "string"
+    },
+    {
+      "path": "a2a.identity.scopes",
+      "type": "string"
+    },
+    {
+      "path": "a2a.identity.email_claim",
+      "type": "string"
+    },
+    {
+      "path": "a2a.identity.groups_claim",
+      "type": "string"
+    },
+    {
+      "path": "a2a.identity.require_verified_email",
+      "type": "boolean"
+    },
+    {
+      "path": "a2a.identity.use_userinfo",
+      "type": "boolean"
+    },
+    {
+      "path": "a2a.identity.allowed_email_domains",
+      "type": "array"
+    },
+    {
+      "path": "a2a.identity.allowed_groups",
+      "type": "array"
+    },
+    {
+      "path": "a2a.identity.role_groups",
+      "type": "object"
+    },
+    {
+      "path": "a2a.identity.default_role",
+      "type": "string"
+    },
+    {
+      "path": "a2a.identity.session_seconds",
+      "type": "integer",
+      "minimum": 60,
+      "maximum": 86400
+    },
+    {
       "path": "mcp.enabled",
       "type": "boolean",
       "default": false
@@ -1458,6 +1559,11 @@
     },
     {
       "path": "PORTAL_MCP_POLICY",
+      "type": "str",
+      "default": "{\"enabled\":false}"
+    },
+    {
+      "path": "PORTAL_A2A_POLICY",
       "type": "str",
       "default": "{\"enabled\":false}"
     },

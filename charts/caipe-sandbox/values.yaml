@@ -131,6 +131,17 @@ profiles:
           memory: 4Gi
         storage: 50Gi
 defaultProfile: engineering
+# Unary A2A can be enabled for an explicit set of sandbox profiles and listener ports.
+a2a:
+  enabled: false
+  resource_url: ""
+  issuer: ""
+  jwks_url: ""
+  algorithms: [RS256]
+  allowed_profiles: []
+  listeners: {}
+  timeout_seconds: 120
+  max_inflight: 8
 # Independent OAuth resource server. Existing and new VMs remain opted out until their owner enables MCP.
 mcp:
   enabled: false

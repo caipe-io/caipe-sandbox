@@ -31,6 +31,7 @@ COPY apps/portal/tests/ ./tests/
 COPY sandbox-images/common-tools/ /repo/sandbox-images/common-tools/
 COPY apps/portal/examples/ ./examples/
 COPY charts/ /repo/charts/
+COPY scripts/a2a_delegate.py /repo/scripts/a2a_delegate.py
 COPY --from=browser /app/portal/static/ ./portal/static/
 RUN uv sync --locked --extra test --group build --no-install-project --no-editable --no-build \
  && /opt/test-venv/bin/python -m pytest -q \
