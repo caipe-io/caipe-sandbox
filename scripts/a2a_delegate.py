@@ -74,6 +74,21 @@ def oauth_json(url: SplitResult, form: dict[str, str] | None = None) -> dict:
         connection.close()
 
 
+def show_device_approval(verification_uri: str, user_code: str) -> None:
+    terminal_path = "CONOUT$" if os.name == "nt" else "/dev/tty"
+    try:
+        terminal = os.open(terminal_path, os.O_WRONLY)
+        try:
+            if not os.isatty(terminal):
+                raise DeviceTerminalUnavailable
+            prompt = f"Open {verification_uri} and enter {user_code} to authorize Sandbox A2A access.\n"
+            os.write(terminal, prompt.encode("utf-8"))
+        finally:
+            os.close(terminal)
+    except OSError as exc:
+        raise DeviceTerminalUnavailable from exc
+
+
 def device_access_token(issuer: SplitResult, client_id: str) -> str:
     issuer_url = issuer.geturl().rstrip("/")
     metadata = oauth_json(relay_url(issuer_url + "/.well-known/openid-configuration"))
@@ -88,13 +103,7 @@ def device_access_token(issuer: SplitResult, client_id: str) -> str:
         raise ValueError("The identity provider returned an invalid device user code")
     deadline = time.monotonic() + min(int(device["expires_in"]), 900)
     interval = max(1, int(device.get("interval", 5)))
-    terminal_path = "CONOUT$" if os.name == "nt" else "/dev/tty"
-    try:
-        # Send the one-time approval code directly to the terminal, outside redirected logs.
-        with open(terminal_path, "w", encoding="utf-8") as terminal:
-            terminal.write(f"Open {verification_uri} and enter {user_code} to authorize Sandbox A2A access.\n")
-    except OSError as exc:
-        raise DeviceTerminalUnavailable from exc
+    show_device_approval(verification_uri, user_code)
     while time.monotonic() + interval < deadline:
         time.sleep(interval)
         token = oauth_json(token_url, {
