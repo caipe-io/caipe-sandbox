@@ -63,11 +63,11 @@ port `37102`. Share each listener's public DID with the user for delegation.
 
 ## Delegate from AgentBridge
 
-Use `scripts/a2a_delegate.py` from a checkout. With an approved OAuth device
-client, give the helper the issuer URL and client ID, then approve the printed
-code in your browser. The helper uses the resulting A2A access token for this
-invocation. Use the listener's destination DID and the name of your enrolled
-laptop signing identity.
+Run `scripts/a2a_delegate.py` from a checkout in an interactive terminal. With
+an approved OAuth device client, give the helper the issuer URL and client ID,
+then enter the terminal's approval code in your browser. The helper uses the
+resulting A2A access token for this invocation. Use the listener's destination
+DID and the name of your enrolled laptop signing identity.
 
 ```sh
 python3 scripts/a2a_delegate.py \

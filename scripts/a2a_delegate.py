@@ -19,6 +19,10 @@ RESPONSE_LIMIT = 2 * 1024 * 1024
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 
 
+class DeviceTerminalUnavailable(RuntimeError):
+    pass
+
+
 def relay_url(value: str) -> SplitResult:
     url = urlsplit(value)
     if (
@@ -84,7 +88,13 @@ def device_access_token(issuer: SplitResult, client_id: str) -> str:
         raise ValueError("The identity provider returned an invalid device user code")
     deadline = time.monotonic() + min(int(device["expires_in"]), 900)
     interval = max(1, int(device.get("interval", 5)))
-    print(f"Open {verification_uri} and enter {user_code} to authorize Sandbox A2A access.", file=sys.stderr)
+    terminal_path = "CONOUT$" if os.name == "nt" else "/dev/tty"
+    try:
+        # Send the one-time approval code directly to the terminal, outside redirected logs.
+        with open(terminal_path, "w", encoding="utf-8") as terminal:
+            terminal.write(f"Open {verification_uri} and enter {user_code} to authorize Sandbox A2A access.\n")
+    except OSError as exc:
+        raise DeviceTerminalUnavailable from exc
     while time.monotonic() + interval < deadline:
         time.sleep(interval)
         token = oauth_json(token_url, {
@@ -191,6 +201,8 @@ def main() -> int:
     if args.issuer:
         try:
             token = device_access_token(args.issuer, args.client_id)
+        except DeviceTerminalUnavailable:
+            parser.exit(1, f"Run device approval in an interactive terminal or provide {TOKEN_ENV}.\n")
         except (ValueError, KeyError, TypeError, argparse.ArgumentTypeError, OSError, http.client.HTTPException):
             parser.exit(1, "Could not get a Sandbox A2A access token from the configured issuer\n")
     if not isinstance(token, str) or not token or len(token) > 16384 or not token.isascii() or any(character.isspace() for character in token):

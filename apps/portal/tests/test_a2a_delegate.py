@@ -1,6 +1,7 @@
 """Exercise the stock AgentBridge adapter's token and request boundaries."""
 
 import argparse
+from contextlib import nullcontext
 import http.client
 import importlib.util
 import io
@@ -47,6 +48,14 @@ def test_device_flow_requests_only_the_a2a_scope_and_honors_slow_down(monkeypatc
         requests.append((url.geturl(), form))
         return next(responses)
 
+    terminal = io.StringIO()
+
+    def open_terminal(path, mode, *, encoding):
+        assert path == ("CONOUT$" if adapter.os.name == "nt" else "/dev/tty")
+        assert (mode, encoding) == ("w", "utf-8")
+        return nullcontext(terminal)
+
+    monkeypatch.setattr(adapter, "open", open_terminal, raising=False)
     monkeypatch.setattr(adapter, "oauth_json", request)
     monkeypatch.setattr(adapter, "time", SimpleNamespace(monotonic=lambda: sum(delays), sleep=delays.append))
     assert adapter.device_access_token(issuer, "sandbox-cli") == "private-token"
@@ -55,9 +64,11 @@ def test_device_flow_requests_only_the_a2a_scope_and_honors_slow_down(monkeypatc
     assert requests[2:] == [("https://identity.example.org/token", {
         "client_id": "sandbox-cli", "device_code": "private-device-code", "grant_type": adapter.DEVICE_GRANT,
     })] * 3
-    output = capsys.readouterr().err
+    output = terminal.getvalue()
     assert "https://identity.example.org/approve" in output and "EXAMPLE" in output
     assert "private-device-code" not in output and "private-token" not in output
+    captured = capsys.readouterr()
+    assert captured.out == captured.err == ""
 
 
 def test_device_flow_rejects_an_endpoint_on_a_different_origin(monkeypatch):
