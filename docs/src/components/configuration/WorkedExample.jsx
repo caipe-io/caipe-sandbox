@@ -6,7 +6,7 @@ const layers = {
   profile: {
     title: "Profile defaults",
     owner: "Profile administrator",
-    body: "Image, startup command, terminal, helpers and resource defaults come from the offered profile. Existing sandboxes retain their applied definition.",
+    body: "The provider under integrations supplies the image and startup command. The rest of the profile supplies terminal, helpers and resource defaults. Existing sandboxes retain their applied definition.",
   },
   choices: {
     title: "User choices",
@@ -110,8 +110,8 @@ export default function WorkedExample() {
         </section>
       </div>
       <p className="example-note">
-        Examples come from the checked-in default profile and OpenShell example.
-        The renderer output is generated and checked alongside the reference.
+        The exporter converts the checked-in Agent Sandbox and OpenShell
+        examples to the integrations layout before rendering both native specs.
         These are native specs, not full installation values or running cluster
         resources. Replace placeholder images/connection addresses and install
         an approved runtime before deployment. OpenShell has gateway-managed

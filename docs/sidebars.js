@@ -57,6 +57,7 @@ module.exports = {
           ],
         },
         "contributing",
+        "contribute-integration",
       ],
     },
   ],

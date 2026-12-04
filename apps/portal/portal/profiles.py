@@ -11,8 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .commands import Command, Identifier, Probe
 from .config import runtime_classes, sandbox_security_context
-from .integrations import profile_backend, registered
+from .integrations import profile_backend
 from .integrations.openshell.profile import OpenShell
+from .profile_layout import normalize_definition, provider_keys
 from .resource_controls import ProfileUI
 from .resources import allocation, chosen, policy
 
@@ -113,26 +114,35 @@ class Profile(BaseModel):
     helpers: list[Helper] = Field(default_factory=list, max_length=16)
     ui: ProfileUI | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def accept_integrations(cls, value):
+        return normalize_definition(value)
+
     @model_validator(mode="after")
     def supported(self):
         if not self.title.strip() or not self.title.isprintable():
             raise ValueError("Profile title must be printable")
-        backend_keys = ("agentSandbox", *(p.key for p in registered()))
-        if sum(getattr(self, key, None) is not None for key in backend_keys) != 1:
-            raise ValueError("Choose exactly one of " + " or ".join(backend_keys))
+        providers = provider_keys()
+        if sum(getattr(self, key, None) is not None for key in providers) != 1:
+            raise ValueError("Choose exactly one of " + " or ".join(providers))
         if self.envoyEgress is not None:
             raise ValueError(
                 "envoyEgress is deployment-owned and is not integrated yet"
             )
         if len({h.id for h in self.helpers}) != len(self.helpers):
             raise ValueError("Helper IDs must be unique within a profile")
-        if len(encoded(self.model_dump(exclude_none=True)).encode()) > 48 * 1024:
+        if len(encoded(self.snapshot_definition()).encode()) > 48 * 1024:
             raise ValueError("Profile definition exceeds 48 KiB")
         return self
 
     @property
     def revision(self):
-        return definition_revision(self.model_dump(exclude_none=True))
+        return definition_revision(self.snapshot_definition())
+
+    def snapshot_definition(self):
+        # Older replicas read schema v1 and hash this same definition on create.
+        return self.model_dump(exclude_none=True)
 
     def public(self, settings=None):
         backend = profile_backend(self)

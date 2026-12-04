@@ -8,6 +8,7 @@ from google.protobuf.json_format import ParseDict, ParseError
 from openshell._proto import openshell_pb2 as pb
 from openshell._proto import sandbox_pb2 as spb
 
+from ...profile_layout import profile_spec
 from .client import data, scope
 
 LIVE = ("network_policies", "network_middlewares")
@@ -178,7 +179,7 @@ def read(integration, cr, record):
         if applying
         else "unknown"
     )
-    profile = (record.profile_snapshot or {}).get("definition", {})
+    profile = profile_spec(record.profile_snapshot, "openShell") or {}
     return {
         "state": state,
         "detail": status.revision.load_error
@@ -192,7 +193,7 @@ def read(integration, cr, record):
         "saved_policy": saved,
         "base_policy": base,
         "effective_policy": data(config.policy),
-        "profile_policy": profile.get("openShell", {}).get("spec", {}).get("policy"),
+        "profile_policy": profile.get("policy"),
         "drift": drift,
         "pending": bool(record.operation and record.operation.kind == "integration"),
     }

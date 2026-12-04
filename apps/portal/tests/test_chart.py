@@ -50,6 +50,44 @@ def render(tmp_path, settings, profiles=None, *, release="portal", **overrides):
     )
 
 
+def test_chart_passes_legacy_and_nested_profiles_to_the_portal(tmp_path):
+    profiles = [
+        {"id": "engineering", "title": "Engineering", "agentSandbox": {"spec": {}}},
+        {
+            "id": "protected",
+            "title": "Protected",
+            "integrations": {"openShell": {"spec": {}}},
+        },
+    ]
+    result = render(tmp_path, {}, profiles)
+    assert result.returncode == 0, result.stderr
+    catalog = next(
+        obj["data"]["profiles.json"]
+        for obj in yaml.safe_load_all(result.stdout)
+        if obj and "profiles.json" in obj.get("data", {})
+    )
+    assert json.loads(catalog) == profiles
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {},
+        {"integrations": {}},
+        {"integrations": {"ingresses": {"spec": {}}}},
+        {"integrations": {"openShell": {"spec": []}}},
+        {"integrations": {"agentSandbox": {"spec": {}}, "openShell": {"spec": {}}}},
+        {"agentSandbox": {"spec": {}}, "integrations": {"agentSandbox": {"spec": {}}}},
+        {"agentSandbox": {"spec": {}}, "integrations": {"openShell": {"spec": {}}}},
+    ],
+)
+def test_chart_rejects_ambiguous_or_invalid_profile_layouts(tmp_path, fields):
+    profiles = [{"id": "engineering", "title": "Engineering", **fields}]
+    result = render(tmp_path, {}, profiles)
+    assert result.returncode != 0
+    assert "profiles.0" in result.stderr
+
+
 @pytest.mark.parametrize(
     "links", [[], [{"title": "Support", "url": "https://example.com/help"}]]
 )

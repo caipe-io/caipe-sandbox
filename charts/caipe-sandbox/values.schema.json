@@ -228,14 +228,19 @@
             "maxLength": 1000
           },
           "agentSandbox": {
+            "$ref": "#/definitions/ProfileProvider"
+          },
+          "integrations": {
             "type": "object",
             "additionalProperties": false,
-            "required": [
-              "spec"
-            ],
+            "minProperties": 1,
+            "maxProperties": 1,
             "properties": {
-              "spec": {
-                "type": "object"
+              "agentSandbox": {
+                "$ref": "#/definitions/ProfileProvider"
+              },
+              "openShell": {
+                "$ref": "#/definitions/ProfileProvider"
               }
             }
           },
@@ -349,38 +354,24 @@
             ]
           },
           "openShell": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "spec"
-            ],
-            "properties": {
-              "spec": {
-                "type": "object"
-              }
-            }
+            "$ref": "#/definitions/ProfileProvider"
           }
         },
         "oneOf": [
           {
             "required": [
               "agentSandbox"
-            ],
-            "not": {
-              "required": [
-                "openShell"
-              ]
-            }
+            ]
           },
           {
             "required": [
               "openShell"
-            ],
-            "not": {
-              "required": [
-                "agentSandbox"
-              ]
-            }
+            ]
+          },
+          {
+            "required": [
+              "integrations"
+            ]
           }
         ]
       }
@@ -883,6 +874,18 @@
   },
   "additionalProperties": false,
   "definitions": {
+    "ProfileProvider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "spec"
+      ],
+      "properties": {
+        "spec": {
+          "type": "object"
+        }
+      }
+    },
     "IntOrPercent": {
       "anyOf": [
         {

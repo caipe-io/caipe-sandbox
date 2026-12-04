@@ -10,6 +10,7 @@ from google.protobuf.json_format import ParseDict
 from openshell._proto import openshell_pb2 as pb
 from openshell._proto import sandbox_pb2 as spb
 
+from ...profile_layout import profile_spec
 from ...storage import NativeBinding
 from ..agent_sandbox.inventory import Inventory, describe
 from ..agent_sandbox.metadata import (
@@ -611,9 +612,7 @@ class Integration:
     @native_errors
     def configuration(self, cr, result):
         snapshot = result.get("creation")
-        result["profile_spec"] = (
-            snapshot["definition"]["openShell"]["spec"] if snapshot else None
-        )
+        result["profile_spec"] = profile_spec(snapshot, self.key)
         result["capabilities"] = {"resize": False}
         if cr is None:
             return {**result, "observation_error": "Native allocation is unavailable"}
@@ -637,11 +636,6 @@ class Integration:
             "status": data(sandbox.status),
         }
         result["observed"] = data(sandbox.status)
-        snapshot = result.get("creation")
-        result["profile_spec"] = (
-            snapshot["definition"]["openShell"]["spec"] if snapshot else None
-        )
-        result["capabilities"] = {"resize": False}
         return result
 
     def describe(self, cr):

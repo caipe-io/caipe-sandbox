@@ -2,6 +2,12 @@
   "chartVersion": "0.7.0",
   "profile": [
     {
+      "path": "integrations",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1
+    },
+    {
       "path": "id",
       "type": "string",
       "required": true,
@@ -22,14 +28,16 @@
       "maxLength": 1000
     },
     {
-      "path": "agentSandbox.spec",
+      "path": "integrations.agentSandbox.spec",
       "type": "object",
-      "required": true
+      "required": true,
+      "legacyPath": "agentSandbox.spec"
     },
     {
-      "path": "openShell.spec",
+      "path": "integrations.openShell.spec",
       "type": "object",
-      "required": true
+      "required": true,
+      "legacyPath": "openShell.spec"
     },
     {
       "path": "envoyEgress",
@@ -1970,33 +1978,35 @@
       "id": "engineering",
       "title": "Engineering terminal",
       "description": "A persistent workspace with profile-defined tools and helpers.",
-      "agentSandbox": {
-        "spec": {
-          "podTemplate": {
-            "spec": {
-              "containers": [
-                {
-                  "name": "host",
-                  "image": "python:3.12-slim@sha256:cb33f7f771ecec2ef1225cf39b159591a040391bd73e4c01f00fdfc4c47611d2",
-                  "command": [
-                    "sleep",
-                    "infinity"
-                  ],
-                  "workingDir": "/home/sandbox",
-                  "env": [
-                    {
-                      "name": "HOME",
-                      "value": "/home/sandbox"
-                    }
-                  ],
-                  "volumeMounts": [
-                    {
-                      "name": "home",
-                      "mountPath": "/home/sandbox"
-                    }
-                  ]
-                }
-              ]
+      "integrations": {
+        "agentSandbox": {
+          "spec": {
+            "podTemplate": {
+              "spec": {
+                "containers": [
+                  {
+                    "name": "host",
+                    "image": "python:3.12-slim@sha256:cb33f7f771ecec2ef1225cf39b159591a040391bd73e4c01f00fdfc4c47611d2",
+                    "command": [
+                      "sleep",
+                      "infinity"
+                    ],
+                    "workingDir": "/home/sandbox",
+                    "env": [
+                      {
+                        "name": "HOME",
+                        "value": "/home/sandbox"
+                      }
+                    ],
+                    "volumeMounts": [
+                      {
+                        "name": "home",
+                        "mountPath": "/home/sandbox"
+                      }
+                    ]
+                  }
+                ]
+              }
             }
           }
         }
@@ -2050,69 +2060,71 @@
       "id": "protected-engineering",
       "title": "Protected engineering",
       "description": "Engineering tools with OpenShell filesystem and network policy.",
-      "openShell": {
-        "spec": {
-          "template": {
-            "image": "example.invalid/agent-sandbox-host@sha256:0000000000000000000000000000000000000000000000000000000000000000",
-            "resources": {
-              "requests": {
-                "cpu": "500m",
-                "memory": "1Gi"
-              },
-              "limits": {
-                "cpu": "2",
-                "memory": "4Gi"
+      "integrations": {
+        "openShell": {
+          "spec": {
+            "template": {
+              "image": "example.invalid/agent-sandbox-host@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+              "resources": {
+                "requests": {
+                  "cpu": "500m",
+                  "memory": "1Gi"
+                },
+                "limits": {
+                  "cpu": "2",
+                  "memory": "4Gi"
+                }
               }
-            }
-          },
-          "command": [
-            "sandbox-start"
-          ],
-          "environment": {
-            "HOME": "/sandbox"
-          },
-          "policy": {
-            "version": 1,
-            "landlock": {
-              "compatibility": "hard_requirement"
             },
-            "filesystem": {
-              "include_workdir": true,
-              "read_only": [
-                "/bin",
-                "/usr",
-                "/lib",
-                "/lib64",
-                "/proc",
-                "/dev/urandom",
-                "/app",
-                "/opt",
-                "/etc",
-                "/var/log"
-              ],
-              "read_write": [
-                "/sandbox",
-                "/tmp",
-                "/dev/null"
-              ]
+            "command": [
+              "sandbox-start"
+            ],
+            "environment": {
+              "HOME": "/sandbox"
             },
-            "network_policies": {
-              "github": {
-                "name": "github-readonly",
-                "endpoints": [
-                  {
-                    "host": "api.github.com",
-                    "port": 443,
-                    "protocol": "rest",
-                    "enforcement": "NETWORK_ENFORCEMENT_MODE_ENFORCE",
-                    "access": "NETWORK_ACCESS_PRESET_READ_ONLY"
-                  }
+            "policy": {
+              "version": 1,
+              "landlock": {
+                "compatibility": "hard_requirement"
+              },
+              "filesystem": {
+                "include_workdir": true,
+                "read_only": [
+                  "/bin",
+                  "/usr",
+                  "/lib",
+                  "/lib64",
+                  "/proc",
+                  "/dev/urandom",
+                  "/app",
+                  "/opt",
+                  "/etc",
+                  "/var/log"
                 ],
-                "binaries": [
-                  {
-                    "path": "/usr/bin/curl"
-                  }
+                "read_write": [
+                  "/sandbox",
+                  "/tmp",
+                  "/dev/null"
                 ]
+              },
+              "network_policies": {
+                "github": {
+                  "name": "github-readonly",
+                  "endpoints": [
+                    {
+                      "host": "api.github.com",
+                      "port": 443,
+                      "protocol": "rest",
+                      "enforcement": "NETWORK_ENFORCEMENT_MODE_ENFORCE",
+                      "access": "NETWORK_ACCESS_PRESET_READ_ONLY"
+                    }
+                  ],
+                  "binaries": [
+                    {
+                      "path": "/usr/bin/curl"
+                    }
+                  ]
+                }
               }
             }
           }
