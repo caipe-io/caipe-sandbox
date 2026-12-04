@@ -55,10 +55,16 @@ controls and announcements. Native runtime state is observed and reconciled
 through the selected integration. Persistent storage retains files and login caches; suspension
 does not preserve process memory.
 
+Profiles select their provider under `integrations`. The portal accepts both
+catalog layouts during the transition and retains the version 1 snapshot
+format for rolling upgrades. See [Profiles](profiles.md) for catalog migration.
+
 ## Further reading
 
 - [Code map](/guide/code-map): modules responsible for management, integrations,
   execution and storage.
+- [Contribute an integration](contribute-integration.md) for provider adapters,
+  panel controllers and badge status.
 - [Security](security.md): authentication and enforcement boundaries.
 - [Database and persistence](metadata.md): active database behavior and current limits.
 - [Deployment checks](deployment.md): platform prerequisites and validation.

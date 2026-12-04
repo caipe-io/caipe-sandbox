@@ -11,6 +11,10 @@ additional keys to put in a profile or Helm values file. The portal saves intend
 configuration, ownership, sharing and supported administrative edits in its
 metadata database; the runtime supplies native identity and observed status.
 
+The portal continues to write version 1 allocation snapshots during the
+profile-layout transition. Converting a catalog entry to
+`integrations.<provider>` preserves its revision and the VM's saved configuration.
+
 A portal sandbox UUID, its friendly name, Kubernetes object UID and Linux UID
 serve different purposes. Select an entry to see who assigns it, whether it can
 be edited, and how it relates to the saved profile and live workload. See

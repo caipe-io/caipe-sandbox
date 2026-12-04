@@ -11,14 +11,14 @@ import {
 
 const sourceFiles = {
   profile:
-    "portal/profiles.py · portal/commands.py · portal/resource_controls.py",
+    "portal/profiles.py · portal/profile_layout.py · portal/commands.py · portal/resource_controls.py · charts/caipe-sandbox/values.schema.json",
   deployment: "charts/caipe-sandbox/values.yaml · values.schema.json",
   state:
     "portal/storage/__init__.py · portal/controls.py · runtime integrations",
   environment: "portal/config.py · chart templates",
 };
 const nativeFields = {
-  "agentSandbox.spec": [
+  "integrations.agentSandbox.spec": [
     [
       "podTemplate.spec.containers[0].image / command / args / env / workingDir",
       "Profile-defined program setup. Image must supply its tools and startup process; workingDir does not make a path persistent.",
@@ -52,7 +52,7 @@ const nativeFields = {
       "Portal-managed lifecycle: initially Running with Retain. Later lifecycle operations update supported native state.",
     ],
   ],
-  "openShell.spec": [
+  "integrations.openShell.spec": [
     [
       "template.image / command / environment",
       "Native OpenShell workload image, startup argument vector and environment. Not Kubernetes containers[].",
@@ -92,16 +92,15 @@ function FieldDetail({ entry }) {
         "maxLength",
         "minItems",
         "maxItems",
+        "minProperties",
+        "maxProperties",
       ].includes(key),
     ),
   );
   const hasDefault = Object.hasOwn(entry, "default");
-  const example =
-    entry.path === "agentSandbox.spec"
-      ? sources.examples.agentSandbox
-      : entry.path === "openShell.spec"
-        ? sources.examples.openShell
-        : null;
+  const native = nativeFields[entry.path];
+  const provider = native && entry.path.split(".")[1];
+  const example = provider && sources.examples[provider];
   return (
     <section
       className="config-reference-detail"
@@ -113,6 +112,14 @@ function FieldDetail({ entry }) {
         <code>{entry.path}</code>
       </h2>
       <p className="config-setting-summary">{entry.summary}</p>
+      {entry.legacyPath && (
+        <p className="small-note">
+          Legacy profile path <code>{entry.legacyPath}</code>.{" "}
+          <Link to="/guide/profiles#convert-an-existing-values-file">
+            Convert a values file
+          </Link>
+        </p>
+      )}
       <div className="config-readers" aria-label="Involved systems">
         {Object.entries(systems).map(([id, title]) => (
           <span
@@ -146,7 +153,7 @@ function FieldDetail({ entry }) {
           <dd>{section.changes}</dd>
         </div>
       </dl>
-      {nativeFields[entry.path] && (
+      {native && (
         <div className="config-native-fields">
           <h3>Native fields and portal boundaries</h3>
           <p>
@@ -155,7 +162,7 @@ function FieldDetail({ entry }) {
             field.
           </p>
           <dl>
-            {nativeFields[entry.path].map(([path, text]) => (
+            {native.map(([path, text]) => (
               <div key={path}>
                 <dt>
                   <code>{path}</code>
@@ -220,8 +227,7 @@ function FieldDetail({ entry }) {
       {example && (
         <details className="config-source-details">
           <summary>
-            Full{" "}
-            {entry.path === "agentSandbox.spec" ? "Agent Sandbox" : "OpenShell"}{" "}
+            Full {provider === "agentSandbox" ? "Agent Sandbox" : "OpenShell"}{" "}
             profile example
           </summary>
           <p>
@@ -242,7 +248,7 @@ function FieldDetail({ entry }) {
 export default function ConfigurationReference({ scope }) {
   const [query, setQuery] = useState("");
   const initialPath = {
-    profile: "agentSandbox.spec",
+    profile: "integrations.agentSandbox.spec",
     deployment: "settings.sandboxSecurityContext.runAsUser",
     state: "record.id",
     environment: "PORTAL_DATABASE_URL",

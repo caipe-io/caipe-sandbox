@@ -17,6 +17,7 @@ from ...config import runner_pull_secrets
 from ...controls import SandboxControl
 from ...inventory import Sandbox
 from ...names import sandbox_name
+from ...profile_layout import profile_spec
 from ...resources import allocation
 
 GROUP, VERSION, PLURAL = "agents.x-k8s.io", "v1beta1", "sandboxes"
@@ -80,7 +81,7 @@ def resolve(
         "schemaVersion": 1,
         "id": profile.id,
         "revision": profile.revision,
-        "definition": profile.model_dump(exclude_none=True),
+        "definition": profile.snapshot_definition(),
         "namespace": namespace,
         "namespaceStrategy": strategy,
         "namespaceOwner": namespace_owner or owner,
@@ -404,9 +405,7 @@ class Inventory:
 
     def configuration(self, cr, result):
         snapshot = result.get("creation")
-        result["profile_spec"] = (
-            snapshot["definition"]["agentSandbox"]["spec"] if snapshot else None
-        )
+        result["profile_spec"] = profile_spec(snapshot, "agentSandbox")
         if cr is None:
             return {**result, "observation_error": "Native allocation is unavailable"}
         result["native_configuration"] = {
@@ -418,9 +417,6 @@ class Inventory:
             "spec": cr["spec"],
         }
         return {
-            "profile_spec": snapshot["definition"]["agentSandbox"]["spec"]
-            if snapshot
-            else None,
             **result,
             "namespace_configuration": self.namespaces.data(
                 self.core.read_namespace(cr["metadata"]["namespace"])
