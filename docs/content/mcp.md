@@ -55,9 +55,11 @@ python3 -c "from http.client import HTTPConnection; c = HTTPConnection('127.0.0.
 
 When the expected page responds, call `expose_port` with
 `{"sandbox_id": "<same sandbox ID>", "port": 8080}`. Poll `list_exposed_ports` with a
-bounded wait. Report the local response and the route status separately. The owner can
-confirm external HTTPS and the actual page through **Actions → Exposed ports → Open app**.
-See [how to verify a preview and diagnose TLS delays](exposed-ports.md#verify-a-preview).
+bounded wait. Before handing off, use `run_command` to [check the external HTTPS hostname
+from the sandbox](exposed-ports.md#check-the-external-hostname-from-the-sandbox). Report the
+local app response, route status, and observed DNS/TLS result. An unauthenticated `403` after
+a verified TLS handshake is expected. The owner can then use **Actions → Exposed ports → Open app**
+to verify the page from their browser.
 Shared shell permission does not grant these owner tools. The portal and MCP use the
 same saved intent and the same [platform and profile allowlists](exposed-ports.md).
 Disabling MCP stops further MCP port operations. Previously exposed ports remain manageable

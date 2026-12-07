@@ -97,9 +97,37 @@ verification. If it persists, have the operator check DNS from the owner’s net
 certificate the ingress controller serves for that hostname. Recreating the exposure does not
 speed up issuance.
 
-The end-to-end check is seeing the expected application page in the owner’s authenticated preview.
-A bare HTTPS request can reach the preview handler and receive `403` before the handler ever
-connects to the app.
+### Check the external hostname from the sandbox
+
+An agent can use MCP `run_command` with `timeout_seconds: 15` before asking the owner to open the app.
+In the same tool call, set `preview_url` to the exact `url` for the port in `list_exposed_ports`. This checks the
+external hostname from the sandbox network using its DNS resolver and trusted certificates.
+
+```sh
+python3 - "$preview_url" <<'PYTHON'
+import http.client
+import sys
+from urllib.parse import urlsplit
+
+url = urlsplit(sys.argv[1])
+conn = http.client.HTTPSConnection(url.hostname, port=url.port, timeout=5)
+try:
+    conn.connect()
+    print("DNS resolved and TLS verified for", url.hostname, flush=True)
+    conn.request("HEAD", "/")
+    print("Unauthenticated HTTP status:", conn.getresponse().status)
+finally:
+    conn.close()
+PYTHON
+```
+
+A successful handshake verifies the hostname and certificate chain from this sandbox. The request
+sends no portal credentials and follows no redirects. A `403` is expected at the private preview
+gate. A `404` or `503` after the handshake still confirms DNS and TLS; report the HTTP status
+separately. A resolver error or certificate verification error identifies the stage that failed.
+A connection timeout can also reflect sandbox egress restrictions. Report that result as
+inconclusive for the owner’s browser. For an end-to-end check, the owner uses **Open app** and
+verifies the expected page in their authenticated session.
 
 ## Traffic, state and permissions
 

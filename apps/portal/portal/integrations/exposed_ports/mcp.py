@@ -15,9 +15,15 @@ expected HTTP status and content before reporting that the app responds locally.
 Call expose_port once. Poll list_exposed_ports with backoff and a bounded wait. ready=true means
 the owned Ingress matches the requested configuration. DNS, ingress controller updates and TLS
 certificate issuance or loading can take longer. Report a conflict or persistent error to the
-owner. Keep certificate verification enabled and leave the existing exposure in place while waiting.
-The owner can verify the website end to end using Actions → Exposed ports → Open app in the portal.
-An unauthenticated 403 from the preview host does not verify the app. Report which checks succeeded.
+owner and leave the exposure in place while waiting.
+Before asking the owner to open the app, use run_command in the same sandbox to check the exact HTTPS
+url returned for the port. Use Python http.client.HTTPSConnection(hostname, timeout=5) with default
+certificate and hostname verification. Connect, then send HEAD / without credentials or redirects.
+Set timeout_seconds=15 on the tool call. Report DNS/TLS success from the sandbox network and the HTTP
+status separately. A verified 403 is expected for a private preview; it does not prove app health.
+If DNS, certificate validation or the connection fails, report the observed error. Sandbox egress
+may be restricted. Retry transient failures with bounded backoff; never bypass TLS verification.
+The owner verifies the actual page via Actions → Exposed ports → Open app in their browser.
 Use remove_exposed_port to revoke just that port."""
 
 
