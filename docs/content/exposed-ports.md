@@ -93,7 +93,7 @@ Every newly exposed port starts with **Only me**, including ports created throug
 
 Under **Specific people**, enter an email, paste a comma-separated list or search by name. With the CAIPE directory selected, two characters bring up up to ten matches. Choose a suggestion with the mouse or the arrow keys and Enter. Use **Add person** to enter another recipient or **Remove** to revoke one. **Save access** applies the list, including a valid email still in the input. **Cancel**, Escape or the header close button discards the draft. The portal also accepts manual email entry when directory search is unavailable. Operators can select an installed directory with `settings.recipientDirectory` or set it to `none` for manual entry.
 
-**Actions → Share sandbox** uses the same dialog for namespace collaborators. Its audience choices are **No collaborators** and **Specific people**. Each collaborator receives a namespace role. [Namespace sharing and roles](security.md#access-sharing-and-the-trusted-control-plane).
+**Actions → Share sandbox (& namespace)** uses the same dialog for namespace collaborators. Its audience choices are **No collaborators** and **Specific people**. Each collaborator receives a namespace role. [Namespace sharing and roles](security.md#access-sharing-and-the-trusted-control-plane).
 
 Choose **Copy link** on the port row. Opening a private or named-person link in a browser takes the visitor through the portal’s sign-in and back to the requested app path. A signed-in visitor outside the list receives an access-denied response. Granting access to a port gives no inventory, shell, MCP, or port-management permissions. Changing sharing or removing the port revokes the previous authorization. Other ports keep their own settings.
 

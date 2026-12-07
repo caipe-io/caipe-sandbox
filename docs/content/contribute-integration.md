@@ -27,7 +27,7 @@ RuntimeClass. Omnigent's in-tree badge reports a configured startup service.
 
 ## Add a recipient directory
 
-A recipient directory supplies email suggestions to **Share namespace** and **Exposed ports → Sharing**. Its JavaScript contract is a single function:
+A recipient directory supplies email suggestions to **Share sandbox (& namespace)** and **Exposed ports → Sharing**. Its JavaScript contract is a single function:
 
 ```ts
 type SearchPeople = (

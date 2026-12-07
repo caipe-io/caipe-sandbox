@@ -43,7 +43,7 @@ export async function openPanel(dialog, request, row) {
     </header>
     <div data-list aria-label="Exposed ports"></div>
     <form class="ports-form" hidden>
-      <label>Application port<select name="port" required></select></label>
+      <label>Application port<span class="select-field"><select name="port" required></select></span></label>
       <div class="ports-actions"><button type="button" class="secondary" data-cancel>Cancel</button>
       <button type="submit">Expose port</button></div>
     </form>

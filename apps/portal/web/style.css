@@ -186,6 +186,13 @@ footer .icon { width: 12px; height: 12px; }
 #error, #create-error, #resource-error, #sharing-error { padding: 10px 12px; border: 1px solid #c68e7f; color: #995c4b; background: #f8eee7; border-radius: 4px; font-size: 12px; }
 input, select { border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; min-width: 0; max-width: 100%; background: var(--surface); color: var(--ink); }
 input[readonly] { background: var(--inset); color: var(--muted); }
+.select-field { position: relative; display: inline-flex; align-self: flex-start; width: fit-content; max-width: 100%; }
+.select-field select { appearance: none; padding-inline-end: 32px; }
+.select-field::after { content: ""; pointer-events: none; position: absolute; inset-inline-end: 12px; top: 50%; width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-70%) rotate(45deg); }
+@media (forced-colors: active) {
+  .select-field select { appearance: auto; padding-inline-end: 10px; }
+  .select-field::after { display: none; }
+}
 label { display: flex; flex-direction: column; gap: 6px; font-size: 11px; font-weight: 550; }
 .create-panel > input { width: 100%; margin-top: 6px; }
 .profile-field-label { display: flex; align-items: center; gap: 6px; margin: 16px 0 6px; }
@@ -232,7 +239,7 @@ dialog h2 { font-size: 20px; letter-spacing: -.4px; margin-top: 4px; }
 .sharing-add label:first-child { flex: 1 1 12rem; }
 .sharing-members { list-style: none; padding: 0; margin: 0; }
 .sharing-members li { align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
-.sharing-members li span { flex: 1; min-width: 8rem; overflow-wrap: anywhere; }
+.sharing-members .recipient-address { flex: 1; min-width: 8rem; overflow-wrap: anywhere; }
 .namespace-sharing-warning { border: 1px solid #d3a44c; border-left: 4px solid #b97709; border-radius: 5px; padding: 12px; background: #fff3d6; color: #7d4c04; font-size: 12px; line-height: 1.6; }
 .namespace-sharing-warning p { margin: 5px 0; }
 .namespace-sharing-warning code { font-size: 10px; }

@@ -25,6 +25,18 @@ async function checkButtonSizes(dialog) {
   }
 }
 
+async function checkDropdownLayout(select) {
+  const {width, labelWidth, inset, positioned, containerWidth} = await select.evaluate(field => ({
+    width:field.getBoundingClientRect().width, labelWidth:field.closest("label").getBoundingClientRect().width,
+    inset:getComputedStyle(field.parentElement, "::after").insetInlineEnd,
+    positioned:getComputedStyle(field.parentElement).position, containerWidth:field.parentElement.getBoundingClientRect().width,
+  }));
+  assert.ok(width < labelWidth, "The audience select should fit its choices");
+  assert.equal(positioned, "relative");
+  assert.equal(containerWidth, width);
+  assert.equal(inset, "12px");
+}
+
 test("route readiness controls launch and removing one port keeps the other app open", async t => {
   const bundle = await build({
     entryPoints: ["web/integrations/exposed-ports/index.js"],
@@ -122,6 +134,7 @@ test("ports start private and the people badge follows only the port whose acces
   await sharing.click();
   const audience = page.getByLabel("Who can open this app?");
   assert.equal(await audience.inputValue(), "private");
+  await checkDropdownLayout(audience);
   await checkButtonSizes(page.locator("#sharing-dialog"));
   // Dismissing a draft leaves the active port and the panel intact.
   await audience.selectOption("link");
@@ -174,11 +187,13 @@ test("namespace sharing uses the common dialog and preserves per-person roles an
       "https://portal.example.test/?owner=owner", async () => [{email:"lee@example.test", name:"Lee"}], window.saveMembers);
   }, members);
   await open();
-  const audience = page.getByLabel("Who can access this namespace?");
+  const dialog = page.getByRole("dialog", {name:"Share sandbox (& namespace)", exact:true});
+  const audience = dialog.getByLabel("Who can access this namespace?");
   assert.deepEqual(await audience.locator("option").allTextContents(), ["No collaborators","Specific people"]);
   assert.equal(await audience.inputValue(), "people");
   assert.match(await page.getByRole("note").innerText(), /App · Worker/);
   await page.setViewportSize({width:375, height:760});
+  await checkDropdownLayout(audience);
   await checkButtonSizes(page.locator("#sharing-dialog"));
   const input = page.getByLabel("Recipient email");
   await input.fill("Lee");

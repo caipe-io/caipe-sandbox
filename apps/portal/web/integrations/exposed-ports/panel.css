@@ -26,7 +26,6 @@
 .ports-empty span, .ports-feedback { color: var(--muted); font-size: 13px; }
 .ports-form { display: flex; align-items: end; gap: 16px; border: 1px solid var(--line); border-radius: 9px; background: var(--inset); padding: 14px; }
 .ports-form label { flex: 1; margin: 0; }
-.ports-form select { margin: 4px 0 0; }
 .ports-feedback { margin: 0; }
 .ports-feedback:empty { display: none; }
 @media (max-width: 640px) {

@@ -1,10 +1,12 @@
 import { icon } from "./icons.js";
 import { attachRecipientPicker } from "./recipient-picker.js";
 
+export const namespaceSharingLabel = "Share sandbox (& namespace)";
+
 export function openNamespaceSharing(sandbox, siblings, url, searchPeople, save) {
   const members = new Map(Object.entries(sandbox.sharing || {}));
   return openSharing({
-    title: "Share namespace", namespace: sandbox.namespace, sandboxes: siblings.map(row => row.title),
+    title: namespaceSharingLabel, namespace: sandbox.namespace, sandboxes: siblings.map(row => row.title),
     url, searchPeople, members, mode: members.size ? "people" : "private",
     save: (mode, people) => save(mode === "people" ? Object.fromEntries(people) : {}),
   });
@@ -74,15 +76,17 @@ function openSharing({title, namespace, sandboxes, url, searchPeople, mode, memb
     for (const [address, role] of members) {
       const row = document.createElement("li");
       const name = document.createElement("span");
+      name.className = "recipient-address";
       name.textContent = address;
       row.append(name);
       if (isNamespace) {
-        const roles = access.cloneNode(true);
+        const field = access.closest(".select-field").cloneNode(true);
+        const roles = field.querySelector("select");
         roles.removeAttribute("name");
         roles.setAttribute("aria-label", `Access for ${address}`);
         roles.value = role;
         roles.onchange = () => members.set(address, roles.value);
-        row.append(roles);
+        row.append(field);
       }
       const remove = document.createElement("button");
       remove.type = "button";
