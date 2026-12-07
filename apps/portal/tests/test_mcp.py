@@ -114,7 +114,7 @@ class LocalExecution:
         self.process.stderr.close()
 
 
-def fixture_app(*, browser_mode=None, **changes):
+def fixture_app(*, browser_mode=None, settings_overrides=None, **changes):
     policy = {
         "enabled": True,
         "resource_url": URL,
@@ -139,6 +139,7 @@ def fixture_app(*, browser_mode=None, **changes):
             oidc_client_secret="test-oidc-client-secret",
             caipe_verification_key="test-hosted-app-key-" * 3,
         )
+    settings = replace(settings, **(settings_overrides or {}))
     kube = Kubernetes()
     store = Store(
         settings,
@@ -453,7 +454,10 @@ def test_mcp_uses_its_own_issuer_in_both_browser_login_modes(browser_mode):
 
             async def commands(client):
                 await client.initialize()
-                result = await client.call_tool("run_command", {"sandbox_id": identity, "command": "printf independent"})
+                result = await client.call_tool(
+                    "run_command",
+                    {"sandbox_id": identity, "command": "printf independent"},
+                )
                 assert result.structured_content["stdout"] == "independent"
 
             await call_client(app, access(), commands)
@@ -471,5 +475,117 @@ def test_explicit_distinct_scopes_remain_supported():
                 assert (await client.call_tool("list_sandboxes", {})).is_error is False
 
             await call_client(app, access(scope="custom:read custom:exec"), listing)
+
+    asyncio.run(scenario())
+
+
+def test_owner_manages_allowed_ports_through_mcp(monkeypatch):
+    from portal.integrations.exposed_ports import kubernetes_ingress, reconcile
+    from test_exposed_ports import PLATFORM
+
+    profiles = json.loads(SETTINGS.profiles)
+    offered = next(p for p in profiles if p["id"] == SETTINGS.default_profile)
+    offered["integrations"] = {
+        "agentSandbox": offered.pop("agentSandbox"),
+        "exposedPorts": {"allowedPorts": [3000, 8080, 9999]},
+    }
+    app, store, kube, identity, _ = fixture_app(
+        browser_mode="oidc",
+        settings_overrides={
+            "profiles": json.dumps(profiles),
+            "exposed_ports": json.dumps(PLATFORM),
+        },
+    )
+    (cr,) = kube.items.values()
+    cr["status"] = {
+        "conditions": [{"type": "Ready", "status": "True", "observedGeneration": 1}]
+    }
+
+    async def no_periodic_work(*_):
+        return
+
+    monkeypatch.setattr(reconcile, "maintain", no_periodic_work)
+    monkeypatch.setattr(
+        kubernetes_ingress.KubernetesIngress,
+        "statuses",
+        lambda self, settings, record, platform, entries: {
+            key: {"ready": True, "status": "Route observed"} for key in entries
+        },
+    )
+    target = {"sandbox_id": identity}
+
+    async def owner(client):
+        setup = await client.initialize()
+        assert "list_exposed_ports" in setup.instructions
+        tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+        assert tools["list_exposed_ports"].annotations.read_only_hint
+        assert tools["expose_port"].annotations.idempotent_hint
+        assert tools["remove_exposed_port"].annotations.destructive_hint
+        details = await client.call_tool("get_sandbox", target)
+        assert details.structured_content["exposed_ports"] == {
+            "allowed_ports": [3000, 8080],
+            "can_manage": True,
+        }
+        listing = await client.call_tool("list_exposed_ports", target)
+        assert listing.structured_content["available_ports"] == [3000, 8080]
+        for port in (9999, 8000, True):
+            assert (
+                await client.call_tool("expose_port", {**target, "port": port})
+            ).is_error
+        for port in (3000, 8080):
+            assert not (
+                await client.call_tool("expose_port", {**target, "port": port})
+            ).is_error
+        original = store.metadata.attachments(identity, "exposedPorts")
+        assert not (
+            await client.call_tool("expose_port", {**target, "port": 3000})
+        ).is_error
+        assert store.metadata.attachments(identity, "exposedPorts") == original
+        for _ in range(2):
+            removed = await client.call_tool(
+                "remove_exposed_port", {**target, "port": 3000}
+            )
+            assert not removed.is_error
+            assert removed.structured_content["available_ports"] == [3000]
+            (exposed,) = removed.structured_content["exposures"]
+            assert exposed == {
+                "port": 8080,
+                "ready": True,
+                "status": "Route observed",
+                "url": f"https://s-{UUID(identity).hex}-p8080.{PLATFORM['domain']}/",
+            }
+        assert (
+            store.metadata.attachments(identity, "exposedPorts")["8080"]
+            == original["8080"]
+        )
+
+    async def denied(client):
+        await client.initialize()
+        for tool, args in [
+            ("list_exposed_ports", target),
+            ("expose_port", {**target, "port": 3000}),
+            ("remove_exposed_port", {**target, "port": 8080}),
+        ]:
+            response = await client.call_tool(tool, args)
+            assert (
+                response.is_error
+                and response.structured_content["sandbox_id"] == identity
+            )
+
+    async def scenario():
+        async with app.router.lifespan_context(app):
+            await call_client(app, access(), owner)
+            record = store.metadata.get_sandbox(UUID(identity))
+            record = store.metadata.set_scope_grants(
+                record.id, {OTHER: "shell"}, expected_revision=record.revision
+            )
+            await call_client(app, access(OTHER), denied)
+            store.configure_mcp(
+                identity, OWNER, MCPConfiguration(enabled=False), record.revision
+            )
+            await call_client(app, access(), denied)
+            assert store.metadata.attachments(identity, "exposedPorts")["8080"][
+                "desired"
+            ]["enabled"]
 
     asyncio.run(scenario())

@@ -19,6 +19,9 @@ test("confirmation identifies capabilities, immutable sandbox ID and authenticat
   assert.match(html,/immutable-sandbox-id/);
   assert.match(html,/https:\/\/sandbox.example.com\/api\/mcp/);
   assert.match(html,/data-mcp-confirm>Enable MCP/);
+  assert.doesNotMatch(html,/expose or remove/);
+  const withPorts = mcpDialogContent({...row,control_panels:[{id:"exposedPorts"}]}, configuration, false);
+  assert.match(withPorts,/acting as the owner can also expose or remove/);
   assert.match(html,/Connect your agent with MCP/);
   assert.match(html,/rel="noopener noreferrer"/);
   assert.match(html,/aria-label="Copy sandbox ID"/);

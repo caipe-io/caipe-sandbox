@@ -56,6 +56,8 @@ For an OpenShell profile, put the same `exposedPorts` block beside
 `integrations.openShell`. Keep the profile's existing native spec, policy
 and gateway settings. The port manager and allowlist work the same way.
 
+Owners who enable [MCP access](mcp.md#tools) can also ask their agent to list, expose or remove these ports.
+
 ## Open two applications
 
 1. Create a sandbox using the example profile. In its terminal, run:

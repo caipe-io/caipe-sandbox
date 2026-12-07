@@ -31,10 +31,28 @@ or an administrator; shared users can view connection details.
 | Tool               | Use                                                                                            |
 | ------------------ | ---------------------------------------------------------------------------------------------- |
 | `list_sandboxes`   | Discover enabled sandboxes you may access. Follow pagination even if a filtered page is empty. |
-| `get_sandbox`      | Confirm the ID, state, runtime requirements and effective limits.                              |
+| `get_sandbox`      | Confirm the ID, state, runtime requirements, effective limits and port capability.                              |
 | `run_command`      | Run a command with optional `cwd`, finite `stdin`, timeout and `run_in_background`.            |
 | `read_execution`   | Read a session's stdout/stderr, status and exit code using its output cursor.                  |
 | `cancel_execution` | Request cancellation, then read the same session to confirm its exit.                          |
+
+When the platform enables exposed ports, MCP also advertises these owner tools.
+
+| Tool | Use |
+| --- | --- |
+| `list_exposed_ports` | Read available ports and current HTTPS routes, including each route’s `ready` flag. |
+| `expose_port` | Request one allowed port on a running sandbox. Repeating the request preserves its existing session. |
+| `remove_exposed_port` | Revoke access to one port. Other ports and the running application are independent. |
+
+For a website, inspect `get_sandbox.exposed_ports.allowed_ports`. If it includes 8080, start
+your HTTP server on 8080 inside the sandbox and call `expose_port` with
+`{"sandbox_id": "<same sandbox ID>", "port": 8080}`. Check `list_exposed_ports` until
+`ready` is true. The owner opens **Actions → Exposed ports → Open app** in the portal to start
+an authenticated browser session. The HTTPS address alone does not grant access.
+Shared shell permission does not grant these owner tools. The portal and MCP use the
+same saved intent and the same [platform and profile allowlists](exposed-ports.md).
+Disabling MCP stops further MCP port operations. Previously exposed ports remain manageable
+in the portal until the owner removes them or platform policy disables them.
 
 Use ordinary commands such as `pwd`, `ls`, `find`, `git` and available patch tools for file work.
 Each call has its own working directory and environment. A previous `cd` does not affect later calls.

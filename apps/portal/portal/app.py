@@ -42,6 +42,7 @@ from .controls import (
 from .drain import Drain, duration_label
 from .execution import connect as connect_execution
 from .integrations import creation_ui, profile_backend, registered
+from .integrations.panels import IntegrationUpdate, SyncConfiguration
 from .namespaces import namespace_config
 from .profiles import Helper, Identifier, Profiles, applied
 from .profiles import helper as applied_helper
@@ -102,17 +103,6 @@ class Sharing(BaseModel):
         if len(normalized) != len(members):
             raise ValueError("Collaborator emails must be unique")
         return normalized
-
-
-class SyncConfiguration(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    uid: str = Field(min_length=1, max_length=512)
-    revision: int = Field(ge=1)
-
-
-class IntegrationUpdate(SyncConfiguration):
-    native_revision: str = Field(min_length=1, max_length=512)
-    configuration: dict[str, JsonValue]
 
 
 class MCPUpdate(BaseModel):
