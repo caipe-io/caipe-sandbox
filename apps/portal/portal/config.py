@@ -41,7 +41,7 @@ class Settings:
     namespace_prefix: str = "agent"
     namespace: str = '{"strategy":"perSandbox","allowedStrategies":["perSandbox","perUser"],"labels":{},"annotations":{}}'
     profiles: str = "[]"
-    ingresses: str = "{}"
+    exposed_ports: str = "{}"
     profiles_file: str = ""
     default_profile: str = "engineering"
     openshell_endpoint: str = ""

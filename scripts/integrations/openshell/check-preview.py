@@ -21,7 +21,7 @@ NAMESPACE = "preview-test"
 WORKSPACE = "default"
 NAME = "preview-ports"
 PROFILE = (
-    Path(__file__).resolve().parents[3] / "apps/portal/examples/ingresses.values.yaml"
+    Path(__file__).resolve().parents[3] / "apps/portal/examples/exposed-ports.values.yaml"
 )
 
 

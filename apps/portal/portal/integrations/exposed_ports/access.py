@@ -16,14 +16,14 @@ LAUNCH_PATH = "/.caipe/launch"
 
 class Access:
     def __init__(self, settings):
-        self.platform = profile.Platform.model_validate_json(settings.ingresses)
+        self.platform = profile.Platform.model_validate_json(settings.exposed_ports)
         self.platform.validate_origin(settings.origin)
         if self.platform.enabled and (
             len(settings.session_secret.encode()) < 32
             or settings.auth_mode not in {"caipe", "oidc"}
         ):
             raise ValueError(
-                "Enabled ingresses require CAIPE or OIDC auth and a session Secret of 32 bytes or more"
+                "Enabled exposedPorts require CAIPE or OIDC auth and a session Secret of 32 bytes or more"
             )
         self.signer = URLSafeTimedSerializer(
             settings.session_secret,
@@ -44,7 +44,9 @@ class Access:
             or record.owner != owner
         ):
             raise HTTPException(403, "Preview access is unavailable")
-        entry = store.metadata.attachments(record.id, "ingresses", port).get(str(port))
+        entry = store.metadata.attachments(record.id, "exposedPorts", port).get(
+            str(port)
+        )
         if (
             not entry
             or (revision and entry["revision"] != revision)

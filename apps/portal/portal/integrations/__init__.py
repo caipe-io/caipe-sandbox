@@ -2,12 +2,12 @@
 
 from fastapi import HTTPException
 
-from . import agent_sandbox, ingresses, kata, kubernetes, omnigent, openshell
+from . import agent_sandbox, exposed_ports, kata, kubernetes, omnigent, openshell
 
 PROVIDERS = (agent_sandbox, openshell)
-PROFILE_OPTIONS = (ingresses,)
+PROFILE_OPTIONS = (exposed_ports,)
 SCOPE_RECONCILERS = {"kubernetes": kubernetes.policy}
-UI_INTEGRATIONS = (openshell.policy, kubernetes.policy, ingresses.panel)
+UI_INTEGRATIONS = (openshell.policy, kubernetes.policy, exposed_ports.panel)
 
 
 def profile_ui(profile):

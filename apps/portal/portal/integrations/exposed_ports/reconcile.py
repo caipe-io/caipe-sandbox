@@ -1,0 +1,83 @@
+"""Reconcile saved port attachments, including cleanup after VM deletion."""
+
+import asyncio
+import logging
+
+from ...coordination import claim
+from ...storage import StorageError
+from . import kubernetes_ingress, profile
+
+RETRYABLE_ERRORS = (StorageError, *kubernetes_ingress.API_ERRORS)
+
+
+def sync(routing, store, sandbox_id, slot):
+    with claim(
+        store.metadata, f"exposedPorts/{sandbox_id}/{slot}", required=False
+    ) as lease:
+        if not lease:
+            return
+        record = store.metadata.get_sandbox(sandbox_id)
+        entry = store.metadata.attachments(sandbox_id, "exposedPorts", slot).get(
+            str(slot)
+        )
+        if not record or not entry:
+            return
+        platform = profile.policy(store)
+        enabled = (
+            not record.deleted_at
+            and profile.supports_sandbox(record)
+            and entry["desired"]["enabled"]
+            and int(slot) in platform.ports(profile.options(record))
+        )
+
+        def bind_uid(previous, current):
+            store.metadata.bind_attachment_object(
+                sandbox_id, "exposedPorts", slot, previous, current
+            )
+
+        absent = routing.reconcile(
+            store.settings,
+            record,
+            platform,
+            entry,
+            enabled=enabled,
+            check_lease=lease.check,
+            bind_uid=bind_uid,
+        )
+        if absent and (record.deleted_at or not entry["desired"]["enabled"]):
+            store.metadata.defer_attachment_check(
+                sandbox_id, "exposedPorts", slot, entry["revision"]
+            )
+
+
+def reconcile(store, stopping):
+    routing = kubernetes_ingress.KubernetesIngress()
+    after = None
+    while not stopping():
+        ids = store.metadata.attachment_ids("exposedPorts", after=after)
+        if not ids:
+            return
+        for sandbox_id, slot in ids:
+            if stopping():
+                return
+            try:
+                sync(routing, store, sandbox_id, slot)
+            except RETRYABLE_ERRORS:
+                logging.getLogger(__name__).warning(
+                    "exposed_port_sync_failed sandbox=%s port=%s", sandbox_id, slot
+                )
+        after = ids[-1]
+
+
+async def maintain(store, stop):
+    while not stop.is_set():
+        try:
+            work = asyncio.create_task(asyncio.to_thread(reconcile, store, stop.is_set))
+            try:
+                await asyncio.shield(work)
+            except asyncio.CancelledError:
+                await work
+                raise
+        except StorageError:
+            logging.getLogger(__name__).warning("preview_attachment_store_unavailable")
+        await asyncio.sleep(10)

@@ -12,9 +12,9 @@ from .profile import (
     policy,
     supports_sandbox as supports_sandbox,
 )
-from .routes import route_statuses
+from .kubernetes_ingress import KubernetesIngress
 
-descriptor = {"id": "ingresses", "title": "Exposed ports", "icon": "network"}
+descriptor = {"id": "exposedPorts", "title": "Exposed ports", "icon": "network"}
 requires_native = False
 
 
@@ -32,12 +32,16 @@ def read(backend, native, record):
     store = backend.store
     platform = policy(store)
     allowed = platform.ports(options(record))
-    entries = store.metadata.attachments(record.id, "ingresses")
+    entries = store.metadata.attachments(record.id, "exposedPorts")
     active = {
         key: entry for key, entry in entries.items() if entry["desired"]["enabled"]
     }
     eligible = {key: entry for key, entry in active.items() if int(key) in allowed}
-    statuses = route_statuses(store, record, platform, eligible) if eligible else {}
+    statuses = (
+        KubernetesIngress().statuses(store.settings, record, platform, eligible)
+        if eligible
+        else {}
+    )
     return {
         "available": [
             {
@@ -51,7 +55,7 @@ def read(backend, native, record):
             {
                 "port": int(key),
                 "revision": active[key]["revision"],
-                "status": statuses.get(key, "Disabled by policy"),
+                **statuses.get(key, {"status": "Disabled by policy", "ready": False}),
                 "url": f"https://{hostname(record, platform, key)}/"
                 if key in eligible
                 else None,
@@ -83,7 +87,7 @@ def update(backend, sandbox, update, actor):
         raise HTTPException(409, "Port is already removed")
     store.metadata.save_attachment(
         record.id,
-        "ingresses",
+        "exposedPorts",
         change.port,
         update.native_revision,
         {"enabled": enabled},

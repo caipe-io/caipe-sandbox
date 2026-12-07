@@ -428,7 +428,7 @@ class SQLMetadataStore:
     def preview_launch(self, sandbox_id, revision, digest, *, redeem=False):
         match = attachments.update().where(
             attachments.c.sandbox_id == str(sandbox_id),
-            attachments.c.integration == "ingresses",
+            attachments.c.integration == "exposedPorts",
             attachments.c.revision == revision,
         )
         if redeem:

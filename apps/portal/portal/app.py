@@ -203,7 +203,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
             if previews.platform.domain:
                 tasks.append(
                     asyncio.create_task(
-                        preview_routes.maintain(app.state.store, reconciliation_stop)
+                        preview_reconciliation.maintain(app.state.store, reconciliation_stop)
                     )
                 )
 
@@ -316,9 +316,9 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
             https_only=True,
         )
 
-    from .integrations.ingresses import routes as preview_routes
-    from .integrations.ingresses.access import Access
-    from .integrations.ingresses.proxy import PreviewHosts
+    from .integrations.exposed_ports import reconcile as preview_reconciliation
+    from .integrations.exposed_ports.access import Access
+    from .integrations.exposed_ports.proxy import PreviewHosts
 
     previews = Access(settings)
     app.add_middleware(PreviewHosts, portal=app, access=previews)
@@ -1001,7 +1001,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
             await asyncio.to_thread(app.state.store.configure, name, owner, body)
         )
 
-    @app.post(prefix + "/api/sandboxes/{name}/integrations/ingresses/ports/{port}/launch")
+    @app.post(prefix + "/api/sandboxes/{name}/integrations/exposedPorts/ports/{port}/launch")
     async def launch_preview(name: str, port: int, request: Request):
         owner = await user_target(request, name)
         if not previews.platform.enabled:

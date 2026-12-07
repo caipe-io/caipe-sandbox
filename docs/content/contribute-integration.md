@@ -16,7 +16,7 @@ select which profiles to offer.
 | A create panel, a post-create action or a section in **Network & security** | Register a Python panel controller and its JavaScript UI with the same panel ID.                                         | OpenShell creation settings and policy editing, Kubernetes namespace policy      |
 | An inventory badge                                                          | Return an `IntegrationStatus` from provider status or register an independent status source.                             | OpenShell admission status, Kata runtime configuration, Omnigent startup service |
 | A tool, login helper or service inside an existing sandbox                  | Use the workload image, native startup command, `helpers` or the guest's service configuration.                          | Omnigent host startup and profile helpers                                        |
-| An optional setting shared by multiple providers                            | Register a typed model in `PROFILE_OPTIONS` and add its Helm schema. Consumers read the setting from the parsed profile. | The `ingresses` port allowlist.        |
+| An optional setting shared by multiple providers                            | Register a typed model in `PROFILE_OPTIONS` and add its Helm schema. Consumers read the setting from the parsed profile. | The `exposedPorts` port allowlist.        |
 | A controller that repairs namespace drift                                   | Register the controller in `SCOPE_RECONCILERS` and implement eligibility and reconciliation.                             | Kubernetes NetworkPolicy                                                         |
 | A hosting or protocol integration                                           | Work at the portal authentication, navigation or protocol boundary.                                                      | CAIPE embedding and MCP                                                          |
 
@@ -48,17 +48,25 @@ and [saved state](saved-state.mdx).
 | **Agent Sandbox** · Kubernetes provider, lifecycle, drift repair and execution         | `agentSandbox.enabled` optionally installs the controller. `integrations.agentSandbox.spec` selects the Pod workload. The deployment sets approved runtimes and resource limits, and `ui.resources` supplies per-profile bounds.            | Select a profile and size. A fully suspended sandbox can change CPU and memory. Admin inventory reports the VM lifecycle.                                       |
 | **OpenShell** · gateway provider, create panel, live policy editor and admission badge | `settings.openShell` connects the portal to the gateway. `integrations.openShell.spec` sets the workload and initial policy.                                                                                                                | Set startup restrictions at creation, edit supported live network rules and inspect admission status. See the [worked example](#worked-example-with-openshell). |
 | **Kubernetes NetworkPolicy** · namespace reconciler and security panel                 | `namespacePolicy` supplies the deployment baseline through `PORTAL_NAMESPACE_POLICY`. The controller works on managed namespaces.                                                                                                           | Inspect **Network & security**. Platform admins can edit supported namespace rules. An edit affects sandboxes sharing the namespace.                            |
-| **Kubernetes Ingress** · attachment controller, port panel and owner preview | Platform settings select the DNS zone, TLS Secret, IngressClass and allowed ports. The saved profile restricts those ports through `integrations.ingresses.allowedPorts`. | Choose an allowed port, open the app or remove its exposure. See [Expose an application port](ingresses.md). |
+| **Exposed ports** · port panel, owner preview and route reconciliation | Platform settings select the DNS zone, TLS Secret, IngressClass and allowed ports. The saved profile restricts those ports through `integrations.exposedPorts.allowedPorts`. | Choose an allowed port, open the app or remove its exposure. See [Expose an application port](exposed-ports.md). |
 | **Kata** · RuntimeClass status source                                                  | Operators install the runtime independently or with `kata.enabled`. They approve classes with `settings.allowedRuntimeClasses` and set a default with `settings.runtimeClass`. An Agent Sandbox profile can select a class in its Pod spec. | Select an offered profile. The badge reports **Configured** when the observed RuntimeClass selects a Kata handler.                                              |
 | **Omnigent** · guest startup service and status source                                 | The provider profile selects a suitable image and the `sandbox-start --service omnigent` command. Profile helpers can supply sign-in. `omnigent.enabled` optionally installs the Omnigent service.                                          | Run the image's login and registration flow. The badge reports configured startup. Connection health is owned by the guest and the Omnigent service.            |
 | **MCP** · portal protocol, authorization and per-VM opt-in                             | Helm's `mcp` values become `PORTAL_MCP_POLICY`, including deployment enablement and tool limits.                                                                                                                                            | Enable MCP for an eligible sandbox. Admin inventory shows the deployment setting and the number of opted-in sandboxes. See [MCP access](mcp.md).                |
 | **CAIPE embedding** · hosted identity and browser navigation                           | `auth.mode`, `auth.caipe`, the portal origin and base path must agree with the host's catalog and routes.                                                                                                                                   | Launch the embedded portal and terminal using the verified host identity. See [CAIPE embedding](caipe-embedding.md).                                            |
 
-The [port exposure integration](ingresses.md) combines the real `ingresses` profile
-option, an existing-sandbox panel, and the provider's optional `preview_target`
-method. Its attachment worker scans saved intent independently of active VMs
-so that deletion cleanup can finish. The Kubernetes namespace reconciler runs
-once per namespace and would miss that lifecycle.
+The [exposedPorts feature](exposed-ports.md) uses the profile option and
+existing-sandbox panel registries. Its `reconcile.py` worker owns the saved
+per-port intent, operation leases and cleanup after VM deletion.
+`kubernetes_ingress.py` owns the native Ingress spec, observation and changes.
+The panel returns a boolean `ready` and a human-readable `status` for each port.
+
+To support exposed ports in a sandbox provider, implement
+`preview_target(sandbox)`. Return a `PreviewTarget` with a verified workload
+identity and an `open_socket(port)` callable. Check that the same workload
+still owns the connection before handing the socket to the portal. Agent
+Sandbox uses Kubernetes Pod port-forward. OpenShell checks supervisor policy
+admission and uses the gateway's mTLS `ForwardTcp` RPC. Both providers use
+the same routing module, owner authorization and browser panel.
 
 To check what the portal sees, open **All sandboxes → Integrations** as an
 administrator. It summarizes registered providers, offered profiles, available

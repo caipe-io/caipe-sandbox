@@ -154,11 +154,12 @@ mcp:
   docs_url: https://caipe-io.github.io/caipe-sandbox/guide/mcp
 settings:
   # Sandbox app previews. The TLS Secret belongs in the portal namespace.
-  ingresses:
+  exposedPorts:
     enabled: false
     domain: ""
-    className: ""
-    tlsSecret: ""
+    ingress:
+      className: ""
+      tlsSecret: ""
     allowedPorts: [8080]
   # Up to three links in the top-right bar. Use [] to hide all links.
   headerLinks:

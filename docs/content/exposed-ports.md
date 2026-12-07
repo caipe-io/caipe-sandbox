@@ -9,8 +9,8 @@ preview session. Applications can listen on loopback.
 
 | Who | Where | Example |
 | --- | --- | --- |
-| Platform engineer | Helm `settings.ingresses` | Select the IngressClass, DNS zone and TLS Secret. Allow ports 3000, 8000 and 8080. |
-| Profile author | `profiles[].integrations.ingresses.allowedPorts` | Offer 3000 and 8080 on the web-app profile. Omit the integration from profiles that do not offer previews. |
+| Platform engineer | Helm `settings.exposedPorts` | Select the IngressClass, DNS zone and TLS Secret. Allow ports 3000, 8000 and 8080. |
+| Profile author | `profiles[].integrations.exposedPorts.allowedPorts` | Offer 3000 and 8080 on the web-app profile. Omit the integration from profiles that do not offer previews. |
 | Sandbox owner | **Actions → Exposed ports** | Add either or both offered ports, open each app, or remove a port independently. |
 
 ## Configure a deployment and profile
@@ -24,11 +24,12 @@ Run the metadata schema upgrade before enabling previews.
 
 ```yaml
 settings:
-  ingresses:
+  exposedPorts:
     enabled: true
     domain: preview.example.net
-    className: internal
-    tlsSecret: preview-wildcard-tls
+    ingress:
+      className: internal
+      tlsSecret: preview-wildcard-tls
     allowedPorts: [3000, 8000, 8080]
 ```
 
@@ -41,17 +42,17 @@ profiles:
     integrations:
       agentSandbox:
         spec: # supply the native workload spec here
-      ingresses:
+      exposedPorts:
         allowedPorts: [3000, 8080]
 ```
 
-The [complete example values file](https://github.com/caipe-io/caipe-sandbox/blob/main/apps/portal/examples/ingresses.values.yaml)
+The [complete example values file](https://github.com/caipe-io/caipe-sandbox/blob/main/apps/portal/examples/exposed-ports.values.yaml)
 includes the workload specification. Merge its profile into your catalog to
 retain existing entries. Helm passes the deployment settings through
-`PORTAL_INGRESSES`. Updating the profile affects newly created VMs. Changing
+`PORTAL_EXPOSED_PORTS`. Updating the profile affects newly created VMs. Changing
 the platform allowlist applies to existing previews when the portal rolls out.
 
-For an OpenShell profile, put the same `ingresses` block beside
+For an OpenShell profile, put the same `exposedPorts` block beside
 `integrations.openShell`. Keep the profile's existing native spec, policy
 and gateway settings. The port manager and allowlist work the same way.
 
@@ -70,8 +71,9 @@ and gateway settings. The port manager and allowlist work the same way.
 3. When a row shows **Ingress configured**, choose **Open app**. Port 3000
    opens at `https://s-<sandbox-uuid-without-hyphens>-p3000.preview.example.net/`.
    Port 8080 gets the sibling hostname ending in `-p8080.preview.example.net`.
-   The status reflects the observed Ingress spec. DNS, certificate validity
-   and the application listener are checked by opening the URL.
+   The panel API reports `ready: true` once the observed Ingress matches the
+   desired route. **Open app** uses that flag. Its accompanying `status` is
+   display text. Opening the URL exercises DNS, TLS and the app listener.
 4. Use **Remove port 3000** on its row. Reload both browser tabs. The 3000
    session loses access, while the 8080 app remains accessible.
 

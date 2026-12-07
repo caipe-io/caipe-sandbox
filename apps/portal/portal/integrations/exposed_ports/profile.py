@@ -11,24 +11,31 @@ DNS_LABEL = r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?"
 DNS_NAME = rf"^{DNS_LABEL}(?:\.{DNS_LABEL})*$"
 
 
-class IngressProfile(BaseModel):
+class ExposedPortsProfile(BaseModel):
     model_config = ConfigDict(extra="forbid")
     allowedPorts: Ports
+
+
+class IngressSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    className: str = Field(default="", max_length=253, pattern=rf"^$|{DNS_NAME}")
+    tlsSecret: str = Field(default="", max_length=253, pattern=rf"^$|{DNS_NAME}")
 
 
 class Platform(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     enabled: bool = False
     domain: str = Field(default="", max_length=210, pattern=rf"^$|{DNS_NAME}")
-    className: str = Field(default="", max_length=253, pattern=rf"^$|{DNS_NAME}")
-    tlsSecret: str = Field(default="", max_length=253, pattern=rf"^$|{DNS_NAME}")
+    ingress: IngressSettings = Field(default_factory=IngressSettings)
     allowedPorts: Ports = Field(default_factory=lambda: [8080])
 
     @model_validator(mode="after")
     def configured(self):
-        if self.enabled and not (self.domain and self.className and self.tlsSecret):
+        if self.enabled and not (
+            self.domain and self.ingress.className and self.ingress.tlsSecret
+        ):
             raise ValueError(
-                "Enabled ingresses require domain, className and tlsSecret"
+                "Enabled exposedPorts require domain, ingress.className and ingress.tlsSecret"
             )
         return self
 
@@ -54,8 +61,8 @@ def options(record):
         "integrations", {}
     )
     return (
-        IngressProfile.model_validate(blocks["ingresses"])
-        if "ingresses" in blocks
+        ExposedPortsProfile.model_validate(blocks["exposedPorts"])
+        if "exposedPorts" in blocks
         else None
     )
 
@@ -71,7 +78,7 @@ def supports_sandbox(record):
 
 
 def policy(store):
-    return Platform.model_validate_json(store.settings.ingresses)
+    return Platform.model_validate_json(store.settings.exposed_ports)
 
 
 def hostname(record, platform, port):

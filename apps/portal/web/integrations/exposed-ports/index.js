@@ -60,11 +60,11 @@ export async function openPanel(dialog, request, row) {
     item.querySelector("strong").textContent = exposure.port;
     const badge = item.querySelector(".port-state");
     badge.textContent = exposure.status;
-    badge.classList.toggle("configured", exposure.status === "Ingress configured");
+    badge.classList.toggle("configured", exposure.ready === true);
     item.querySelector("code").textContent = exposure.url || "HTTPS unavailable";
     const open = item.querySelector("[data-open]");
     open.hidden = !request.launch;
-    open.disabled = !state.can_edit || !state.editable || !exposure.url || row.state !== "Running" || exposure.status !== "Ingress configured";
+    open.disabled = !state.can_edit || !state.editable || !exposure.url || row.state !== "Running" || exposure.ready !== true;
     open.onclick = async () => {
       const page = window.open("about:blank", "_blank");
       if (!page) return report("Allow a new tab to open the preview.");
@@ -108,7 +108,7 @@ export async function openPanel(dialog, request, row) {
       if (!current() || version !== pendingRead) return;
       state = data;
       display();
-      if (Date.now() < pollUntil && data.exposures.some(e => ["Waiting for Ingress", "Updating Ingress"].includes(e.status))) {
+      if (Date.now() < pollUntil && data.exposures.some(exposure => exposure.url && exposure.ready === false)) {
         timer = setTimeout(() => { if (current() && !working) load(pollUntil); }, 2500);
       }
     } catch (error) { report(error.message); }
@@ -153,4 +153,4 @@ export async function openPanel(dialog, request, row) {
   await load();
 }
 
-export default {id:"ingresses", openPanel};
+export default {id:"exposedPorts", openPanel};

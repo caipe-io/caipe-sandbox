@@ -166,8 +166,8 @@ spec:
               value: {{ .Values.namespace | toJson | quote }}
             - name: PORTAL_DEFAULT_PROFILE
               value: {{ .Values.defaultProfile | quote }}
-            - name: PORTAL_INGRESSES
-              value: {{ .Values.settings.ingresses | toJson | quote }}
+            - name: PORTAL_EXPOSED_PORTS
+              value: {{ .Values.settings.exposedPorts | toJson | quote }}
             - name: PORTAL_PROFILES_FILE
               value: /etc/portal-profiles/profiles.json
             - name: PORTAL_ORIGIN

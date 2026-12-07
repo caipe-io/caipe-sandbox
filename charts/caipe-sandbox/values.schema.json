@@ -239,7 +239,7 @@
               {"required": ["openShell"]}
             ],
             "properties": {
-              "ingresses": {
+              "exposedPorts": {
                 "type": "object", "additionalProperties": false, "required": ["allowedPorts"],
                 "properties": {"allowedPorts": {"$ref": "#/definitions/PreviewPorts"}}
               },
@@ -390,20 +390,26 @@
     "settings": {
       "type": "object",
       "properties": {
-        "ingresses": {
+        "exposedPorts": {
           "type": "object", "additionalProperties": false,
           "if": {"required": ["enabled"], "properties": {"enabled": {"const": true}}},
           "then": {
-            "required": ["domain", "className", "tlsSecret", "allowedPorts"],
+            "required": ["domain", "ingress", "allowedPorts"],
             "properties": {
-              "domain": {"minLength": 1}, "className": {"minLength": 1}, "tlsSecret": {"minLength": 1}
+              "domain": {"minLength": 1},
+              "ingress": {
+                "required": ["className", "tlsSecret"],
+                "properties": {"className": {"minLength": 1}, "tlsSecret": {"minLength": 1}}
+              }
             }
           },
           "properties": {
             "enabled": {"type": "boolean"},
             "domain": {"type": "string"},
-            "className": {"type": "string"},
-            "tlsSecret": {"type": "string"},
+            "ingress": {
+              "type": "object", "additionalProperties": false,
+              "properties": {"className": {"type": "string"}, "tlsSecret": {"type": "string"}}
+            },
             "allowedPorts": {"$ref": "#/definitions/PreviewPorts"}
           }
         },

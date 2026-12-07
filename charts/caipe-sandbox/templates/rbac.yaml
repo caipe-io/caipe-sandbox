@@ -19,7 +19,7 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     verbs: [get, list]
-  {{- if .Values.settings.ingresses.enabled }}
+  {{- if .Values.settings.exposedPorts.enabled }}
   - apiGroups: [""]
     resources: [pods/portforward]
     verbs: [get, create]

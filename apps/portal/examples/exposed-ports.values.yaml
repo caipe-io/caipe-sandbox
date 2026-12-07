@@ -1,17 +1,18 @@
 # Install alongside the deployment's normal portal image, auth and runtime settings.
 settings:
-  ingresses:
+  exposedPorts:
     enabled: true
     domain: preview.example.net
-    className: internal
-    tlsSecret: preview-wildcard-tls
+    ingress:
+      className: internal
+      tlsSecret: preview-wildcard-tls
     allowedPorts: [3000, 8000, 8080]
 defaultProfile: web-app
 profiles:
   - id: web-app
     title: Web application
     integrations:
-      ingresses:
+      exposedPorts:
         allowedPorts: [3000, 8080]
       agentSandbox:
         spec:

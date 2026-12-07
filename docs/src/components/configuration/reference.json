@@ -318,7 +318,7 @@
       "legacyPath": "openShell.spec"
     },
     {
-      "path": "integrations.ingresses.allowedPorts",
+      "path": "integrations.exposedPorts.allowedPorts",
       "type": "array",
       "required": true,
       "minItems": 1,
@@ -804,27 +804,27 @@
       "default": "https://caipe-io.github.io/caipe-sandbox/guide/mcp"
     },
     {
-      "path": "settings.ingresses.enabled",
+      "path": "settings.exposedPorts.enabled",
       "type": "boolean",
       "default": false
     },
     {
-      "path": "settings.ingresses.domain",
+      "path": "settings.exposedPorts.domain",
       "type": "string",
       "default": ""
     },
     {
-      "path": "settings.ingresses.className",
+      "path": "settings.exposedPorts.ingress.className",
       "type": "string",
       "default": ""
     },
     {
-      "path": "settings.ingresses.tlsSecret",
+      "path": "settings.exposedPorts.ingress.tlsSecret",
       "type": "string",
       "default": ""
     },
     {
-      "path": "settings.ingresses.allowedPorts",
+      "path": "settings.exposedPorts.allowedPorts",
       "type": "array",
       "default": [
         8080
@@ -1350,7 +1350,7 @@
       "default": "[]"
     },
     {
-      "path": "PORTAL_INGRESSES",
+      "path": "PORTAL_EXPOSED_PORTS",
       "type": "str",
       "default": "{}"
     },

@@ -91,6 +91,22 @@ export const modules = {
     path: "apps/portal/portal/integrations/__init__.py",
     job: "Register providers, optional profile keys, scope reconcilers, panels and status sources.",
   },
+  exposedPorts: {
+    path: "apps/portal/portal/integrations/exposed_ports/reconcile.py",
+    job: "Reconcile saved per-port intent and clean up routes after sandbox deletion.",
+  },
+  kubernetesIngress: {
+    path: "apps/portal/portal/integrations/exposed_ports/kubernetes_ingress.py",
+    job: "Manage exact-host Ingresses and report observed route readiness.",
+  },
+  previewTarget: {
+    path: "apps/portal/portal/integrations/preview_target.py",
+    job: "Bind a verified workload identity to the provider's application-port connector.",
+  },
+  portPanel: {
+    path: "apps/portal/web/integrations/exposed-ports/index.js",
+    job: "List, add, open and remove exposed ports using route readiness from the API.",
+  },
   integrationStatus: {
     path: "apps/portal/portal/integrations/status.py",
     job: "Define the status, metadata and local image contract for inventory badges.",
@@ -292,6 +308,7 @@ export const components = [
       "ui",
       "webIntegrations",
       "webIntegrationRegistry",
+      "portPanel",
       "integrationBadges",
       "socket",
     ],
@@ -431,6 +448,9 @@ export const components = [
     files: [
       "registry",
       "integrationStatus",
+      "exposedPorts",
+      "kubernetesIngress",
+      "previewTarget",
       "direct",
       "directExec",
       "protected",

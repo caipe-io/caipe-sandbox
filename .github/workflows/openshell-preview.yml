@@ -3,10 +3,10 @@ on:
   pull_request:
     paths:
       - ".github/workflows/openshell-preview.yml"
-      - "apps/portal/portal/integrations/ingresses/**"
+      - "apps/portal/portal/integrations/exposed_ports/**"
       - "apps/portal/portal/integrations/openshell/**"
       - "apps/portal/portal/integrations/preview_target.py"
-      - "apps/portal/examples/ingresses.values.yaml"
+      - "apps/portal/examples/exposed-ports.values.yaml"
       - "apps/portal/uv.lock"
       - "charts/caipe-sandbox/charts/helm-chart-*.tgz"
       - "scripts/integrations/openshell/check-preview.py"

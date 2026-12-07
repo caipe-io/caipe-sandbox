@@ -18,15 +18,14 @@ from test_portal import OWNER, OTHER, Omnigent
 from test_profiles import store_for
 from portal.app import create_app
 from portal.integrations.agent_sandbox import preview
-from portal.integrations.ingresses import panel, routes
-from portal.integrations.ingresses.access import COOKIE
-from portal.integrations.ingresses.profile import IngressProfile, Platform
+from portal.integrations.exposed_ports import kubernetes_ingress, panel, reconcile
+from portal.integrations.exposed_ports.access import COOKIE
+from portal.integrations.exposed_ports.profile import ExposedPortsProfile, Platform
 
 PLATFORM = dict(
     enabled=True,
     domain="sandbox-preview.example.net",
-    className="internal",
-    tlsSecret="sandbox-preview-tls",
+    ingress={"className": "internal", "tlsSecret": "sandbox-preview-tls"},
     allowedPorts=[3000, 8000, 8080],
 )
 API = CAIPE.base_path + "/api"
@@ -38,10 +37,10 @@ def setup(monkeypatch):
     offered = next(p for p in profiles if p["id"] == CAIPE.default_profile)
     offered["integrations"] = {
         "agentSandbox": offered.pop("agentSandbox"),
-        "ingresses": {"allowedPorts": [3000, 8080, 9999]},
+        "exposedPorts": {"allowedPorts": [3000, 8080, 9999]},
     }
     settings = replace(
-        CAIPE, profiles=json.dumps(profiles), ingresses=json.dumps(PLATFORM)
+        CAIPE, profiles=json.dumps(profiles), exposed_ports=json.dumps(PLATFORM)
     )
     store, kube = store_for(settings)
     sandbox = store.create(OWNER)
@@ -68,12 +67,12 @@ def setup(monkeypatch):
     api.list_namespaced_ingress.return_value.items = []
     api.read_namespaced_ingress.side_effect = ApiException(404)
     api.create_namespaced_ingress.return_value.metadata.uid = "ingress-one"
-    monkeypatch.setattr(routes.client, "NetworkingV1Api", lambda: api)
+    monkeypatch.setattr(kubernetes_ingress.client, "NetworkingV1Api", lambda: api)
 
     async def no_periodic_work(*args):
         return
 
-    monkeypatch.setattr(routes, "maintain", no_periodic_work)
+    monkeypatch.setattr(reconcile, "maintain", no_periodic_work)
     with TestClient(
         create_app(settings, store, Omnigent()), base_url=CAIPE.origin
     ) as browser:
@@ -104,7 +103,7 @@ def edit(browser, path, port, *, revision=None, action="add"):
 
 def test_owner_exposes_opens_and_removes(setup, monkeypatch):
     browser, store, _api, pod, sandbox = setup
-    path = f"{API}/sandboxes/{sandbox.name}/integrations/ingresses"
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
     assert browser.get(path, headers=headers()).json()["available"] == [
         {"port": 3000, "revision": "none"},
         {"port": 8080, "revision": "none"},
@@ -120,6 +119,7 @@ def test_owner_exposes_opens_and_removes(setup, monkeypatch):
     info = browser.get(path, headers=headers()).json()
     url = info["exposures"][0]["url"]
     assert info["exposures"][0]["status"] == "Waiting for Ingress"
+    assert info["exposures"][0]["ready"] is False
     assert browser.get(url).status_code == 403
     assert (
         browser.get(url + "apps/sandbox/api/profiles", headers=headers()).status_code
@@ -182,14 +182,16 @@ def test_owner_exposes_opens_and_removes(setup, monkeypatch):
 
 def test_reconcile_creates_and_deletes_only_bound_ingress(setup):
     browser, store, api, _, sandbox = setup
-    path = f"{API}/sandboxes/{sandbox.name}/integrations/ingresses"
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
     assert edit(browser, path, 8080).status_code == 200
-    routes.sync(api, store, str(sandbox.record.id), "8080")
+    reconcile.sync(
+        kubernetes_ingress.KubernetesIngress(), store, str(sandbox.record.id), "8080"
+    )
     ns, desired = api.create_namespaced_ingress.call_args.args
     assert desired["spec"]["tls"] == [
         {
             "hosts": [f"s-{sandbox.record.id.hex}-p8080.{PLATFORM['domain']}"],
-            "secretName": PLATFORM["tlsSecret"],
+            "secretName": PLATFORM["ingress"]["tlsSecret"],
         }
     ]
     assert ns == store.settings.portal_namespace
@@ -197,16 +199,37 @@ def test_reconcile_creates_and_deletes_only_bound_ingress(setup):
         desired["spec"]["rules"][0]["http"]["paths"][0]["backend"]["service"]["name"]
         == store.settings.portal_service_account
     )
+    live = api.read_namespaced_ingress.return_value
+    live.metadata.name = desired["metadata"]["name"]
+    live.metadata.labels = desired["metadata"]["labels"]
+    live.metadata.uid = "ingress-one"
+    live.metadata.deletion_timestamp = None
+    api.list_namespaced_ingress.return_value.items = [live]
+    api.api_client.sanitize_for_serialization.return_value = desired["spec"]
+
+    def route():
+        return browser.get(path, headers=headers()).json()["exposures"][0]
+
+    assert route()["ready"] is True
+    live.metadata.deletion_timestamp = "2026-01-01T00:00:00Z"
+    assert route()["ready"] is False
+    live.metadata.deletion_timestamp = None
+    api.api_client.sanitize_for_serialization.return_value = {}
+    assert route()["ready"] is False
     assert edit(browser, path, 8080, action="remove").status_code == 200
     api.read_namespaced_ingress.side_effect = None
     live = api.read_namespaced_ingress.return_value
     live.metadata.labels = desired["metadata"]["labels"]
     live.metadata.uid = "different-object"
-    routes.sync(api, store, str(sandbox.record.id), "8080")
+    reconcile.sync(
+        kubernetes_ingress.KubernetesIngress(), store, str(sandbox.record.id), "8080"
+    )
     api.delete_namespaced_ingress.assert_not_called()
     live.metadata.uid = "ingress-one"
     live.metadata.resource_version = "17"
-    routes.sync(api, store, str(sandbox.record.id), "8080")
+    reconcile.sync(
+        kubernetes_ingress.KubernetesIngress(), store, str(sandbox.record.id), "8080"
+    )
     assert api.delete_namespaced_ingress.call_args.kwargs["body"]["preconditions"] == {
         "uid": "ingress-one",
         "resourceVersion": "17",
@@ -218,7 +241,7 @@ def test_platform_policy_and_workload_eligibility():
         Platform(enabled=True)
     with pytest.raises(ValidationError):
         Platform(**{**PLATFORM, "domain": "*.example.net"})
-    assert not Platform().ports(IngressProfile(allowedPorts=[8080]))
+    assert not Platform().ports(ExposedPortsProfile(allowedPorts=[8080]))
     assert panel.supports_sandbox(
         SimpleNamespace(
             provider="openShell",
@@ -226,7 +249,7 @@ def test_platform_policy_and_workload_eligibility():
                 "definition": {
                     "integrations": {
                         "openShell": {},
-                        "ingresses": {"allowedPorts": [8080]},
+                        "exposedPorts": {"allowedPorts": [8080]},
                     }
                 }
             },
@@ -245,10 +268,10 @@ def test_websocket_revoked_while_open(setup, monkeypatch):
     from fastapi import FastAPI, WebSocket
     from starlette.websockets import WebSocketDisconnect
     from test_caipe_transport import running
-    from portal.integrations.ingresses import proxy
+    from portal.integrations.exposed_ports import proxy
 
     browser, _, _, _, sandbox = setup
-    path = f"{API}/sandboxes/{sandbox.name}/integrations/ingresses"
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
     assert edit(browser, path, 8080).status_code == 200
     launch = browser.post(path + "/ports/8080/launch", headers=headers()).json()
     response = browser.post(
@@ -299,11 +322,13 @@ def test_websocket_revoked_while_open(setup, monkeypatch):
 
 def test_reconcile_after_lost_create_response(setup):
     browser, store, api, _, sandbox = setup
-    path = f"{API}/sandboxes/{sandbox.name}/integrations/ingresses"
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
     assert edit(browser, path, 8080).status_code == 200
     api.create_namespaced_ingress.side_effect = ApiException(504)
     with pytest.raises(ApiException):
-        routes.sync(api, store, sandbox.record.id, "8080")
+        reconcile.sync(
+            kubernetes_ingress.KubernetesIngress(), store, sandbox.record.id, "8080"
+        )
     assert edit(browser, path, 8080, action="remove").status_code == 200
     api.read_namespaced_ingress.side_effect = None
     live = api.read_namespaced_ingress.return_value
@@ -312,7 +337,9 @@ def test_reconcile_after_lost_create_response(setup):
     ]
     live.metadata.uid = "late-object"
     live.metadata.resource_version = "2"
-    routes.sync(api, store, sandbox.record.id, "8080")
+    reconcile.sync(
+        kubernetes_ingress.KubernetesIngress(), store, sandbox.record.id, "8080"
+    )
     assert (
         api.delete_namespaced_ingress.call_args.kwargs["body"]["preconditions"]["uid"]
         == "late-object"
@@ -321,7 +348,7 @@ def test_reconcile_after_lost_create_response(setup):
 
 def test_multiple_ports_are_independent(setup):
     browser, store, _, _, sandbox = setup
-    path = f"{API}/sandboxes/{sandbox.name}/integrations/ingresses"
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
 
     def credentials(port):
         grant = browser.post(path + f"/ports/{port}/launch", headers=headers()).json()
@@ -340,7 +367,7 @@ def test_multiple_ports_are_independent(setup):
     assert [entry["port"] for entry in active] == [3000, 8080]
     host1, cookie1 = credentials(3000)
     host2, cookie2 = credentials(8080)
-    from portal.integrations.ingresses.access import Access
+    from portal.integrations.exposed_ports.access import Access
 
     access = Access(store.settings)
     assert host1 != host2
