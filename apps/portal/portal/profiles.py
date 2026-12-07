@@ -116,6 +116,10 @@ class CommonProfile(BaseModel):
         providers = provider_keys()
         if sum(getattr(self, key, None) is not None for key in providers) != 1:
             raise ValueError("Choose exactly one of " + " or ".join(providers))
+        for option in integrations.PROFILE_OPTIONS:
+            validate = getattr(option, "validate_provider", None)
+            if validate and getattr(self, option.key, None) is not None:
+                validate(profile_backend(self))
         if self.envoyEgress is not None:
             raise ValueError(
                 "envoyEgress is deployment-owned and is not integrated yet"

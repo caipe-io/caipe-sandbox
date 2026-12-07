@@ -31,10 +31,39 @@ or an administrator; shared users can view connection details.
 | Tool               | Use                                                                                            |
 | ------------------ | ---------------------------------------------------------------------------------------------- |
 | `list_sandboxes`   | Discover enabled sandboxes you may access. Follow pagination even if a filtered page is empty. |
-| `get_sandbox`      | Confirm the ID, state, runtime requirements and effective limits.                              |
+| `get_sandbox`      | Confirm the ID, state, runtime requirements, effective limits and port capability.                              |
 | `run_command`      | Run a command with optional `cwd`, finite `stdin`, timeout and `run_in_background`.            |
 | `read_execution`   | Read a session's stdout/stderr, status and exit code using its output cursor.                  |
 | `cancel_execution` | Request cancellation, then read the same session to confirm its exit.                          |
+
+When the platform enables exposed ports, MCP also advertises these owner tools.
+
+| Tool | Use |
+| --- | --- |
+| `list_exposed_ports` | Read available ports and current HTTPS routes, including each route’s `ready` flag. |
+| `expose_port` | Request one allowed port on a running sandbox. Repeating the request preserves its existing session. |
+| `remove_exposed_port` | Revoke access to one port. Other ports and the running application are independent. |
+
+For a website preview, inspect `exposed_ports.allowed_ports` in the `get_sandbox` result.
+If it includes 8080, start the app there. Use `run_command` on the same sandbox to check
+the page the owner expects. This example makes a five-second local HTTP request and shows
+the status and first 200 bytes so the agent can recognize the application.
+
+```sh
+python3 -c "from http.client import HTTPConnection; c = HTTPConnection('127.0.0.1', 8080, timeout=5); c.request('GET', '/'); r = c.getresponse(); print(r.status, r.read(200))"
+```
+
+When the expected page responds, call `expose_port` with
+`{"sandbox_id": "<same sandbox ID>", "port": 8080}`. Poll `list_exposed_ports` with a
+bounded wait. Before handing off, use `run_command` to [check the external HTTPS hostname
+from the sandbox](exposed-ports.md#check-the-external-hostname-from-the-sandbox). Report the
+local app response, route status, and observed DNS/TLS result. An unauthenticated `403` after
+a verified TLS handshake is expected. The owner can then use **Actions → Exposed ports → Open app**
+to verify the page from their browser.
+Shared shell permission does not grant these owner tools. The portal and MCP use the
+same saved intent and the same [platform and profile allowlists](exposed-ports.md).
+Disabling MCP stops further MCP port operations. Previously exposed ports remain manageable
+in the portal until the owner removes them or platform policy disables them.
 
 Use ordinary commands such as `pwd`, `ls`, `find`, `git` and available patch tools for file work.
 Each call has its own working directory and environment. A previous `cd` does not affect later calls.

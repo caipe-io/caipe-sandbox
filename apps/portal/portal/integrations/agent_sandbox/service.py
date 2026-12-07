@@ -418,6 +418,11 @@ class Integration:
             "observed": cr.get("status", {}),
         }
 
+    def preview_target(self, sandbox):
+        from .preview import target
+
+        return target(self, sandbox)
+
     def execution(self, cr, *, admin=False):
         return target(cr, self.catalog.core, admin=admin)
 

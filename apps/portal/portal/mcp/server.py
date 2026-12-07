@@ -14,6 +14,8 @@ from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import Field, ValidationError
 from typing import Annotated
 
+from ..integrations.exposed_ports import mcp as port_tools
+from ..integrations.exposed_ports.profile import Platform
 from ..telemetry import bind, event
 from .auth import MCPPolicy, TokenVerifier, principal
 from .sessions import Sessions, ToolFailure
@@ -82,6 +84,7 @@ class MCPService:
         self.policy.validate_settings(settings)
         self.verifier = TokenVerifier(self.policy)
         self.sessions = None
+        self.port_policy = Platform.model_validate_json(settings.exposed_ports)
         message = (
             "CAIPE Sandbox has a web portal where users can manage sandbox lifecycle, "
             "permitted configuration and resources, sharing, and MCP access. "
@@ -99,9 +102,12 @@ class MCPService:
             "portal_url": self.policy.portal_url or None,
             "message": message,
         }
+        instructions = [INSTRUCTIONS]
+        if self.port_policy.enabled:
+            instructions.append(port_tools.INSTRUCTIONS)
         self.server = MCPServer(
             "caipe-sandboxes",
-            instructions=INSTRUCTIONS + "\n\n" + message,
+            instructions="\n\n".join([*instructions, message]),
             token_verifier=self.verifier,
             middleware=[identity_results],
             auth=AuthSettings(
@@ -112,6 +118,8 @@ class MCPService:
             ),
         )
         self.register_tools()
+        if self.port_policy.enabled:
+            port_tools.register(self)
         hosts = list(
             {urlsplit(x).netloc for x in (self.policy.resource_url, settings.origin)}
         )
@@ -278,12 +286,13 @@ class MCPService:
                 self.app.state.store.mcp_sandbox,
                 sandbox_id,
                 actor.owner,
-                shell=action != "get",
+                shell=action not in {"get", "list_exposed_ports"},
             )
             if action == "get":
                 return self.response(
                     {
                         **self.describe(sandbox),
+                        **port_tools.capability(self.port_policy, sandbox, actor),
                         "shell": "/bin/sh",
                         "runtime_requirements": ["python3"],
                         "working_directory": "Image exec default; run pwd or provide cwd explicitly.",
@@ -296,6 +305,11 @@ class MCPService:
                         },
                     }
                 )
+            if action == "list_exposed_ports":
+                data = await asyncio.to_thread(
+                    port_tools.list_ports, self.app.state.store, sandbox, actor.owner
+                )
+                return self.response({**identity, **data})
             actor.require_user()
             if self.policy.execute_scope not in token.scopes:
                 raise ToolFailure(
@@ -303,6 +317,24 @@ class MCPService:
                     "The access token lacks the execution scope.",
                     f"Authorize this MCP resource with {self.policy.execute_scope}.",
                 )
+            if action in {"expose_port", "remove_exposed_port"}:
+                data = await asyncio.to_thread(
+                    port_tools.set_port,
+                    self.app.state.store,
+                    sandbox,
+                    actor.owner,
+                    arguments["port"],
+                    enabled=action == "expose_port",
+                )
+                event(
+                    "mcp_port_update",
+                    category="audit",
+                    action=action,
+                    port=arguments["port"],
+                    **identity,
+                    outcome="confirmed",
+                )
+                return self.response({**identity, **data})
             if action == "run":
                 timeout = arguments["timeout_seconds"]
                 if timeout > self.policy.max_timeout_seconds or any(
@@ -356,7 +388,12 @@ class MCPService:
                     **identity,
                     "code": "SANDBOX_UNAVAILABLE",
                     "message": str(exc.detail),
-                    "next_action": "Check the same sandbox's MCP enablement, shell access, state and pending operations in the portal.",
+                    "next_action": (
+                        "Check this sandbox's ownership, MCP opt-in and allowed ports in the portal. Use list_exposed_ports to refresh its state."
+                        if action
+                        in {"list_exposed_ports", "expose_port", "remove_exposed_port"}
+                        else "Check the same sandbox's MCP enablement, shell access, state and pending operations in the portal."
+                    ),
                     "retryable": False,
                 },
                 error=True,

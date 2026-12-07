@@ -8,6 +8,7 @@ module.exports = {
       label: "Configuration",
       items: [
         "profiles",
+        "exposed-ports",
         "profile-fields",
         "helm-values",
         "environment-variables",

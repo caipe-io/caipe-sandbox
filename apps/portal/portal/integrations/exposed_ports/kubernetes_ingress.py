@@ -1,0 +1,169 @@
+"""Manage exact-host networking.k8s.io/v1 Ingresses for exposed ports."""
+
+import logging
+
+from kubernetes import client
+from kubernetes.client import ApiException
+from urllib3.exceptions import HTTPError
+
+from . import profile
+
+API_ERRORS = (ApiException, HTTPError)
+LABEL = "sandbox.caipe.io/preview-id"
+INSTANCE = "sandbox.caipe.io/preview-instance"
+
+
+def desired_route(record, platform, settings, entry):
+    name = f"preview-{record.id.hex}-{entry['slot']}"
+    host = profile.hostname(record, platform, entry["slot"])
+    return {
+        "apiVersion": "networking.k8s.io/v1",
+        "kind": "Ingress",
+        "metadata": {
+            "name": name,
+            "namespace": settings.portal_namespace,
+            "labels": {
+                LABEL: str(record.id),
+                "sandbox.caipe.io/preview-attachment": entry["ownership"],
+                INSTANCE: settings.portal_service_account,
+            },
+        },
+        "spec": {
+            "ingressClassName": platform.ingress.className,
+            "tls": [{"hosts": [host], "secretName": platform.ingress.tlsSecret}],
+            "rules": [
+                {
+                    "host": host,
+                    "http": {
+                        "paths": [
+                            {
+                                "path": "/",
+                                "pathType": "Prefix",
+                                "backend": {
+                                    "service": {
+                                        "name": settings.portal_service_account,
+                                        "port": {"number": 8000},
+                                    }
+                                },
+                            }
+                        ]
+                    },
+                }
+            ],
+        },
+    }
+
+
+def compare_route(api, entry, live, expected):
+    labels = live.metadata.labels or {}
+    if entry["object_uid"] and entry["object_uid"] != live.metadata.uid:
+        return {"status": "Ingress identity conflict", "ready": False}
+    if any(labels.get(k) != v for k, v in expected["metadata"]["labels"].items()):
+        return {"status": "Ingress name conflict", "ready": False}
+    if live.metadata.deletion_timestamp:
+        return {"status": "Removing Ingress", "ready": False}
+    if api.api_client.sanitize_for_serialization(live.spec) != expected["spec"]:
+        return {"status": "Updating Ingress", "ready": False}
+    return {"status": "Ingress configured", "ready": True}
+
+
+class KubernetesIngress:
+    def __init__(self):
+        self.api = client.NetworkingV1Api()
+
+    def read(self, name, namespace):
+        try:
+            return self.api.read_namespaced_ingress(name, namespace, _request_timeout=5)
+        except ApiException as exc:
+            if exc.status != 404:
+                raise
+            return None
+
+    def statuses(self, settings, record, platform, entries):
+        api = self.api
+        try:
+            # A saved profile permits at most 64 ports.
+            found = api.list_namespaced_ingress(
+                settings.portal_namespace,
+                label_selector=f"{LABEL}={record.id}",
+                limit=65,
+                _request_timeout=5,
+            )
+            by_name = {item.metadata.name: item for item in found.items}
+        except (ApiException, HTTPError):
+            return {
+                key: {"status": "Ingress status unavailable", "ready": False}
+                for key in entries
+            }
+        result = {}
+        for key, entry in entries.items():
+            expected = desired_route(record, platform, settings, entry)
+            name = expected["metadata"]["name"]
+            live = by_name.get(name)
+            if live is None:
+                # A same-name foreign object won't appear in the ownership-label list.
+                try:
+                    live = self.read(name, settings.portal_namespace)
+                except API_ERRORS:
+                    result[key] = {
+                        "status": "Ingress status unavailable",
+                        "ready": False,
+                    }
+                    continue
+            result[key] = (
+                compare_route(api, entry, live, expected)
+                if live
+                else {"status": "Waiting for Ingress", "ready": False}
+            )
+        return result
+
+    def reconcile(
+        self, settings, record, platform, entry, *, enabled, check_lease, bind_uid
+    ):
+        """Apply the desired route and return whether its absence was confirmed."""
+        api = self.api
+        want = desired_route(record, platform, settings, entry)
+        ns, name = want["metadata"]["namespace"], want["metadata"]["name"]
+        live = self.read(name, ns)
+        if live is None:
+            if entry["object_uid"]:
+                check_lease()
+                bind_uid(entry["object_uid"], None)
+            if enabled:
+                check_lease()
+                created = api.create_namespaced_ingress(ns, want, _request_timeout=5)
+                bind_uid(None, created.metadata.uid)
+            return not enabled
+        meta = live.metadata
+        if not all(
+            (meta.labels or {}).get(k) == v
+            for k, v in want["metadata"]["labels"].items()
+        ):
+            logging.getLogger(__name__).warning(
+                "preview_ingress_name_conflict name=%s", name
+            )
+            return False
+        if entry["object_uid"] and entry["object_uid"] != meta.uid:
+            return False
+        if entry["object_uid"] is None:
+            check_lease()
+            bind_uid(None, meta.uid)
+        if not enabled:
+            check_lease()
+            api.delete_namespaced_ingress(
+                name,
+                ns,
+                body={
+                    "preconditions": {
+                        "uid": meta.uid,
+                        "resourceVersion": meta.resource_version,
+                    }
+                },
+                _request_timeout=5,
+            )
+        elif api.api_client.sanitize_for_serialization(live.spec) != want["spec"]:
+            # Keep metadata from admission, operators and other controllers.
+            live.spec = want["spec"]
+            check_lease()
+            api.replace_namespaced_ingress(name, ns, live, _request_timeout=5)
+        return False

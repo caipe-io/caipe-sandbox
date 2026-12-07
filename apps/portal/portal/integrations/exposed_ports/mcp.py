@@ -1,0 +1,123 @@
+"""Owner-scoped MCP tools for the same exposed port intent as the web panel."""
+
+from fastapi import HTTPException
+from mcp.types import CallToolResult, ToolAnnotations
+
+from ...storage import Conflict
+from ..panels import IntegrationUpdate
+from . import profile
+from .profile import Port
+
+INSTRUCTIONS = """When the user wants a website preview, check get_sandbox.exposed_ports and
+list_exposed_ports for an allowed HTTP port. Start the app and use run_command in that same sandbox
+to GET its expected page or health path on 127.0.0.1:<port> with a short timeout. Verify the
+expected HTTP status and content before reporting that the app responds locally.
+Call expose_port once. Poll list_exposed_ports with backoff and a bounded wait. ready=true means
+the owned Ingress matches the requested configuration. DNS, ingress controller updates and TLS
+certificate issuance or loading can take longer. Report a conflict or persistent error to the
+owner and leave the exposure in place while waiting.
+Before asking the owner to open the app, use run_command in the same sandbox to check the exact HTTPS
+url returned for the port. Use Python http.client.HTTPSConnection(hostname, timeout=5) with default
+certificate and hostname verification. Connect, then send HEAD / without credentials or redirects.
+Set timeout_seconds=15 on the tool call. Report DNS/TLS success from the sandbox network and the HTTP
+status separately. A verified 403 is expected for a private preview; it does not prove app health.
+If DNS, certificate validation or the connection fails, report the observed error. Sandbox egress
+may be restricted. Retry transient failures with bounded backoff; never bypass TLS verification.
+The owner verifies the actual page via Actions → Exposed ports → Open app in their browser.
+Use remove_exposed_port to revoke just that port."""
+
+
+def register(service):
+    @service.server.tool(
+        annotations=ToolAnnotations(readOnlyHint=True, idempotentHint=True)
+    )
+    async def list_exposed_ports(sandbox_id: str) -> CallToolResult:
+        """List the owner's available ports and current HTTPS routes, including route configuration status. ready does not probe the application, DNS or TLS."""
+        return await service.tool("list_exposed_ports", sandbox_id=sandbox_id)
+
+    @service.server.tool(
+        annotations=ToolAnnotations(
+            readOnlyHint=False, destructiveHint=False, idempotentHint=True
+        )
+    )
+    async def expose_port(sandbox_id: str, port: Port) -> CallToolResult:
+        """Expose an allowed HTTP port of your running sandbox at an owner-only HTTPS hostname. Repeating leaves it enabled."""
+        return await service.tool("expose_port", sandbox_id=sandbox_id, port=port)
+
+    @service.server.tool(
+        annotations=ToolAnnotations(
+            readOnlyHint=False, destructiveHint=True, idempotentHint=True
+        )
+    )
+    async def remove_exposed_port(sandbox_id: str, port: Port) -> CallToolResult:
+        """Remove one port's HTTPS access, leaving the application and other ports running."""
+        return await service.tool(
+            "remove_exposed_port", sandbox_id=sandbox_id, port=port
+        )
+
+
+def capability(platform, sandbox, actor):
+    if (
+        not platform.enabled
+        or sandbox.owner != actor.owner
+        or not profile.supports_sandbox(sandbox.record)
+    ):
+        return {}
+    return {
+        "exposed_ports": {
+            "allowed_ports": platform.ports(profile.options(sandbox.record)),
+            "can_manage": actor.role in {"user", "admin"},
+        }
+    }
+
+
+def port_panel(store, sandbox, actor):
+    if sandbox.owner != actor:
+        raise HTTPException(
+            403, "Only the sandbox owner can manage exposed ports through MCP"
+        )
+    return store.integration_panel(sandbox, "exposedPorts")
+
+
+def summary(state):
+    return {
+        "available_ports": [entry["port"] for entry in state["available"]],
+        "exposures": [
+            {k: entry[k] for k in ("port", "url", "ready", "status")}
+            for entry in state["exposures"]
+        ],
+    }
+
+
+def list_ports(store, sandbox, actor):
+    return summary(port_panel(store, sandbox, actor))
+
+
+def set_port(store, sandbox, actor, port, *, enabled):
+    state = port_panel(store, sandbox, actor)
+    active = next(
+        (entry for entry in state["exposures"] if entry["port"] == port), None
+    )
+    if enabled and active and not active["url"]:
+        raise HTTPException(422, "Port is outside the profile or platform policy")
+    if bool(active) == enabled:
+        return summary(state)
+    entry = active or next(
+        (entry for entry in state["available"] if entry["port"] == port), None
+    )
+    if entry is None:
+        raise HTTPException(422, "Port is outside the profile or platform policy")
+    update = IntegrationUpdate(
+        uid=state["uid"],
+        revision=state["revision"],
+        native_revision=entry["revision"],
+        configuration={"action": "add" if enabled else "remove", "port": port},
+    )
+    try:
+        store.update_integration(sandbox, "exposedPorts", update, actor)
+    except Conflict:
+        raise HTTPException(
+            409,
+            "Exposure changed concurrently. Call list_exposed_ports before retrying.",
+        ) from None
+    return list_ports(store, sandbox, actor)

@@ -316,6 +316,13 @@
       "type": "object",
       "required": true,
       "legacyPath": "openShell.spec"
+    },
+    {
+      "path": "integrations.exposedPorts.allowedPorts",
+      "type": "array",
+      "required": true,
+      "minItems": 1,
+      "maxItems": 64
     }
   ],
   "deployment": [
@@ -795,6 +802,35 @@
       "path": "mcp.docs_url",
       "type": "string",
       "default": "https://caipe-io.github.io/caipe-sandbox/guide/mcp"
+    },
+    {
+      "path": "settings.exposedPorts.enabled",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "path": "settings.exposedPorts.domain",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "path": "settings.exposedPorts.ingress.className",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "path": "settings.exposedPorts.ingress.tlsSecret",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "path": "settings.exposedPorts.allowedPorts",
+      "type": "array",
+      "default": [
+        8080
+      ],
+      "minItems": 1,
+      "maxItems": 64
     },
     {
       "path": "settings.headerLinks",
@@ -1312,6 +1348,11 @@
       "path": "PORTAL_PROFILES",
       "type": "str",
       "default": "[]"
+    },
+    {
+      "path": "PORTAL_EXPOSED_PORTS",
+      "type": "str",
+      "default": "{}"
     },
     {
       "path": "PORTAL_PROFILES_FILE",

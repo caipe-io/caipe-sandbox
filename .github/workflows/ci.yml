@@ -59,6 +59,8 @@ jobs:
           npm ci
           npm test
           npm run build
+          npx playwright-core install --only-shell chromium
+          npm run test:browser
           npm audit
       - name: Validate the installable chart archive
         run: |
