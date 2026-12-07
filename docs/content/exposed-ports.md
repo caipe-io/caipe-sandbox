@@ -91,6 +91,8 @@ Every newly exposed port starts with **Only me**, including ports created throug
 | Specific people | The owner and the signed-in email addresses on this port’s list. |
 | Anyone with the link | Anyone who can reach the HTTPS hostname, including signed-out visitors and automated clients. Treat the URL as public. |
 
+When Sandbox runs inside CAIPE, start typing a name or email in **Specific people**. After two characters the picker suggests up to ten matching CAIPE users. The **Share namespace** dialog uses the same picker. You can also enter a complete email directly, including in standalone deployments. Selecting a suggestion fills in the email. Access takes effect when the owner saves that dialog.
+
 Choose **Copy link** on the port row. Opening a private or named-person link in a browser takes the visitor through the portal’s sign-in and back to the requested app path. A signed-in visitor outside the list receives an access-denied response. Granting access to a port gives no inventory, shell, MCP, or port-management permissions. Changing sharing or removing the port revokes the previous authorization. Other ports keep their own settings.
 
 A card badge such as **:8080** identifies a private port. A people icon beside the port indicates sharing. Its accessible label and tooltip distinguish **Specific people** from **Anyone with the link**.

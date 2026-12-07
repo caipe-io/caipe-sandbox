@@ -1,3 +1,4 @@
+import { attachRecipientPicker } from "../../recipient-picker.js";
 import { icon } from "../../icons.js";
 import "./panel.css";
 
@@ -65,8 +66,11 @@ export async function openPanel(dialog, request, row) {
   const sharingForm = root.querySelector(".port-sharing-form");
   const mode = sharingForm.elements.mode;
   const people = sharingForm.elements.people;
+  const clearRecipients = attachRecipientPicker(people, request.searchPeople);
+  if (clearRecipients) dialog.addEventListener("close", clearRecipients, {once:true});
   let editing;
   function showMode() {
+    clearRecipients?.();
     people.required = mode.value === "people";
     people.disabled = !people.required;
     sharingForm.querySelector("[data-recipients]").hidden = !people.required;

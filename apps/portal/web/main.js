@@ -1,3 +1,5 @@
+import { searchCaipePeople } from "./integrations/caipe/people.js";
+import { attachRecipientPicker } from "./recipient-picker.js";
 import { portBadges } from "./integrations/exposed-ports/index.js";
 import { terminalLoader } from "./terminal-loader.js";
 import "@xterm/xterm/css/xterm.css";
@@ -1002,6 +1004,7 @@ async function handleAction(event) {
       const target = `${panelPath}/integrations/${encodeURIComponent(panel)}${panelQuery}`;
       return {
         read: () => api(target),
+        searchPeople: authConfig.mode === "caipe" ? searchCaipePeople : null,
         launch: !admin && panel === "exposedPorts" ? port => api(target + "/ports/" + encodeURIComponent(port) + "/launch", "POST") : null,
         apply: body => api(target, "PUT", body),
         retry: () => api(path + "/retry" + query + (namespace ? "&uid=" + encodeURIComponent(row.uid) : ""), "POST"),
@@ -1201,6 +1204,10 @@ async function start() {
     }
     if (!response.ok) throw new Error("Portal login configuration is unavailable");
     const auth = authConfig = await response.json();
+    if (auth.mode === "caipe") {
+      const clearRecipients = attachRecipientPicker(byId("sharing-email"), searchCaipePeople);
+      if (clearRecipients) byId("sharing-dialog").addEventListener("close", clearRecipients);
+    }
     const links = byId("header-links");
     links.replaceChildren(...(auth.header_links || []).map(({title, url}) => {
       const link = document.createElement("a");
