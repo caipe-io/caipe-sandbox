@@ -804,6 +804,12 @@
       "default": "https://caipe-io.github.io/caipe-sandbox/guide/mcp"
     },
     {
+      "path": "settings.recipientDirectory",
+      "type": "string",
+      "default": "auto",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$"
+    },
+    {
       "path": "settings.exposedPorts.enabled",
       "type": "boolean",
       "default": false
@@ -831,6 +837,13 @@
       ],
       "minItems": 1,
       "maxItems": 64
+    },
+    {
+      "path": "settings.exposedPorts.sessionSeconds",
+      "type": "integer",
+      "default": 3600,
+      "minimum": 60,
+      "maximum": 86400
     },
     {
       "path": "settings.headerLinks",
@@ -1353,6 +1366,11 @@
       "path": "PORTAL_EXPOSED_PORTS",
       "type": "str",
       "default": "{}"
+    },
+    {
+      "path": "PORTAL_RECIPIENT_DIRECTORY",
+      "type": "str",
+      "default": "auto"
     },
     {
       "path": "PORTAL_PROFILES_FILE",

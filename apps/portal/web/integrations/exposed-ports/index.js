@@ -1,5 +1,15 @@
+import { openPortSharing } from "../../sharing-dialog.js";
 import { icon } from "../../icons.js";
 import "./panel.css";
+
+const accessLabels = {private: "Only me", people: "Specific people", link: "Anyone with the link"};
+
+export function portBadges(ports = []) {
+  return ports.filter(({port, mode}) => Number.isInteger(port) && Object.hasOwn(accessLabels, mode)).map(({port, mode}) => {
+    const label = `Port ${port} · ${mode === "private" ? "Owner only" : accessLabels[mode]}`;
+    return `<span class="preview-port-badge" title="${label}" aria-label="${label}">:${port}${mode === "private" ? "" : icon("people")}</span>`;
+  }).join("");
+}
 
 function launchForm(page, grant) {
   const form = page.document.createElement("form");
@@ -27,13 +37,13 @@ export async function openPanel(dialog, request, row) {
 
   root.innerHTML = `<section class="ports-panel">
     <header class="ports-toolbar">
-      <span class="ports-privacy">${icon("lock")} Only the owner can open these URLs</span>
+      <span class="ports-privacy">${icon("lock")} New ports are private</span>
       <button type="button" class="secondary icon-button" data-refresh aria-label="Refresh port status" title="Refresh port status">${icon("refresh")}</button>
       <button type="button" data-add hidden>${icon("plus")} Add port</button>
     </header>
     <div data-list aria-label="Exposed ports"></div>
     <form class="ports-form" hidden>
-      <label>Application port<select name="port" required></select></label>
+      <label>Application port<span class="select-field"><select name="port" required></select></span></label>
       <div class="ports-actions"><button type="button" class="secondary" data-cancel>Cancel</button>
       <button type="submit">Expose port</button></div>
     </form>
@@ -54,9 +64,11 @@ export async function openPanel(dialog, request, row) {
   function rowFor(exposure) {
     const item = document.createElement("li");
     item.innerHTML = `<div class="port-number">${icon("server")}<strong></strong></div>
-      <div class="port-destination"><span class="port-state"></span><code></code></div>
-      <div class="ports-actions"><button type="button" class="secondary" data-open>Open app ${icon("external")}</button>
-      <button type="button" class="secondary icon-button danger" data-remove>${icon("trash")}</button></div>`;
+      <div class="port-destination"><span class="port-state"></span><code></code><small data-access></small></div>
+      <div class="ports-actions"><button type="button" class="secondary button-compact" data-open>Open app ${icon("external")}</button>
+      <button type="button" class="secondary button-compact icon-button" data-copy title="Copy link">${icon("copy")}</button>
+      <button type="button" class="secondary button-compact" data-share>Sharing</button>
+      <button type="button" class="secondary button-compact icon-button danger" data-remove>${icon("trash")}</button></div>`;
     item.querySelector("strong").textContent = exposure.port;
     const badge = item.querySelector(".port-state");
     badge.textContent = exposure.status;
@@ -64,13 +76,37 @@ export async function openPanel(dialog, request, row) {
     item.querySelector("code").textContent = exposure.url || "HTTPS unavailable";
     const open = item.querySelector("[data-open]");
     open.hidden = !request.launch;
-    open.disabled = !state.can_edit || !state.editable || !exposure.url || row.state !== "Running" || exposure.ready !== true;
+    open.disabled = !exposure.url || row.state !== "Running" || exposure.ready !== true;
     open.onclick = async () => {
+      if (!state.can_edit) { window.open(exposure.url, "_blank", "noopener"); return; }
       const page = window.open("about:blank", "_blank");
       if (!page) return report("Allow a new tab to open the preview.");
       page.opener = null;
       try { launchForm(page, await request.launch(exposure.port)); }
       catch (error) { page.close(); report(error.message); }
+    };
+    const access = exposure.sharing || {mode:"private", people:[]};
+    item.querySelector("[data-access]").textContent = accessLabels[access.mode];
+    const copy = item.querySelector("[data-copy]");
+    copy.setAttribute("aria-label", `Copy link for port ${exposure.port}`);
+    copy.disabled = !exposure.url;
+    copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(exposure.url); report("Link copied."); }
+      catch { report("Select and copy the URL shown on this row."); }
+    };
+    const share = item.querySelector("[data-share]");
+    share.hidden = !state.can_edit;
+    share.setAttribute("aria-label", `Sharing for port ${exposure.port}`);
+    share.onclick = () => {
+      const {uid, revision} = state;
+      const sharing = openPortSharing(exposure, request.searchPeople, async settings => {
+        await request.apply({uid, revision, native_revision:exposure.revision, configuration:{action:"share", port:exposure.port, sharing:settings}});
+        await load();
+        report(`Access updated for port ${exposure.port}.`);
+      });
+      sharing.addEventListener("close", () => {
+        if (current()) list.querySelector(`[aria-label="Sharing for port ${exposure.port}"]`)?.focus();
+      }, {once:true});
     };
     const remove = item.querySelector("[data-remove]");
     remove.hidden = !state.can_edit;
@@ -132,7 +168,7 @@ export async function openPanel(dialog, request, row) {
       if (current()) {
         root.removeAttribute("aria-busy");
         refresh.disabled = false;
-        form.querySelectorAll("button").forEach(button => { button.disabled = false; });
+        root.querySelectorAll("form button").forEach(button => { button.disabled = false; });
         await load();
         report(message);
         if (!form.hidden) select.focus();

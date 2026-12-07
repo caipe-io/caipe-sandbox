@@ -78,7 +78,7 @@ def setup(monkeypatch):
         yield browser, store, api, pod, sandbox
 
 
-def edit(browser, path, port, *, revision=None, action="add"):
+def edit(browser, path, port, *, revision=None, action="add", sharing=None):
     form = browser.get(path, headers=headers()).json()
     current = next(
         (
@@ -95,7 +95,11 @@ def edit(browser, path, port, *, revision=None, action="add"):
             "uid": form["uid"],
             "revision": form["revision"],
             "native_revision": revision or current,
-            "configuration": {"action": action, "port": port},
+            "configuration": {
+                "action": action,
+                "port": port,
+                **({"sharing": sharing} if sharing is not None else {}),
+            },
         },
     )
 
@@ -519,3 +523,113 @@ def test_agent_upgrade_timeout_releases_capacity_for_next_request(setup, monkeyp
         finally:
             finish_stalled_upgrade.set()
         assert requests == [(sandbox.scope, sandbox.name, "8080", "Bearer test")] * 2
+
+
+def test_per_port_sharing_and_browser_return(setup, monkeypatch):
+    from html.parser import HTMLParser
+    from portal.integrations.exposed_ports import proxy
+
+    class LaunchTicket(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            values = dict(attrs)
+            if tag == "input" and values.get("name") == "ticket":
+                self.ticket = values["value"]
+
+    browser, store, _, _, sandbox = setup
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
+    assert edit(browser, path, 8080).is_success
+    assert edit(browser, path, 3000).is_success
+    row = browser.get(path, headers=headers()).json()["exposures"][1]
+    assert row["sharing"] == {"mode": "private", "people": []}
+    url = row["url"]
+    dest = url + "app/page?q=1"
+    navigation = {"sec-fetch-dest": "document", "sec-fetch-mode": "navigate"}
+    handoff = browser.get(dest, headers=navigation, follow_redirects=False)
+    assert handoff.status_code == 303
+    link = handoff.headers["location"]
+    assert link.startswith(CAIPE.origin + CAIPE.base_path + "/preview/")
+    assert browser.get(link, headers=headers(email=OTHER)).status_code == 403
+    assert browser.head(url).status_code == 403
+    assert browser.get(url, headers={"accept": "application/json"}).status_code == 403
+    assert browser.post(url, headers=navigation).status_code == 403
+
+    members = {"mode": "people", "people": [OTHER.upper()]}
+    assert edit(browser, path, 8080, action="share", sharing=members).is_success
+    assert (
+        browser.get(
+            CAIPE.base_path + "/api/sandboxes", headers=headers(email=OTHER)
+        ).json()["sandboxes"]
+        == []
+    )
+    assert browser.get(path, headers=headers(email=OTHER)).status_code in {403, 404}
+    assert [
+        b["mode"] for b in panel.badges(store, [sandbox], OWNER)[str(sandbox.record.id)]
+    ] == ["private", "people"]
+    assert panel.badges(store, [sandbox], OTHER)[str(sandbox.record.id)] == [
+        {"port": 8080, "mode": "people"}
+    ]
+
+    def ticket(actor):
+        result = browser.get(link, headers=headers(email=actor))
+        assert (
+            result.status_code == 200 and result.headers["cache-control"] == "no-store"
+        )
+        parser = LaunchTicket()
+        parser.feed(result.text)
+        return parser.ticket
+
+    def redeem(value):
+        return browser.post(
+            url + ".caipe/launch",
+            data={"ticket": value},
+            headers={"origin": CAIPE.origin},
+            follow_redirects=False,
+        )
+
+    owner_ticket, visitor_ticket = ticket(OWNER), ticket(OTHER)
+    owner_response = redeem(owner_ticket)
+    visitor_response = redeem(visitor_ticket)
+    for result in (owner_response, visitor_response):
+        assert (
+            result.status_code == 303 and result.headers["location"] == "/app/page?q=1"
+        )
+        assert (
+            int(result.headers["set-cookie"].split("Max-Age=")[1].split(";")[0]) > 300
+        )
+    assert redeem(visitor_ticket).status_code == 403
+    assert (
+        browser.get(
+            link.replace("path=", "path=//evil.example&unused="), headers=headers()
+        ).status_code
+        == 400
+    )
+    assert edit(
+        browser, path, 8080, action="share", sharing={"mode": "private"}
+    ).is_success
+    assert browser.get(link, headers=headers(email=OTHER)).status_code == 403
+    assert browser.get(dest).status_code == 403
+    assert edit(
+        browser, path, 8080, action="share", sharing={"mode": "link"}
+    ).is_success
+    browser.cookies.clear()
+    socks = []
+
+    def connect(*_):
+        client, server = socket.socketpair()
+        socks.append(server)
+        return client
+
+    monkeypatch.setattr(preview, "connect", connect)
+    monkeypatch.setattr(
+        proxy, "request_app", lambda *args: proxy.Response("shared page")
+    )
+    try:
+        assert browser.get(dest).text == "shared page"
+        assert browser.get(url.replace("-p8080", "-p3000")).status_code == 403
+        assert edit(browser, path, 8080, action="remove").is_success
+        assert browser.get(dest).status_code == 403
+        assert edit(browser, path, 8080).is_success
+        assert browser.get(dest).status_code == 403
+    finally:
+        for sock in socks:
+            sock.close()

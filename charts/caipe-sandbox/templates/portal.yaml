@@ -172,6 +172,8 @@ spec:
               value: /etc/portal-profiles/profiles.json
             - name: PORTAL_ORIGIN
               value: {{ .Values.settings.origin | quote }}
+            - name: PORTAL_RECIPIENT_DIRECTORY
+              value: {{ .Values.settings.recipientDirectory | quote }}
             - name: PORTAL_HEADER_LINKS
               value: {{ .Values.settings.headerLinks | toJson | quote }}
             - name: PORTAL_NAMESPACE_PREFIX

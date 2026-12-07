@@ -131,6 +131,7 @@ def test_caipe_authentication_keeps_sandbox_authorization(hosted):
     assert browser.get(CAIPE.base_path + "/auth/config").json() == {
         "mode": "caipe",
         "login_url": None,
+        "recipient_directory": "caipe",
         "header_links": json.loads(CAIPE.header_links),
         "terminal_credentials": True,
         "terminal_url": CAIPE.terminal_url,
@@ -323,3 +324,18 @@ def test_terminal_url_is_validated(monkeypatch, url):
     monkeypatch.setenv("PORTAL_TERMINAL_URL", url)
     with pytest.raises(ValueError):
         Settings.from_env()
+
+
+@pytest.mark.parametrize("provider", ["none", "staff-directory"])
+def test_operator_can_select_a_recipient_directory_independently_of_auth(provider):
+    settings = replace(CAIPE, recipient_directory=provider)
+    store, _ = store_for(settings)
+    with TestClient(
+        create_app(settings, store, Omnigent()), base_url=settings.origin
+    ) as browser:
+        assert (
+            browser.get(settings.base_path + "/auth/config").json()[
+                "recipient_directory"
+            ]
+            == provider
+        )

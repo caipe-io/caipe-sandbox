@@ -25,6 +25,30 @@ panel can work with an existing provider. Kata's runtime and operator wiring
 select the isolation layer, and its status source reports the configured
 RuntimeClass. Omnigent's in-tree badge reports a configured startup service.
 
+## Add a recipient directory
+
+A recipient directory supplies email suggestions to **Share sandbox (& namespace)** and **Exposed ports → Sharing**. Its JavaScript contract is a single function:
+
+```ts
+type SearchPeople = (
+  query: string,
+  signal: AbortSignal,
+) => Promise<Array<{ email: string; name?: string }>>;
+```
+
+1. Implement the function in `apps/portal/web/integrations/<provider>/people.js`. Translate the directory’s records to email and optional display name. Forward the abort signal. The shared picker handles debouncing, duplicate recipients, selection and manual entry. The email should match the authenticated email Sandbox uses for authorization.
+2. Register the function under a stable ID in `apps/portal/web/integrations/recipient-directories.js`. The built-in `caipe/people.js` adapter calls the host’s authenticated user search with the current browser session.
+3. Set Helm `settings.recipientDirectory` (or `PORTAL_RECIPIENT_DIRECTORY`) to that ID. `auto` uses CAIPE in hosted mode and manual entry elsewhere. `none` disables suggestions. A portal bundle without the selected adapter also supports manual entry.
+
+For an IdP that requires a service credential, implement its lookup behind an authenticated portal endpoint and let the adapter call it on the portal origin. Keep the provider credential server-side and scope its directory access to the intended audience. An OIDC login alone does not provide a directory search API.
+
+The picker supplies suggestions only. Both entry points use the dialog in `apps/portal/web/sharing-dialog.js`. The namespace and port callers supply their own save operations, and only the namespace caller assigns roles. Adding a directory requires no sandbox-provider hook, database migration or changes to either dialog.
+
+
+## Buttons in integration panels
+
+Use the portal button styles when adding controls. Default buttons have a 36 px minimum height. Use `.button-compact` for repeated row actions (32 px) and `.icon-button` for a square icon action at either size. Use `.icon-button.close-button` with the portal close icon and an accessible name in a dialog header. Text buttons grow with their labels. All four combinations use the same corner radius.
+
 ## Decide who controls each setting
 
 | Level             | Owner                                                                 | Example                                                                                                                                                                                                                                                                                                              |

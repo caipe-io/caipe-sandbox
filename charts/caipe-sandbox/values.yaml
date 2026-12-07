@@ -153,6 +153,8 @@ mcp:
   retention_seconds: 300
   docs_url: https://caipe-io.github.io/caipe-sandbox/guide/mcp
 settings:
+  # Built-in directory adapter for recipient suggestions: auto, caipe, or none.
+  recipientDirectory: auto
   # Sandbox app previews. The TLS Secret belongs in the portal namespace.
   exposedPorts:
     enabled: false
@@ -161,6 +163,7 @@ settings:
       className: ""
       tlsSecret: ""
     allowedPorts: [8080]
+    sessionSeconds: 3600  # Upper bound for an authenticated preview browser session.
   # Up to three links in the top-right bar. Use [] to hide all links.
   headerLinks:
   - title: Docs

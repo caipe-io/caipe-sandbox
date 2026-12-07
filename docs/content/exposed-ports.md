@@ -1,6 +1,6 @@
 ---
 title: Expose application ports
-description: Give each selected HTTP port on Agent Sandbox or OpenShell an owner-only HTTPS address.
+description: Give each selected HTTP port on Agent Sandbox or OpenShell a private or shared HTTPS address.
 ---
 
 An owner can expose several applications from a running Agent Sandbox or OpenShell sandbox. Each
@@ -11,7 +11,7 @@ preview session. Applications can listen on loopback.
 | --- | --- | --- |
 | Platform engineer | Helm `settings.exposedPorts` | Select the IngressClass, DNS zone and TLS Secret. Allow ports 3000, 8000 and 8080. |
 | Profile author | `profiles[].integrations.exposedPorts.allowedPorts` | Offer 3000 and 8080 on the web-app profile. Omit the integration from profiles that do not offer previews. |
-| Sandbox owner | **Actions → Exposed ports** | Add either or both offered ports, open each app, or remove a port independently. |
+| Sandbox owner | **Actions → Exposed ports** | Add either or both offered ports, open each app, change its sharing settings, or remove it independently. |
 
 ## Configure a deployment and profile
 
@@ -81,6 +81,24 @@ Owners who enable [MCP access](mcp.md#tools) can also ask their agent to list, e
 4. Use **Remove port 3000** on its row. Reload both browser tabs. The 3000
    session loses access, while the 8080 app remains accessible.
 
+## Share an application
+
+Every newly exposed port starts with **Only me**, including ports created through MCP. Existing ports without a saved sharing choice are private. In **Actions → Exposed ports**, choose **Sharing** on the port, select who can open the app, and choose **Save access**.
+
+| Choice | Who can use the app |
+| --- | --- |
+| Only me | The owner after signing in. |
+| Specific people | The owner and the signed-in email addresses on this port’s list. |
+| Anyone with the link | Anyone who can reach the HTTPS hostname, including signed-out visitors and automated clients. Treat the URL as public. |
+
+Under **Specific people**, enter an email, paste a comma-separated list or search by name. With the CAIPE directory selected, two characters bring up up to ten matches. Choose a suggestion with the mouse or the arrow keys and Enter. Use **Add person** to enter another recipient or **Remove** to revoke one. **Save access** applies the list, including a valid email still in the input. **Cancel**, Escape or the header close button discards the draft. The portal also accepts manual email entry when directory search is unavailable. Operators can select an installed directory with `settings.recipientDirectory` or set it to `none` for manual entry.
+
+**Actions → Share sandbox (& namespace)** uses the same dialog for namespace collaborators. Its audience choices are **No collaborators** and **Specific people**. Each collaborator receives a namespace role. [Namespace sharing and roles](security.md#access-sharing-and-the-trusted-control-plane).
+
+Choose **Copy link** on the port row. Opening a private or named-person link in a browser takes the visitor through the portal’s sign-in and back to the requested app path. A signed-in visitor outside the list receives an access-denied response. Granting access to a port gives no inventory, shell, MCP, or port-management permissions. Changing sharing or removing the port revokes the previous authorization. Other ports keep their own settings.
+
+A card badge such as **:8080** identifies a private port. A people icon beside the port indicates sharing. Its accessible label and tooltip distinguish **Specific people** from **Anyone with the link**.
+
 ## Verify a preview
 
 A successful HTTP request to the expected page on `127.0.0.1:<port>` inside the sandbox confirms
@@ -145,15 +163,18 @@ gateway allocation identity, current workload UID and policy admission before
 releasing the socket. Operators must allow the portal principal to forward in
 managed workspaces. This path requires the v0.1.6 gateway protocol.
 
-The owner receives a 30-second single-use launch ticket. The preview host sets
-a Secure, HttpOnly, host-only session cookie lasting up to five minutes.
+For signed-in access the portal issues a 30-second, single-use launch ticket per visit.
+The preview host sets a Secure, HttpOnly, host-only session cookie. Its lifetime is
+the shorter of the remaining portal authorization and `settings.exposedPorts.sessionSeconds`
+(default 3600, range 60–86400). Returning to the link starts sign-in again if needed.
+The URL and its sharing settings persist independently of each visitor’s session.
+An **Anyone with the link** port serves the application without a sign-in cookie.
 The proxy forwards an allowlist of HTTP headers and strips browser cookies,
 authorization headers and upstream Set-Cookie. Applications that require
 browser cookies or service workers are outside this version. HTTP bodies
 are limited to 8 MiB per request or response. A portal replica accepts
 up to 16 concurrent preview requests or connections. WebSockets and slow
-requests recheck access and workload binding during the connection. Reopen
-the app from the portal after expiry or workload replacement.
+requests recheck access and workload binding during the connection. Reload the app after expiry or workload replacement.
 
 An additive database migration creates `object_attachments`. Each port has a
 row keyed by VM UUID, integration and port. It records desired exposure,

@@ -1,4 +1,4 @@
-"""Owner-only application previews."""
+"""Per-port application previews."""
 
 from . import panel as panel
 from .profile import ExposedPortsProfile

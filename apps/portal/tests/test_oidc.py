@@ -116,16 +116,17 @@ class Provider:
 
 
 @pytest.fixture
-def oidc_setup():
+def oidc_setup(request):
+    settings = getattr(request, "param", OIDC)
     kube, upstream, provider = Kubernetes(), Omnigent(), Provider()
     store = Store(
-        OIDC,
+        settings,
         custom=kube,
         core=kube,
-        namespaces=UserNamespaces(OIDC, kube, kube, kube),
+        namespaces=UserNamespaces(settings, kube, kube, kube),
         metadata=kube.metadata,
     )
-    app = create_app(OIDC, store, upstream)
+    app = create_app(settings, store, upstream)
     app.state.auth.client.client_kwargs["transport"] = httpx.MockTransport(
         provider.request
     )
@@ -438,6 +439,7 @@ def test_root_portal_is_independent_of_workload_integrations():
         assert browser.get("/auth/config").json() == {
             "mode": "oidc",
             "login_url": "/auth/login",
+            "recipient_directory": "none",
             "header_links": json.loads(SETTINGS.header_links),
         }
         assert browser.get("/api/sandboxes").status_code == 401
@@ -491,3 +493,34 @@ def test_root_settings_use_explicit_profiles_and_independent_oidc(monkeypatch):
     monkeypatch.setenv("PORTAL_AUTH_MODE", "omnigent")
     with pytest.raises(ValueError, match="absolute HTTP"):
         Settings.from_env()
+
+
+@pytest.mark.parametrize(
+    "oidc_setup",
+    [
+        replace(
+            OIDC,
+            exposed_ports=json.dumps(
+                {
+                    "enabled": True,
+                    "domain": "apps.example.net",
+                    "ingress": {"className": "internal", "tlsSecret": "preview-tls"},
+                }
+            ),
+        )
+    ],
+    indirect=True,
+)
+def test_preview_link_survives_oidc_login(oidc_setup):
+    browser, _, _, _, provider = oidc_setup
+    route = SETTINGS.base_path + "/preview/0123456789abcdef0123456789abcdef/8080"
+    result = browser.get(route, params={"path": "/app?q=1"}, follow_redirects=False)
+    assert result.status_code == 302
+    params = parse_qs(urlsplit(result.headers["location"]).query)
+    provider.nonce = params["nonce"][0]
+    provider.challenge = params["code_challenge"][0]
+    result = finish(browser, params["state"][0])
+    assert result.status_code == 303
+    target = urlsplit(result.headers["location"])
+    assert not target.netloc and target.path == route
+    assert parse_qs(target.query) == {"path": ["/app?q=1"]}

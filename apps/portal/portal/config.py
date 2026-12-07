@@ -42,6 +42,7 @@ class Settings:
     namespace: str = '{"strategy":"perSandbox","allowedStrategies":["perSandbox","perUser"],"labels":{},"annotations":{}}'
     profiles: str = "[]"
     exposed_ports: str = "{}"
+    recipient_directory: str = "auto"
     profiles_file: str = ""
     default_profile: str = "engineering"
     openshell_endpoint: str = ""
@@ -172,6 +173,8 @@ class Settings:
         from .profiles import Profiles
 
         namespace_config(settings)
+        if not re.fullmatch(r"[a-z][a-z0-9-]{0,62}", settings.recipient_directory):
+            raise ValueError("Invalid recipient directory adapter ID")
         header_links(settings)
         Profiles(settings)
         runner_pull_secrets(settings)

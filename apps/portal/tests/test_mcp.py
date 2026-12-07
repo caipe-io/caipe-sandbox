@@ -552,6 +552,7 @@ def test_owner_manages_allowed_ports_through_mcp(monkeypatch):
                 "port": 8080,
                 "ready": True,
                 "status": "Route observed",
+                "sharing": "private",
                 "url": f"https://s-{UUID(identity).hex}-p8080.{PLATFORM['domain']}/",
             }
         assert (

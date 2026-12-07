@@ -88,3 +88,11 @@ attachments = sa.Table(
     sa.Column("launch_hash", sa.String(64)),
     sa.Column("next_check", sa.DateTime(timezone=True)),
 )
+
+preview_launches = sa.Table(
+    "preview_launches",
+    metadata,
+    sa.Column("digest", sa.String(64), primary_key=True),
+    sa.Column("revision", sa.String(36), nullable=False),
+    sa.Column("expires", sa.DateTime(timezone=True), nullable=False, index=True),
+)

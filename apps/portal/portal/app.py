@@ -193,7 +193,9 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
             if previews.platform.domain:
                 tasks.append(
                     asyncio.create_task(
-                        preview_reconciliation.maintain(app.state.store, reconciliation_stop)
+                        preview_reconciliation.maintain(
+                            app.state.store, reconciliation_stop
+                        )
                     )
                 )
 
@@ -307,7 +309,9 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
         )
 
     from .integrations.exposed_ports import reconcile as preview_reconciliation
-    from .integrations.exposed_ports.access import Access
+    from .integrations.exposed_ports.access import Access, destination
+    from .integrations.exposed_ports.browser import handoff_page
+    from .integrations.exposed_ports import panel as port_panel
     from .integrations.exposed_ports.proxy import PreviewHosts
 
     previews = Access(settings)
@@ -392,7 +396,11 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
 
     @app.get(prefix + "/auth/config")
     def auth_config():
+        directory = settings.recipient_directory
+        if directory == "auto":
+            directory = auth.hosted.recipient_directory if auth.hosted else "none"
         return {
+            "recipient_directory": directory,
             "mode": settings.auth_mode,
             "login_url": auth.login_url,
             "header_links": links,
@@ -414,7 +422,12 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
             raise HTTPException(401, auth.hosted.signin_message)
         if not auth.oidc:
             return RedirectResponse(auth.login_url)
+        return await start_oidc(request, owner=owner)
+
+    async def start_oidc(request, *, owner=None, preview=None):
         request.session.clear()
+        if preview:
+            request.session["preview_return"] = preview
         if owner:
             try:
                 normalized = Sharing.valid_emails({owner: "view"})
@@ -478,6 +491,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
             raise HTTPException(
                 401, "OIDC sign-in could not be verified; start again"
             ) from None
+        preview_return = request.session.get("preview_return")
         sharing_owner = request.session.get("sharing_owner")
         request.session.clear()
         request.session["identity"] = record
@@ -485,6 +499,9 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
         target = (
             prefix + "/" + ("?owner=" + quote(sharing_owner) if sharing_owner else "")
         )
+        if preview_return:
+            sandbox_id, port, path = preview_return
+            target = f"{prefix}/preview/{sandbox_id}/{port}?path={quote(path, safe='')}"
         return RedirectResponse(target, status_code=303)
 
     @app.post(prefix + "/auth/logout")
@@ -571,8 +588,12 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
         items = await asyncio.to_thread(app.state.store.shared_list, actor, owner)
         control_policy, _ = await asyncio.to_thread(app.state.store.controls.read)
         observations = await asyncio.to_thread(app.state.store.status_views, items)
+        badges = await asyncio.to_thread(
+            port_panel.badges, app.state.store, items, principal.owner
+        )
         rows = []
         for item, row in zip(items, observations, strict=True):
+            row["exposed_ports"] = badges.get(str(item.record.id), [])
             row["disabled_reason"] = disabled(item, control_policy)
             row["disabled"] = bool(row["disabled_reason"])
             row["namespace_locked"] = control_policy.namespaces.get(
@@ -631,8 +652,12 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
         items = await asyncio.to_thread(app.state.store.admin_list)
         control_policy, version = await asyncio.to_thread(app.state.store.controls.read)
         observations = await asyncio.to_thread(app.state.store.status_views, items)
+        badges = await asyncio.to_thread(
+            port_panel.badges, app.state.store, items, principal.owner
+        )
         rows = []
         for sandbox, row in zip(items, observations, strict=True):
+            row["exposed_ports"] = badges.get(str(sandbox.record.id), [])
             row["provider"] = sandbox.provider
             row["disabled_reason"] = disabled(sandbox, control_policy)
             row["disabled"] = bool(row["disabled_reason"])
@@ -991,7 +1016,38 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
             await asyncio.to_thread(app.state.store.configure, name, owner, body)
         )
 
-    @app.post(prefix + "/api/sandboxes/{name}/integrations/exposedPorts/ports/{port}/launch")
+    @app.get(prefix + "/preview/{sandbox_id}/{port}")
+    async def open_preview(
+        request: Request, sandbox_id: UUID, port: int, path: str = "/"
+    ):
+        if not previews.platform.enabled or not 1 <= port <= 65535:
+            raise HTTPException(404, "Preview unavailable")
+        path = destination(path)
+        try:
+            principal = await current_principal(request)
+        except HTTPException as exc:
+            if not auth.oidc or exc.status_code != 401:
+                raise
+            return await start_oidc(request, preview=[sandbox_id.hex, port, path])
+        expires = (
+            request.state.terminal_identity
+            if auth.hosted
+            else request.session["identity"]
+        )["expires"]
+        grant = await asyncio.to_thread(
+            previews.issue,
+            app.state.store,
+            str(sandbox_id),
+            principal.owner,
+            port,
+            expires,
+            path,
+        )
+        return handoff_page(grant)
+
+    @app.post(
+        prefix + "/api/sandboxes/{name}/integrations/exposedPorts/ports/{port}/launch"
+    )
     async def launch_preview(name: str, port: int, request: Request):
         owner = await user_target(request, name)
         if not previews.platform.enabled:
@@ -1017,6 +1073,8 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
         result = await asyncio.to_thread(
             app.state.store.integration_panel, sandbox, panel
         )
+        if panel == "exposedPorts":
+            result = port_panel.for_viewer(result, sandbox.owner, principal.owner)
         result["can_edit"] = (
             principal.role == "admin" and sandbox.owner == principal.owner
             if result.get("admin_only")
@@ -1052,9 +1110,10 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
         result = await asyncio.to_thread(
             app.state.store.integration_panel, sandbox, panel
         )
-        return JSONResponse(
-            {**result, "can_edit": True}, headers={"Cache-Control": "no-store"}
-        )
+        result["can_edit"] = True
+        if panel == "exposedPorts":
+            result = port_panel.for_viewer(result, sandbox.owner, principal.owner)
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     @app.put(prefix + "/api/admin/sandboxes/{name}/integrations/{panel}")
     async def admin_update_integration(

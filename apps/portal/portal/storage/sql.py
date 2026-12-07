@@ -31,7 +31,15 @@ from . import (
     StorageError,
 )
 from .database import DatabaseSettings
-from .schema import attachments, controls, grants, leases, requests, sandboxes
+from .schema import (
+    attachments,
+    controls,
+    grants,
+    leases,
+    preview_launches,
+    requests,
+    sandboxes,
+)
 
 # Transaction-scoped and shared by all migrators of this database.
 MIGRATION_LOCK_ID = 0x706F7274616C6462
@@ -438,20 +446,61 @@ class SQLMetadataStore:
             )
 
     def preview_launch(self, sandbox_id, revision, digest, *, redeem=False):
-        match = attachments.update().where(
-            attachments.c.sandbox_id == str(sandbox_id),
-            attachments.c.integration == "exposedPorts",
-            attachments.c.revision == revision,
-        )
-        if redeem:
-            match = match.where(attachments.c.launch_hash == digest)
-        with self._transaction(write=True) as connection:
-            return (
-                connection.execute(
-                    match.values(launch_hash=None if redeem else digest)
-                ).rowcount
-                == 1
+        live = (
+            sa.select(attachments.c.revision)
+            .where(
+                attachments.c.sandbox_id == str(sandbox_id),
+                attachments.c.integration == "exposedPorts",
+                attachments.c.revision == revision,
             )
+            .with_for_update()
+        )
+        with self._transaction(write=True) as connection:
+            if connection.execute(live).scalar_one_or_none() is None:
+                return False
+            now = datetime.now(UTC)
+            if redeem:
+                consumed = connection.execute(
+                    preview_launches.delete().where(
+                        preview_launches.c.digest == digest,
+                        preview_launches.c.revision == revision,
+                        preview_launches.c.expires > now,
+                    )
+                ).rowcount
+                if consumed:
+                    return True
+                # A ticket issued by an older portal replica can still be in flight.
+                return (
+                    connection.execute(
+                        attachments.update()
+                        .where(
+                            attachments.c.sandbox_id == str(sandbox_id),
+                            attachments.c.revision == revision,
+                            attachments.c.launch_hash == digest,
+                        )
+                        .values(launch_hash=None)
+                    ).rowcount
+                    == 1
+                )
+            connection.execute(
+                preview_launches.delete().where(preview_launches.c.expires <= now)
+            )
+            connection.execute(
+                preview_launches.insert().values(
+                    digest=digest,
+                    revision=revision,
+                    expires=now + timedelta(seconds=30),
+                )
+            )
+            return True
+
+    def attachment_summaries(self, sandbox_ids, integration):
+        columns = attachments.c
+        query = sa.select(columns.sandbox_id, columns.slot, columns.desired).where(
+            columns.integration == integration, columns.sandbox_id.in_(sandbox_ids)
+        )
+        with self._transaction() as connection:
+            return connection.execute(query).mappings().all()
 
     def get_sandbox(self, sandbox_id):
         with self._transaction() as connection:

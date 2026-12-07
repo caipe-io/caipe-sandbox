@@ -140,6 +140,17 @@ export const groups = [
     "New requests are validated against current controls; reducing a limit does not resize existing sandboxes.",
   ),
   group(
+    "platform-recipient-directory",
+    "deployment",
+    "Sharing recipient directory",
+    /^settings\.recipientDirectory$/,
+    "Platform operator",
+    ["helm", "portal"],
+    "The portal selects a bundled directory adapter by ID. The picker requests suggestions as the user types.",
+    "Auto uses the hosted integration’s directory when available. None keeps manual email entry.",
+    "Updated on portal rollout. Existing port and namespace permissions are stored separately.",
+  ),
+  group(
     "platform-header-links",
     "deployment",
     "Portal header links",
@@ -361,7 +372,8 @@ const notes = {
   integrations:
     "Provider map for exactly one of agentSandbox or openShell. Legacy profiles can declare the same provider block at the profile root. Use one layout per profile.",
   "integrations.exposedPorts.allowedPorts": "Application ports offered by the saved sandbox profile. A port must also appear in settings.exposedPorts.allowedPorts.",
-  "settings.exposedPorts.enabled": "Enable owner-only HTTPS previews for opted-in Agent Sandbox and OpenShell profiles.",
+  "settings.exposedPorts.enabled": "Enable HTTPS previews for opted-in profiles. Each port starts private and the owner chooses who can use it.",
+  "settings.exposedPorts.sessionSeconds": "Maximum authenticated browser session lifetime in seconds (60–86400, default 3600). The portal authorization can expire sooner. Sharing settings persist independently.",
   "settings.exposedPorts.domain": "Dedicated preview DNS zone. Each sandbox uses an exact hostname under this zone.",
   "settings.exposedPorts.ingress.className": "The installed Kubernetes IngressClass responsible for preview routes.",
   "settings.exposedPorts.ingress.tlsSecret": "Name of the operator-managed TLS Secret in the portal namespace.",
@@ -398,6 +410,7 @@ const notes = {
     "Complete offered catalog. Use integrations.<provider> for new profiles. The checked-in defaults use legacy provider keys and the chart accepts both layouts.",
   defaultProfile:
     "ID of a seeded profile to preselect. Startup rejects an ID missing from the catalog.",
+  "settings.recipientDirectory": "Directory adapter ID for recipient suggestions in both sharing dialogs. Use auto for the integration default or none for manual email entry.",
   "settings.headerLinks":
     "Up to three title/HTTP(S) URL pairs in the top-right bar. Docs is enabled by default. Links open in a new tab, and [] hides the links.",
   "settings.runtimeClass":
@@ -625,6 +638,7 @@ const envValues = {
   TERMINAL_IO_WORKERS: "settings.terminalIoWorkers",
   RECONCILE_INTERVAL_SECONDS: "settings.reconcileIntervalSeconds",
   MAX_SANDBOXES_PER_USER: "settings.maxSandboxesPerUser",
+  RECIPIENT_DIRECTORY: "settings.recipientDirectory",
   HEADER_LINKS: "settings.headerLinks",
   DRAIN_FILE: "Helm fixes the writable drain marker at /var/run/portal/drain",
   DRAIN_SECONDS: "shutdown.drainSeconds",

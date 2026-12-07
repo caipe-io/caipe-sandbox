@@ -24,7 +24,8 @@ status separately. A verified 403 is expected for a private preview; it does not
 If DNS, certificate validation or the connection fails, report the observed error. Sandbox egress
 may be restricted. Retry transient failures with bounded backoff; never bypass TLS verification.
 The owner verifies the actual page via Actions → Exposed ports → Open app in their browser.
-Use remove_exposed_port to revoke just that port."""
+New ports start private. Report the sharing mode from list_exposed_ports.
+Only the owner can change sharing in the port panel. Use remove_exposed_port to revoke just that port."""
 
 
 def register(service):
@@ -41,7 +42,7 @@ def register(service):
         )
     )
     async def expose_port(sandbox_id: str, port: Port) -> CallToolResult:
-        """Expose an allowed HTTP port of your running sandbox at an owner-only HTTPS hostname. Repeating leaves it enabled."""
+        """Expose an allowed HTTP port of your running sandbox at an HTTPS hostname. A new port is private. Repeating preserves its sharing settings."""
         return await service.tool("expose_port", sandbox_id=sandbox_id, port=port)
 
     @service.server.tool(
@@ -83,7 +84,13 @@ def summary(state):
     return {
         "available_ports": [entry["port"] for entry in state["available"]],
         "exposures": [
-            {k: entry[k] for k in ("port", "url", "ready", "status")}
+            {
+                "port": entry["port"],
+                "url": entry["url"],
+                "ready": entry["ready"],
+                "status": entry["status"],
+                "sharing": entry["sharing"]["mode"],
+            }
             for entry in state["exposures"]
         ],
     }
