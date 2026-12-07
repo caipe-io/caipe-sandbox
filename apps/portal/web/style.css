@@ -713,3 +713,10 @@ body.embedded main{padding-top:16px}
 .integration-summary summary { cursor: pointer; }
 .integration-summary ul { list-style: none; padding: 0; }
 .integration-summary li { margin-top: 6px; }
+
+.recipient-picker { position: relative; display: block; }
+.recipient-picker > input { width: 100%; min-width: 0; box-sizing: border-box; }
+.recipient-options { position: absolute; z-index: 4; inset: 100% 0 auto; display: grid; max-height: min(14rem, 40vh); overflow-y: auto; margin: 3px 0; padding: 3px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface, Canvas); box-shadow: 0 4px 12px #0002; }
+.recipient-options[hidden] { display: none; }
+.recipient-options [role=option] { cursor: pointer; padding: 7px 9px; font-size: 13px; font-weight: normal; overflow-wrap: anywhere; }
+.recipient-options [role=option]:hover, .recipient-options [aria-selected=true] { border-radius: 4px; background: var(--inset); }
