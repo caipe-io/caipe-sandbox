@@ -1175,18 +1175,36 @@ def test_port_attachment_revisions_and_cleanup_are_independent(store):
     record = create(store)
     assert store.attachments(record.id, "exposedPorts") == {}
     for port in (3000, 8080):
-        store.save_attachment(record.id,"exposedPorts",port,"none",{"enabled":True},record.revision)
-    first, second = store.attachment_ids("exposedPorts",limit=1)[0], (str(record.id),"8080")
-    assert tuple(first) == (str(record.id),"3000")
-    assert store.attachment_ids("exposedPorts",after=first) == [second]
-    rows = store.attachments(record.id,"exposedPorts")
+        store.save_attachment(
+            record.id, "exposedPorts", port, "none", {"enabled": True}, record.revision
+        )
+    first, second = (
+        store.exposed_port_ids([3000, 8080], limit=1)[0],
+        (str(record.id), "8080"),
+    )
+    assert tuple(first) == (str(record.id), "3000")
+    assert store.exposed_port_ids([3000, 8080], after=first) == [second]
+    rows = store.attachments(record.id, "exposedPorts")
     rev = rows["3000"]["revision"]
-    store.save_attachment(record.id,"exposedPorts",3000,rev,{"enabled":False},record.revision)
+    store.save_attachment(
+        record.id, "exposedPorts", 3000, rev, {"enabled": False}, record.revision
+    )
     with pytest.raises(Conflict):
-        store.save_attachment(record.id,"exposedPorts",3000,rev,{"enabled":True},record.revision)
-    updated = store.attachments(record.id,"exposedPorts")
+        store.save_attachment(
+            record.id, "exposedPorts", 3000, rev, {"enabled": True}, record.revision
+        )
+    updated = store.attachments(record.id, "exposedPorts")
     assert updated["8080"] == rows["8080"]
-    store.defer_attachment_check(record.id,"exposedPorts",3000,updated["3000"]["revision"])
-    assert store.attachment_ids("exposedPorts") == [second]
-    store.save_attachment(record.id,"exposedPorts",3000,updated["3000"]["revision"],{"enabled":True},record.revision)
-    assert len(store.attachment_ids("exposedPorts")) == 2
+    store.defer_attachment_check(
+        record.id, "exposedPorts", 3000, updated["3000"]["revision"]
+    )
+    assert store.exposed_port_ids([3000, 8080]) == [second]
+    store.save_attachment(
+        record.id,
+        "exposedPorts",
+        3000,
+        updated["3000"]["revision"],
+        {"enabled": True},
+        record.revision,
+    )
+    assert len(store.exposed_port_ids([3000, 8080])) == 2

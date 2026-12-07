@@ -337,11 +337,23 @@ class SQLMetadataStore:
         with self._transaction() as connection:
             return {row.slot: dict(row._mapping) for row in connection.execute(query)}
 
-    def attachment_ids(self, integration, *, after=None, limit=100):
+    def exposed_port_ids(self, allowed_ports, *, after=None, limit=100):
         columns = attachments.c
+        # A policy change can restore a desired port before its deferred check is due.
+        restored = sa.and_(
+            columns.slot.in_([str(port) for port in allowed_ports]),
+            columns.desired["enabled"].as_boolean().is_(True),
+            sa.exists().where(
+                sandboxes.c.id == columns.sandbox_id, sandboxes.c.deleted_at.is_(None)
+            ),
+        )
         query = sa.select(columns.sandbox_id, columns.slot).where(
-            columns.integration == integration,
-            sa.or_(columns.next_check.is_(None), columns.next_check <= sa.func.now()),
+            columns.integration == "exposedPorts",
+            sa.or_(
+                columns.next_check.is_(None),
+                columns.next_check <= sa.func.now(),
+                restored,
+            ),
         )
         if after is not None:
             query = query.where(

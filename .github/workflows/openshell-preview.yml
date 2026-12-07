@@ -1,15 +1,17 @@
-name: OpenShell preview
+name: Sandbox provider forwarding
 on:
   pull_request:
     paths:
       - ".github/workflows/openshell-preview.yml"
       - "apps/portal/portal/integrations/exposed_ports/**"
       - "apps/portal/portal/integrations/openshell/**"
+      - "apps/portal/portal/integrations/agent_sandbox/preview.py"
       - "apps/portal/portal/integrations/preview_target.py"
       - "apps/portal/examples/exposed-ports.values.yaml"
       - "apps/portal/uv.lock"
       - "charts/caipe-sandbox/charts/helm-chart-*.tgz"
       - "scripts/integrations/openshell/check-preview.py"
+      - "scripts/integrations/agent-sandbox/check-preview.py"
 permissions:
   contents: read
 jobs:
@@ -37,6 +39,9 @@ jobs:
           cd apps/portal
           uv sync --locked --no-install-project --no-build
           PYTHONPATH=. uv run --locked --no-sync python ../../scripts/integrations/openshell/check-preview.py
+      - name: Open a loopback application through the Agent Sandbox Pod
+        working-directory: apps/portal
+        run: PYTHONPATH=. uv run --locked --no-sync python ../../scripts/integrations/agent-sandbox/check-preview.py
       - name: Show workload readiness on failure
         if: failure()
         run: |

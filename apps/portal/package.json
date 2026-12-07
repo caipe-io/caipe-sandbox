@@ -6,7 +6,8 @@
   "engines": {"node": ">=22.9", "npm": ">=11.11.0"},
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test web/tests/*.test.js"
+    "test": "node --test web/tests/*.test.js",
+    "test:browser": "node --test web/browser-tests/*.test.js"
   },
   "dependencies": {
     "@xterm/addon-fit": ">=0.10.0 <0.11",
@@ -15,6 +16,7 @@
     "diff": ">=9.0.0 <10"
   },
   "devDependencies": {
-    "esbuild": ">=0.25.0 <0.26"
+    "esbuild": ">=0.25.0 <0.26",
+    "playwright-core": "^1.65.1"
   }
 }

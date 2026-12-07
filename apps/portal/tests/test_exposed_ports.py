@@ -11,23 +11,22 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from kubernetes.client import ApiException
-from pydantic import ValidationError
-
-from test_caipe import CAIPE, headers
-from test_portal import OWNER, OTHER, Omnigent
-from test_profiles import store_for
 from portal.app import create_app
 from portal.integrations.agent_sandbox import preview
 from portal.integrations.exposed_ports import kubernetes_ingress, panel, reconcile
 from portal.integrations.exposed_ports.access import COOKIE
 from portal.integrations.exposed_ports.profile import ExposedPortsProfile, Platform
+from pydantic import ValidationError
+from test_caipe import CAIPE, headers
+from test_portal import OTHER, OWNER, Omnigent
+from test_profiles import store_for
 
-PLATFORM = dict(
-    enabled=True,
-    domain="sandbox-preview.example.net",
-    ingress={"className": "internal", "tlsSecret": "sandbox-preview-tls"},
-    allowedPorts=[3000, 8000, 8080],
-)
+PLATFORM = {
+    "enabled": True,
+    "domain": "sandbox-preview.example.net",
+    "ingress": {"className": "internal", "tlsSecret": "sandbox-preview-tls"},
+    "allowedPorts": [3000, 8000, 8080],
+}
 API = CAIPE.base_path + "/api"
 
 
@@ -102,7 +101,7 @@ def edit(browser, path, port, *, revision=None, action="add"):
 
 
 def test_owner_exposes_opens_and_removes(setup, monkeypatch):
-    browser, store, _api, pod, sandbox = setup
+    browser, _store, _api, pod, sandbox = setup
     path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
     assert browser.get(path, headers=headers()).json()["available"] == [
         {"port": 3000, "revision": "none"},
@@ -265,10 +264,11 @@ def test_platform_policy_and_workload_eligibility():
 
 def test_websocket_revoked_while_open(setup, monkeypatch):
     from urllib.parse import urlsplit
+
     from fastapi import FastAPI, WebSocket
+    from portal.integrations.exposed_ports import proxy
     from starlette.websockets import WebSocketDisconnect
     from test_caipe_transport import running
-    from portal.integrations.exposed_ports import proxy
 
     browser, _, _, _, sandbox = setup
     path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
@@ -378,3 +378,144 @@ def test_multiple_ports_are_independent(setup):
     assert edit(browser, path, 3000).status_code == 200
     with pytest.raises(HTTPException):
         access.target(store, cookie1, host1)
+
+
+def test_ingress_update_preserves_controller_metadata(setup):
+    browser, store, api, _, sandbox = setup
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
+    assert edit(browser, path, 8080).is_success
+    key = sandbox.record.id
+    routing = kubernetes_ingress.KubernetesIngress()
+    reconcile.sync(routing, store, key, "8080")
+    _, desired = api.create_namespaced_ingress.call_args.args
+
+    from kubernetes import client
+
+    live = client.V1Ingress(
+        metadata=client.V1ObjectMeta(
+            **desired["metadata"],
+            uid="ingress-one",
+            resource_version="18",
+            annotations={"example.net/managed": "true"},
+            finalizers=["example.net/cleanup"],
+        ),
+        spec=desired["spec"],
+    )
+    live.metadata.labels["example.net/owner"] = "controller"
+    live.spec["tls"][0]["secretName"] = "previous-secret"
+    api.api_client.sanitize_for_serialization.side_effect = (
+        client.ApiClient().sanitize_for_serialization
+    )
+    api.read_namespaced_ingress.side_effect = None
+    api.read_namespaced_ingress.return_value = live
+    reconcile.sync(routing, store, key, "8080")
+
+    updated = api.api_client.sanitize_for_serialization(
+        api.replace_namespaced_ingress.call_args.args[2]
+    )
+    assert updated["spec"]["tls"][0]["secretName"] == PLATFORM["ingress"]["tlsSecret"]
+    assert updated["metadata"]["uid"] == "ingress-one"
+    assert updated["metadata"]["resourceVersion"] == "18"
+    assert updated["metadata"]["annotations"] == {"example.net/managed": "true"}
+    assert updated["metadata"]["finalizers"] == ["example.net/cleanup"]
+    assert updated["metadata"]["labels"]["example.net/owner"] == "controller"
+
+
+def test_unlabelled_ingress_name_conflict_is_visible_and_left_alone(setup):
+    browser, store, api, _, sandbox = setup
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
+    assert edit(browser, path, 8080).is_success
+    api.read_namespaced_ingress.side_effect = None
+    api.read_namespaced_ingress.return_value.metadata.labels = {}
+    (exposure,) = browser.get(path, headers=headers()).json()["exposures"]
+    assert exposure["status"] == "Ingress name conflict"
+    assert exposure["ready"] is False
+    reconcile.reconcile(store, lambda: False)
+    api.create_namespaced_ingress.assert_not_called()
+    api.replace_namespaced_ingress.assert_not_called()
+    api.delete_namespaced_ingress.assert_not_called()
+
+
+@pytest.mark.parametrize("restricted", [{"enabled": False}, {"allowedPorts": [3000]}])
+def test_policy_defers_absent_route_and_wakes_it_on_restore(
+    setup, monkeypatch, restricted
+):
+    browser, store, api, _, sandbox = setup
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
+    assert edit(browser, path, 8080).is_success
+    original = store.settings
+    monkeypatch.setattr(
+        store,
+        "settings",
+        replace(original, exposed_ports=json.dumps(PLATFORM | restricted)),
+    )
+    reconcile.reconcile(store, lambda: False)
+    api.read_namespaced_ingress.reset_mock()
+    reconcile.reconcile(store, lambda: False)
+    api.read_namespaced_ingress.assert_not_called()
+    monkeypatch.setattr(store, "settings", original)
+    reconcile.reconcile(store, lambda: False)
+    api.create_namespaced_ingress.assert_called_once()
+
+
+def test_agent_upgrade_timeout_releases_capacity_for_next_request(setup, monkeypatch):
+    import asyncio
+
+    from fastapi import FastAPI, WebSocket
+    from kubernetes import client
+    from portal.integrations.exposed_ports import proxy
+    from test_caipe_transport import running
+
+    browser, store, _, _, sandbox = setup
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
+    assert edit(browser, path, 8080).is_success
+    launch = browser.post(path + "/ports/8080/launch", headers=headers()).json()
+    response = browser.post(
+        launch["action"],
+        data={"ticket": launch["ticket"]},
+        headers={"origin": CAIPE.origin},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    url = response.request.url.join(response.headers["location"])
+    api = FastAPI()
+    requests = []
+    finish_stalled_upgrade = threading.Event()
+    server_timed_out = threading.Event()
+
+    @api.websocket("/api/v1/namespaces/{namespace}/pods/{name}/portforward")
+    async def upgrade(ws: WebSocket, namespace: str, name: str):
+        requests.append(
+            (namespace, name, ws.query_params["ports"], ws.headers["authorization"])
+        )
+        if len(requests) == 1:
+            # Keep the upgrade pending until the client deadline closes its socket.
+            if not await asyncio.to_thread(finish_stalled_upgrade.wait, 3):
+                server_timed_out.set()
+            await ws.close()
+            return
+        await ws.accept(subprotocol="v4.channel.k8s.io")
+        for channel in (0, 1):
+            await ws.send_bytes(bytes([channel]) + (8080).to_bytes(2, "little"))
+        message = await ws.receive_bytes()
+        assert message.startswith(b"\x00GET / ")
+        await ws.send_bytes(b"\x00HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        await ws.close()
+
+    with running(api) as origin:
+        config = client.Configuration(host=origin)
+        config.api_key["authorization"] = "Bearer test"
+        core = store._backend(sandbox.record).catalog.core
+        monkeypatch.setattr(
+            core, "api_client", SimpleNamespace(configuration=config), raising=False
+        )
+        monkeypatch.setattr(preview, "OPEN_TIMEOUT", 0.3)
+        monkeypatch.setattr(proxy, "MAX_CONNECTIONS", 1)
+        try:
+            assert browser.get(url).status_code == 502
+            result = browser.get(url)
+            assert result.status_code == 200 and result.text == "ok"
+            assert not server_timed_out.is_set()
+        finally:
+            finish_stalled_upgrade.set()
+        assert requests == [(sandbox.scope, sandbox.name, "8080", "Bearer test")] * 2

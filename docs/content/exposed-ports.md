@@ -74,6 +74,8 @@ and gateway settings. The port manager and allowlist work the same way.
    The panel API reports `ready: true` once the observed Ingress matches the
    desired route. **Open app** uses that flag. Its accompanying `status` is
    display text. Opening the URL exercises DNS, TLS and the app listener.
+   If a different Ingress already occupies the route name, the panel reports
+   the conflict and leaves that object untouched.
 4. Use **Remove port 3000** on its row. Reload both browser tabs. The 3000
    session loses access, while the 8080 app remains accessible.
 
@@ -113,6 +115,8 @@ requires a new owner session.
 
 To retire previews, set `enabled: false` while keeping the domain configured
 until the generated Ingresses are gone. This keeps cleanup permissions in place.
+Once cleanup confirms a route is absent, it defers further checks. Restoring
+a previously allowed port makes saved owner intent eligible on the next scan.
 Both providers use operator-managed TLS.
 
 See [How to add an integration](contribute-integration.md) for profile,

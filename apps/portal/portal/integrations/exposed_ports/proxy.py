@@ -35,6 +35,7 @@ RESPONSE_HEADERS = {
     "last-modified",
 }
 LIMIT = 8 * 1024 * 1024
+MAX_CONNECTIONS = 16
 RECHECK_SECONDS = 5
 WS_LIMIT = 1024 * 1024
 ERRORS = (
@@ -151,7 +152,7 @@ def close_unused_socket(task):
 class PreviewHosts:
     def __init__(self, app, *, portal, access):
         self.app, self.portal, self.access = app, portal, access
-        self.slots = asyncio.Semaphore(16)
+        self.slots = asyncio.Semaphore(MAX_CONNECTIONS)
         self.connecting = set()
 
     async def __call__(self, scope, receive, send):
@@ -225,7 +226,7 @@ class PreviewHosts:
         path = target_path(request.scope)
         # A Kubernetes upgrade may outlive its caller. Bound outstanding handshakes
         # and close the returned socket if the browser has already gone away.
-        if len(self.connecting) >= 16:
+        if len(self.connecting) >= MAX_CONNECTIONS:
             raise HTTPException(503, "Preview forwarding is busy")
         opening = asyncio.create_task(asyncio.to_thread(target.open_socket, port))
         self.connecting.add(opening)

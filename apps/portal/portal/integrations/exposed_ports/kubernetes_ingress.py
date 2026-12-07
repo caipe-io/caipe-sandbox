@@ -71,6 +71,14 @@ class KubernetesIngress:
     def __init__(self):
         self.api = client.NetworkingV1Api()
 
+    def read(self, name, namespace):
+        try:
+            return self.api.read_namespaced_ingress(name, namespace, _request_timeout=5)
+        except ApiException as exc:
+            if exc.status != 404:
+                raise
+            return None
+
     def statuses(self, settings, record, platform, entries):
         api = self.api
         try:
@@ -90,7 +98,18 @@ class KubernetesIngress:
         result = {}
         for key, entry in entries.items():
             expected = desired_route(record, platform, settings, entry)
-            live = by_name.get(expected["metadata"]["name"])
+            name = expected["metadata"]["name"]
+            live = by_name.get(name)
+            if live is None:
+                # A same-name foreign object won't appear in the ownership-label list.
+                try:
+                    live = self.read(name, settings.portal_namespace)
+                except API_ERRORS:
+                    result[key] = {
+                        "status": "Ingress status unavailable",
+                        "ready": False,
+                    }
+                    continue
             result[key] = (
                 compare_route(api, entry, live, expected)
                 if live
@@ -105,11 +124,8 @@ class KubernetesIngress:
         api = self.api
         want = desired_route(record, platform, settings, entry)
         ns, name = want["metadata"]["namespace"], want["metadata"]["name"]
-        try:
-            live = api.read_namespaced_ingress(name, ns, _request_timeout=5)
-        except ApiException as exc:
-            if exc.status != 404:
-                raise
+        live = self.read(name, ns)
+        if live is None:
             if entry["object_uid"]:
                 check_lease()
                 bind_uid(entry["object_uid"], None)
@@ -146,8 +162,8 @@ class KubernetesIngress:
                 _request_timeout=5,
             )
         elif api.api_client.sanitize_for_serialization(live.spec) != want["spec"]:
-            want["metadata"]["resourceVersion"] = meta.resource_version
-            want["metadata"]["uid"] = meta.uid
+            # Keep metadata from admission, operators and other controllers.
+            live.spec = want["spec"]
             check_lease()
-            api.replace_namespaced_ingress(name, ns, want, _request_timeout=5)
+            api.replace_namespaced_ingress(name, ns, live, _request_timeout=5)
         return False

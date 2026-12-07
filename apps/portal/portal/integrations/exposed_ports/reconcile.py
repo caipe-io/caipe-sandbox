@@ -44,7 +44,7 @@ def sync(routing, store, sandbox_id, slot):
             check_lease=lease.check,
             bind_uid=bind_uid,
         )
-        if absent and (record.deleted_at or not entry["desired"]["enabled"]):
+        if absent and not enabled:
             store.metadata.defer_attachment_check(
                 sandbox_id, "exposedPorts", slot, entry["revision"]
             )
@@ -52,9 +52,11 @@ def sync(routing, store, sandbox_id, slot):
 
 def reconcile(store, stopping):
     routing = kubernetes_ingress.KubernetesIngress()
+    platform = profile.policy(store)
+    allowed_ports = platform.allowedPorts if platform.enabled else []
     after = None
     while not stopping():
-        ids = store.metadata.attachment_ids("exposedPorts", after=after)
+        ids = store.metadata.exposed_port_ids(allowed_ports, after=after)
         if not ids:
             return
         for sandbox_id, slot in ids:
