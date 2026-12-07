@@ -8,7 +8,10 @@ from .service import Integration, namespace_name
 
 __all__ = ["profile", "bootstrap", "Integration", "namespace_name", "sandbox_name"]
 
-key = "openShell"
+key = Integration.key
+title = "OpenShell"
+badge_id = policy.descriptor["id"]
+profile_model = profile.OpenShell
 reserved_prefixes = ("openshell.ai/",)
 
 

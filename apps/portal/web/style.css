@@ -702,3 +702,14 @@ body.embedded main{padding-top:16px}
 .startup > p { margin: 0 0 16px; }
 .startup-placeholders { display: grid; grid-template-columns: repeat(auto-fit,minmax(220px,1fr)); gap: 16px; margin-top: 20px; }
 .startup-placeholders > div { height: 180px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+
+.integration-summary { overflow-x: auto; }
+.integration-summary table { border-collapse: collapse; width: 100%; }
+.integration-summary th, .integration-summary td { padding: 12px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+.integration-summary thead { color: var(--muted); font-size: 12px; }
+.integration-counts { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.integration-counts span { white-space: nowrap; }
+.integration-summary details { margin-top: 6px; }
+.integration-summary summary { cursor: pointer; }
+.integration-summary ul { list-style: none; padding: 0; }
+.integration-summary li { margin-top: 6px; }

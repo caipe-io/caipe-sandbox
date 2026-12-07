@@ -10,7 +10,7 @@ Portal adapters belong under `apps/portal/portal/integrations/<service>/`, with
 matching browser integration code under `apps/portal/web/integrations/`.
 Keep native service-specific behavior there; shared routes, storage and UI
 contracts should remain reusable by other backends.
-See [Contribute an integration](contribute-integration.md) for provider,
+See [How to add an integration](contribute-integration.md) for provider,
 creation and edit panel, and status badge entry points.
 
 ## Local development

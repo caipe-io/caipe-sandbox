@@ -18,7 +18,7 @@ from test_portal import BASE, OWNER, SETTINGS, Kubernetes, Omnigent
 from portal.app import create_app
 from portal.auth import COOKIE, Authentication
 from portal.config import Settings
-from portal.integrations.agent_sandbox.inventory import PREFIX, manifest, owner_label
+from portal.integrations.kubernetes.inventory import PREFIX, manifest, owner_label
 from portal.namespaces import UserNamespaces
 from portal.sandboxes import Store
 

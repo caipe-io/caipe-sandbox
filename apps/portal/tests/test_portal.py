@@ -16,7 +16,8 @@ from kubernetes.client import ApiException
 from portal.app import create_app
 from portal.config import Settings
 from portal.integrations.agent_sandbox import execution
-from portal.integrations.agent_sandbox.inventory import PREFIX, manifest, sandbox_name
+from portal.names import sandbox_name
+from portal.integrations.kubernetes.inventory import PREFIX, manifest
 from portal.namespaces import UserNamespaces, namespace_name
 from portal.resources import DEFAULT_POLICY
 from portal.sandboxes import Store

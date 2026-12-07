@@ -8,7 +8,7 @@ from test_portal import BASE, HEADERS, OTHER, OWNER, SETTINGS, Kubernetes, Omnig
 
 from portal.app import create_app
 from portal.integrations.agent_sandbox import execution
-from portal.integrations.agent_sandbox.inventory import PREFIX
+from portal.integrations.kubernetes.inventory import PREFIX
 from portal.namespaces import UserNamespaces
 from portal.sandboxes import Store
 

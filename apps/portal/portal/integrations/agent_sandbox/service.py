@@ -9,10 +9,17 @@ from fastapi import HTTPException
 from kubernetes.client import ApiException
 from kubernetes.utils.quantity import parse_quantity
 
+from ...profile_layout import profile_spec
 from .execution import target
-from .inventory import Inventory, describe
-from .metadata import binding, contains, manifest, native_errors, verify_binding
-from .status import enrich, suspended
+from ..kubernetes.inventory import Inventory, describe
+from ..kubernetes.metadata import (
+    binding,
+    contains,
+    manifest,
+    native_errors,
+    verify_binding,
+)
+from ..kubernetes.status import enrich, suspended
 
 GROUP, VERSION, PLURAL = "agents.x-k8s.io", "v1beta1", "sandboxes"
 PREFIX = "sandbox.caipe.io/"
@@ -390,7 +397,26 @@ class Integration:
 
     @native_errors
     def configuration(self, cr, result):
-        return self.catalog.configuration(cr, result)
+        snapshot = result.get("creation")
+        result["profile_spec"] = profile_spec(snapshot, "agentSandbox")
+        if cr is None:
+            return {**result, "observation_error": "Native allocation is unavailable"}
+        result["native_configuration"] = {
+            "apiVersion": cr["apiVersion"],
+            "kind": cr["kind"],
+            "metadata": {
+                key: cr["metadata"].get(key, {}) for key in ("labels", "annotations")
+            },
+            "spec": cr["spec"],
+        }
+        return {
+            **result,
+            "namespace_configuration": self.catalog.namespaces.data(
+                self.catalog.core.read_namespace(cr["metadata"]["namespace"])
+            ),
+            "desired": result["desired"],
+            "observed": cr.get("status", {}),
+        }
 
     def execution(self, cr, *, admin=False):
         return target(cr, self.catalog.core, admin=admin)

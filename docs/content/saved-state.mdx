@@ -11,9 +11,9 @@ additional keys to put in a profile or Helm values file. The portal saves intend
 configuration, ownership, sharing and supported administrative edits in its
 metadata database; the runtime supplies native identity and observed status.
 
-The portal continues to write version 1 allocation snapshots during the
-profile-layout transition. Converting a catalog entry to
-`integrations.<provider>` preserves its revision and the VM's saved configuration.
+The shipped providers write version 1 allocation snapshots. Converting a catalog entry to
+`integrations.<provider>` preserves its revision and the VM's saved configuration. A build with a new provider or
+optional profile key writes a version 2 definition when a profile uses it.
 
 A portal sandbox UUID, its friendly name, Kubernetes object UID and Linux UID
 serve different purposes. Select an entry to see who assigns it, whether it can
@@ -21,6 +21,15 @@ be edited, and how it relates to the saved profile and live workload. See
 [Database and persistence](metadata.md) for database and reconciliation behavior.
 
 <ConfigurationReference key="state" scope="state" />
+
+## Admin integrations
+
+Open **All sandboxes → Integrations** to see registered providers, the profiles
+that offer them, and the statuses reported across the full inventory. Expand
+**Inspect affected sandboxes** and select a VM to filter the inventory to it.
+The summary uses the latest inventory refresh. A **Configured** badge reports
+sandbox settings, **Panel available** indicates that controls are offered,
+and MCP opt-in records the VM owner’s setting.
 
 ## Administrator restriction indicators
 

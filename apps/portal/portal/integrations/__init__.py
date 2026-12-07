@@ -4,7 +4,9 @@ from fastapi import HTTPException
 
 from . import agent_sandbox, kata, kubernetes, omnigent, openshell
 
-PROVIDERS = (openshell,)
+PROVIDERS = (agent_sandbox, openshell)
+PROFILE_OPTIONS = ()
+SCOPE_RECONCILERS = {"kubernetes": kubernetes.policy}
 UI_INTEGRATIONS = (openshell.policy, kubernetes.policy)
 
 
@@ -50,15 +52,33 @@ def registered():
     return PROVIDERS
 
 
-def profile_backend(profile):
-    return next(
-        (p for p in PROVIDERS if getattr(profile, p.key, None) is not None), None
+def profile_models():
+    models = {}
+    for item in (*PROVIDERS, *PROFILE_OPTIONS):
+        if item.key in models:
+            raise ValueError(f"Duplicate profile integration key: {item.key}")
+        models[item.key] = item.profile_model
+    return models
+
+
+def scope_reconcilers(record):
+    return (
+        (key, controller)
+        for key, controller in SCOPE_RECONCILERS.items()
+        if controller.supports_scope(record)
     )
 
 
-def namespace_backend(key):
-    if key == "agentSandbox":
+def profile_backend(profile):
+    if profile is None:
         return None
+    for provider in PROVIDERS:
+        if getattr(profile, provider.key, None) is not None:
+            return provider
+    raise ValueError("Profile has no registered sandbox provider")
+
+
+def namespace_backend(key):
     provider = next((p for p in PROVIDERS if p.key == key), None)
     if provider is None:
         raise HTTPException(409, "Sandbox backend is unavailable; execution is blocked")
@@ -67,15 +87,10 @@ def namespace_backend(key):
 
 class Integrations:
     def __init__(self, store, custom=None, core=None, namespaces=None):
-        from .agent_sandbox.inventory import Inventory
+        from .kubernetes.inventory import Inventory
 
         self.catalog = Inventory(store, custom, core, namespaces)
-        self.items = {
-            "agentSandbox": agent_sandbox.Integration(store, catalog=self.catalog)
-        }
-        self.items.update(
-            {p.key: p.Integration(store, catalog=self.catalog) for p in PROVIDERS}
-        )
+        self.items = {p.key: p.Integration(store, catalog=self.catalog) for p in PROVIDERS}
         self.status_sources = (kata.Status(self.catalog), omnigent.Status())
 
     def status(self, sandbox, row):
@@ -88,8 +103,7 @@ class Integrations:
         return row
 
     def for_profile(self, profile):
-        provider = profile_backend(profile)
-        return self.items[provider.key if provider else "agentSandbox"]
+        return self.items[profile_backend(profile).key]
 
     def for_sandbox(self, sandbox):
         backend = self.items.get(sandbox.provider)

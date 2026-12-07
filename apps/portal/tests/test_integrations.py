@@ -1,9 +1,11 @@
 """Shared routing contracts exercised with a provider other than OpenShell."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from pydantic import BaseModel, ConfigDict
 from fastapi import HTTPException
 from inventory_fakes import as_sandbox
 from kubernetes.client import ApiException
@@ -13,7 +15,7 @@ from test_profiles import store_for
 from portal import execution, integrations
 from portal.controls import SandboxUpdate
 from portal.integrations.agent_sandbox import execution as native_execution
-from portal.integrations.agent_sandbox.inventory import PREFIX, manifest
+from portal.integrations.kubernetes.inventory import PREFIX, manifest
 from portal.integrations.agent_sandbox.service import Integration as NativeIntegration
 from portal.namespaces import namespace_name
 from portal.storage.schema import sandboxes
@@ -83,6 +85,7 @@ def another_runtime(monkeypatch):
     provider = SimpleNamespace(
         key="anotherRuntime",
         Integration=Backend,
+        profile_model=integrations.agent_sandbox.profile_model,
         managed=lambda cr: (
             cr.get("metadata", {})
             .get("annotations", {})
@@ -100,6 +103,91 @@ def another_runtime(monkeypatch):
     )
     monkeypatch.setattr(integrations, "PROVIDERS", (*integrations.PROVIDERS, provider))
     return provider
+
+
+def test_registered_provider_owns_its_profile_and_runtime(another_runtime):
+    from portal import profiles
+
+    class RuntimeProfile(BaseModel):
+        image: str
+
+    another_runtime.profile_model = RuntimeProfile
+    another_runtime.profile = SimpleNamespace(
+        capabilities=lambda settings: {"resize": False},
+        render=lambda profile, size, settings: {"image": profile.anotherRuntime.image},
+    )
+    model = profiles.build_profile_model()
+    store, _ = store_for()
+    profile = model.model_validate({
+        "id": "sample", "title": "Sample",
+        "integrations": {"anotherRuntime": {"image": "example.invalid/sample"}},
+    })
+    snapshot = profile.snapshot_definition()
+    assert snapshot["integrations"] == {"anotherRuntime": {"image": "example.invalid/sample"}}
+    assert model.model_validate(snapshot).revision == profile.revision
+    with pytest.raises(ValueError, match="under integrations"):
+        model.model_validate({"id": "sample", "title": "Sample", **snapshot["integrations"]})
+    assert isinstance(profile.anotherRuntime, RuntimeProfile)
+    assert profile.public()["backend"] == "anotherRuntime"
+    assert store.profiles.render(profile, None) == {"image": "example.invalid/sample"}
+    assert store.integrations.for_profile(profile) is store.integrations.items["anotherRuntime"]
+
+
+def test_registered_profile_option_coexists_with_provider_and_survives_reload(
+    monkeypatch,
+):
+    from portal import profiles
+    from portal.integrations.kubernetes.inventory import resolve
+
+    class AuditOptions(BaseModel):
+        model_config = ConfigDict(extra="forbid", strict=True)
+        enabled: bool
+
+    option = SimpleNamespace(key="audit", profile_model=AuditOptions)
+    monkeypatch.setattr(integrations, "PROFILE_OPTIONS", (option,))
+    model = profiles.build_profile_model()
+    store, _ = store_for()
+    catalog = store.profiles
+    legacy = catalog.get().snapshot_definition()
+    definition = {
+        **legacy,
+        "integrations": {
+            "agentSandbox": legacy["agentSandbox"],
+            "audit": {"enabled": False},
+        },
+    }
+    del definition["agentSandbox"]
+    profile = model.model_validate(definition)
+    assert integrations.profile_backend(profile) is integrations.agent_sandbox
+    assert isinstance(profile.audit, AuditOptions)
+    assert model.model_validate(legacy).snapshot_definition() == legacy
+    _, snapshot = resolve(store.settings, OWNER, catalog=catalog, profile=profile)
+    assert snapshot["schemaVersion"] == 2
+    assert snapshot["definition"] == definition
+    assert model.model_validate(snapshot["definition"]).revision == snapshot["revision"]
+    assert snapshot["revision"] != model.model_validate(legacy).revision
+    for blocks in (
+        {"audit": {"enabled": True}},
+        {**definition["integrations"], "audit": {"enabled": 1}},
+    ):
+        with pytest.raises(ValueError):
+            model.model_validate({**definition, "integrations": blocks})
+
+
+@pytest.mark.parametrize("key", ["openShell", "id", "integrations"])
+def test_profile_key_requires_one_owner(key, monkeypatch):
+    from portal.profiles import build_profile_model
+
+    monkeypatch.setattr(
+        integrations,
+        "PROFILE_OPTIONS",
+        (SimpleNamespace(key=key, profile_model=integrations.openshell.profile_model),),
+    )
+    with pytest.raises(
+        ValueError,
+        match="Duplicate profile integration key|conflicts with a core field",
+    ):
+        build_profile_model()
 
 
 def bind_test_runtime(store, kube, cr):
@@ -392,17 +480,20 @@ def test_future_integration_reconciles_scope_controls_through_the_common_hook(
     store, kube = store_for()
     cr = store.create(OWNER).reference
     bind_test_runtime(store, kube, cr)
+    sandbox = store.get(cr["metadata"]["name"], OWNER)
+    ineligible = replace(
+        sandbox, record=sandbox.record.model_copy(update={"title": "Skipped"})
+    )
     controller = SimpleNamespace(
-        descriptor={"id": "future-policy", "title": "Future policies"},
-        supports_sandbox=lambda record: record.provider == "anotherRuntime",
+        supports_scope=lambda record: (
+            record.provider == "anotherRuntime" and record.title != "Skipped"
+        ),
         reconcile_scope=Mock(),
     )
-    monkeypatch.setattr(
-        integrations, "UI_INTEGRATIONS", (*integrations.UI_INTEGRATIONS, controller)
-    )
+    monkeypatch.setattr(store, "admin_list", lambda: [ineligible, sandbox, sandbox])
+    monkeypatch.setattr(integrations, "UI_INTEGRATIONS", ())
+    monkeypatch.setattr(integrations, "SCOPE_RECONCILERS", {"future-policy": controller})
     assert store.reconcile_controls() == []
-    controller.reconcile_scope.assert_called_once()
-    assert (
-        controller.reconcile_scope.call_args.args[0]
-        is store.integrations.items["anotherRuntime"]
+    controller.reconcile_scope.assert_called_once_with(
+        store.integrations.items["anotherRuntime"], sandbox.record
     )
