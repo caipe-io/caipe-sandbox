@@ -1,9 +1,9 @@
 ---
 title: Expose application ports
-description: Give each selected HTTP port on an Agent Sandbox an owner-only HTTPS address.
+description: Give each selected HTTP port on Agent Sandbox or OpenShell an owner-only HTTPS address.
 ---
 
-An owner can expose several applications from one running Agent Sandbox. Each
+An owner can expose several applications from a running Agent Sandbox or OpenShell sandbox. Each
 exposed port has a stable HTTPS hostname, a Kubernetes Ingress and an independent
 preview session. Applications can listen on loopback.
 
@@ -51,6 +51,10 @@ retain existing entries. Helm passes the deployment settings through
 `PORTAL_INGRESSES`. Updating the profile affects newly created VMs. Changing
 the platform allowlist applies to existing previews when the portal rolls out.
 
+For an OpenShell profile, put the same `ingresses` block beside
+`integrations.openShell`. Keep the profile's existing native spec, policy
+and gateway settings. The port manager and allowlist work the same way.
+
 ## Open two applications
 
 1. Create a sandbox using the example profile. In its terminal, run:
@@ -74,11 +78,18 @@ the platform allowlist applies to existing previews when the portal rolls out.
 ## Traffic, state and permissions
 
 The exact-host Ingress routes to the preview handler on the portal Service.
-The handler establishes a Kubernetes port-forward to the verified Agent
+For Agent Sandbox, the handler establishes a Kubernetes port-forward to the verified Agent
 Sandbox Pod. It checks the native Sandbox and Pod identities and rejects
 host-network Pods. Existing workload network policies stay in force. Helm
 grants the portal `get` and `create` on `pods/portforward` in managed workload
 namespaces and Ingress management permissions in the portal namespace.
+
+For OpenShell, the portal uses its configured gateway client to open a
+`ForwardTcp` stream to `127.0.0.1` inside the sandbox. The gateway authorizes
+the workspace and routes the stream through the supervisor. The portal checks
+gateway allocation identity, current workload UID and policy admission before
+releasing the socket. Operators must allow the portal principal to forward in
+managed workspaces. This path requires the v0.1.6 gateway protocol.
 
 The owner receives a 30-second single-use launch ticket. The preview host sets
 a Secure, HttpOnly, host-only session cookie lasting up to five minutes.
@@ -100,8 +111,7 @@ requires a new owner session.
 
 To retire previews, set `enabled: false` while keeping the domain configured
 until the generated Ingresses are gone. This keeps cleanup permissions in place.
-This release supports Agent Sandbox and operator-managed TLS. OpenShell needs
-its own verified gateway forwarding implementation.
+Both providers use operator-managed TLS.
 
 See [How to add an integration](contribute-integration.md) for profile,
 panel and provider registration.

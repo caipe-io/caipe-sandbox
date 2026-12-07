@@ -63,7 +63,7 @@ class Access:
             {
                 "kind": "launch",
                 "port": port,
-                "pod": store._backend(record).preview_target(sandbox).identity,
+                "workload": store._backend(record).preview_target(sandbox).identity,
                 "nonce": nonce,
                 "id": str(record.id),
                 "owner": owner,
@@ -118,6 +118,6 @@ class Access:
         )
         backend = store._backend(sandbox.record)
         target = backend.preview_target(sandbox)
-        if claims["pod"] != target.identity:
+        if claims["workload"] != target.identity:
             raise HTTPException(403, "Workload replaced; open a fresh preview")
         return target, claims["port"]

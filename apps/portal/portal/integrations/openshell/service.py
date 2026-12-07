@@ -461,6 +461,11 @@ class Integration:
             raise HTTPException(409, "Sandbox terminal is not ready")
         return pod
 
+    def preview_target(self, sandbox):
+        from .preview import target
+
+        return target(self, sandbox)
+
     def execution(self, cr, *, admin=False):
         from ...execution import ExecutionTarget
 

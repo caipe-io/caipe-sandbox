@@ -1,0 +1,44 @@
+name: OpenShell preview
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/openshell-preview.yml"
+      - "apps/portal/portal/integrations/ingresses/**"
+      - "apps/portal/portal/integrations/openshell/**"
+      - "apps/portal/portal/integrations/preview_target.py"
+      - "apps/portal/examples/ingresses.values.yaml"
+      - "apps/portal/uv.lock"
+      - "charts/caipe-sandbox/charts/helm-chart-*.tgz"
+      - "scripts/integrations/openshell/check-preview.py"
+permissions:
+  contents: read
+jobs:
+  native-forwarding:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.12.17"
+          python-version: "3.12"
+      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        with:
+          version: v3.17.0
+      - name: Install pinned runtime charts on an isolated cluster
+        run: |
+          kind create cluster --name preview-test --image kindest/node:v1.33.1 --wait 90s
+          helm install runtime charts/agent-sandbox -n sandbox-system --create-namespace --wait --timeout 2m
+          helm install gateway charts/caipe-sandbox/charts/helm-chart-0.1.6.tgz -n preview-test --create-namespace --set fullnameOverride=gateway --wait --timeout 3m
+      - name: Open two loopback applications through the mTLS gateway
+        run: |
+          kubectl -n preview-test port-forward svc/gateway 18451:8080 &
+          trap 'kill "$!" 2>/dev/null || true' EXIT
+          cd apps/portal
+          uv sync --locked --no-install-project --no-build
+          PYTHONPATH=. uv run --locked --no-sync python ../../scripts/integrations/openshell/check-preview.py
+      - name: Show workload readiness on failure
+        if: failure()
+        run: |
+          kubectl -n preview-test get pods,events
+          kubectl -n preview-test logs default--preview-ports --all-containers --tail=20 || true

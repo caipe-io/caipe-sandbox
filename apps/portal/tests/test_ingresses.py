@@ -219,7 +219,7 @@ def test_platform_policy_and_workload_eligibility():
     with pytest.raises(ValidationError):
         Platform(**{**PLATFORM, "domain": "*.example.net"})
     assert not Platform().ports(IngressProfile(allowedPorts=[8080]))
-    assert not panel.supports_sandbox(
+    assert panel.supports_sandbox(
         SimpleNamespace(
             provider="openShell",
             profile_snapshot={

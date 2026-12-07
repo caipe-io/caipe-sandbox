@@ -360,8 +360,8 @@ const notes = {
   description: "Optional explanatory text shown with the profile definition.",
   integrations:
     "Provider map for exactly one of agentSandbox or openShell. Legacy profiles can declare the same provider block at the profile root. Use one layout per profile.",
-  "integrations.ingresses.allowedPorts": "Application ports offered by the saved Agent Sandbox profile. A port must also appear in settings.ingresses.allowedPorts.",
-  "settings.ingresses.enabled": "Enable owner-only HTTPS previews for opted-in Agent Sandbox profiles.",
+  "integrations.ingresses.allowedPorts": "Application ports offered by the saved sandbox profile. A port must also appear in settings.ingresses.allowedPorts.",
+  "settings.ingresses.enabled": "Enable owner-only HTTPS previews for opted-in Agent Sandbox and OpenShell profiles.",
   "settings.ingresses.domain": "Dedicated preview DNS zone. Each sandbox uses an exact hostname under this zone.",
   "settings.ingresses.className": "The installed Kubernetes IngressClass responsible for preview routes.",
   "settings.ingresses.tlsSecret": "Name of the operator-managed TLS Secret in the portal namespace.",
