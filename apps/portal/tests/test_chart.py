@@ -6,6 +6,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from portal.profile_migration import convert_values
+from portal.profiles import Profile
+
 CHART = Path(__file__).resolve().parents[3] / "charts/caipe-sandbox"
 pytestmark = pytest.mark.skipif(
     not shutil.which("helm") or not CHART.is_dir(),
@@ -13,7 +16,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def render(tmp_path, settings, profiles=None, *, release="portal", **overrides):
+def render(tmp_path, settings, profiles=None, *, release="portal", extra_file=None, **overrides):
     values = tmp_path / "values.json"
     values.write_text(
         json.dumps(
@@ -43,6 +46,7 @@ def render(tmp_path, settings, profiles=None, *, release="portal", **overrides):
             "1.34.0",
             "-f",
             str(values),
+            *(["-f", str(extra_file)] if extra_file else []),
         ],
         capture_output=True,
         text=True,
@@ -67,6 +71,40 @@ def test_chart_passes_legacy_and_nested_profiles_to_the_portal(tmp_path):
         if obj and "profiles.json" in obj.get("data", {})
     )
     assert json.loads(catalog) == profiles
+
+
+def test_converter_preserves_helm_scalar_types_and_profile_revision(tmp_path):
+    source = """\
+profiles:
+- id: engineering
+  title: Engineering
+  agentSandbox:
+    spec:
+      podTemplate:
+        spec:
+          containers:
+          - name: host
+            image: example.invalid/host
+            env: [{name: BUILD_LABEL, value: !!str 1e3}]
+"""
+    converted, count = convert_values(source)
+    assert count == 1
+    definitions = []
+    for values in (source, converted):
+        overlay = tmp_path / "catalog.yaml"
+        overlay.write_text(values)
+        result = render(tmp_path, {}, extra_file=overlay)
+        assert result.returncode == 0, result.stderr
+        catalog = next(
+            obj["data"]["profiles.json"] for obj in yaml.safe_load_all(result.stdout)
+            if obj and "profiles.json" in obj.get("data", {})
+        )
+        definitions.append(Profile.model_validate(json.loads(catalog)[0]))
+    before, after = definitions
+    host = after.agentSandbox.spec["podTemplate"]["spec"]["containers"][0]
+    assert host["env"][0]["value"] == "1e3"
+    assert before.snapshot_definition() == after.snapshot_definition()
+    assert before.revision == after.revision
 
 
 @pytest.mark.parametrize(

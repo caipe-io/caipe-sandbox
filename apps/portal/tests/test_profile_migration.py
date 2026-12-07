@@ -3,6 +3,7 @@ import subprocess
 import sys
 from copy import deepcopy
 from dataclasses import replace
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -86,6 +87,52 @@ def test_catalog_conversion_preserves_api_and_creation_intent(provider, monkeypa
         assert policy.read(backend, saved.reference, saved.record)[
             "profile_policy"
         ] == configuration["profile_spec"]["policy"]
+
+
+@pytest.mark.parametrize("provider", ["agentSandbox", "openShell"])
+def test_pending_create_recovers_after_catalog_conversion(provider, monkeypatch):
+    if provider == "openShell":
+        settings, store, kube, _ = setup_store()
+    else:
+        settings = SETTINGS
+        store, kube = store_for(settings)
+    backend = store.integrations.items[provider]
+    profile = store.profiles.get()
+    request = {
+        "request_id": uuid4(),
+        "profile_id": profile.id,
+        "profile_revision": profile.revision,
+    }
+    create = backend.create
+
+    def lose_response(manifest, request_id):
+        create(manifest, request_id)
+        raise OSError("Lost provider response")
+
+    monkeypatch.setattr(backend, "create", lose_response)
+    with pytest.raises(OSError, match="Lost provider response"):
+        store.create(OWNER, **request)
+    pending = store.metadata.find_creation(OWNER, request["request_id"])
+    assert pending.binding is None and pending.operation.kind == "create"
+
+    values, count = convert_values(
+        yaml.safe_dump({"profiles": json.loads(settings.profiles)})
+    )
+    assert count > 0
+    catalog = json.dumps(yaml.safe_load(values)["profiles"])
+    replica, _ = store_for(replace(settings, profiles=catalog), kube)
+    retry_backend = replica.integrations.items[provider]
+    if provider == "openShell":
+        retry_backend.gateway = backend.gateway
+    monkeypatch.setattr(
+        retry_backend, "create", Mock(side_effect=AssertionError("Duplicate create"))
+    )
+
+    saved = replica.create(OWNER, **request).record
+    assert saved.id == pending.id and saved.binding is not None
+    assert saved.operation is None
+    assert saved.manifest == pending.manifest
+    assert saved.profile_snapshot == pending.profile_snapshot
 
 
 @pytest.mark.parametrize(
@@ -189,8 +236,8 @@ profiles:
 def test_converter_preserves_unquoted_dates_helm_uses_as_strings():
     converted, count = convert_values(
         "profiles: [{id: first, title: First, agentSandbox: "
-        "{spec: {env: [{name: BUILD_DATE, value: 2026-12-01}]}}}]\n"
+        "{spec: {env: [{name: BUILD_DATE, value: 2026-02-31}]}}}]\n"
     )
     assert count == 1
     assert "integrations:" in converted
-    assert "value: 2026-12-01" in converted
+    assert "value: 2026-02-31" in converted

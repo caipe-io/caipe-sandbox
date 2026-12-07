@@ -5,12 +5,38 @@ import sys
 from pathlib import Path
 
 import yaml
+from yaml.events import ScalarEvent
 from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
 from .profile_layout import normalize_definition, provider_keys
 
 YAML_MAP = "tag:yaml.org,2002:map"
 YAML_STRING = "tag:yaml.org,2002:str"
+
+
+class ValuesLoader(yaml.SafeLoader):
+    def compose_scalar_node(self, anchor):
+        tag = self.peek_event().tag
+        node = super().compose_scalar_node(anchor)
+        node.explicit_tag = tag
+        return node
+
+
+# Only the shape is validated here. Helm owns interpretation of native values.
+ValuesLoader.add_constructor("tag:yaml.org,2002:timestamp", ValuesLoader.construct_scalar)
+
+
+class ValuesDumper(yaml.SafeDumper):
+    def serialize_node(self, node, parent, index):
+        tag = getattr(node, "explicit_tag", None)
+        if not tag or tag == "!" or node in self.serialized_nodes:
+            return super().serialize_node(node, parent, index)
+
+        # PyYAML may consider a tag implicit even when Helm would assign another type.
+        self.serialized_nodes[node] = True
+        self.emit(
+            ScalarEvent(self.anchors[node], tag, (False, False), node.value, style=node.style)
+        )
 
 
 def _provider_key(definition, providers):
@@ -32,7 +58,7 @@ def _provider_key(definition, providers):
 
 
 def convert_values(source: str) -> tuple[str, int]:
-    values = yaml.safe_load(source)
+    values = yaml.load(source, Loader=ValuesLoader)
     if values is None:
         return source, 0
     if not isinstance(values, dict):
@@ -44,7 +70,7 @@ def convert_values(source: str) -> tuple[str, int]:
 
     # Keep YAML scalar spelling and quoting across the conversion. Helm and
     # PyYAML resolve some plain scalars differently.
-    document = yaml.compose(source, Loader=yaml.SafeLoader)
+    document = yaml.compose(source, Loader=ValuesLoader)
     catalogs = [(key, node) for key, node in document.value if key.value == "profiles"]
     if len(catalogs) != 1 or not isinstance(catalogs[0][1], SequenceNode):
         raise ValueError("Declare the profiles list explicitly once in the values file")
@@ -91,8 +117,8 @@ def convert_values(source: str) -> tuple[str, int]:
         (key, replacement if key is catalog_key else node)
         for key, node in document.value
     ]
-    output = yaml.serialize(document, Dumper=yaml.SafeDumper)
-    for index, definition in enumerate(yaml.safe_load(output)["profiles"]):
+    output = yaml.serialize(document, Dumper=ValuesDumper)
+    for index, definition in enumerate(yaml.load(output, Loader=ValuesLoader)["profiles"]):
         try:
             normalize_definition(definition)
         except ValueError as exc:
