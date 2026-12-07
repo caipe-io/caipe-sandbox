@@ -8,10 +8,16 @@ from ..panels import IntegrationUpdate
 from . import profile
 from .profile import Port
 
-INSTRUCTIONS = """For a website in an opted-in sandbox you own, check get_sandbox.exposed_ports
-and list_exposed_ports before selecting the HTTP listener port. Start the app on an allowed port,
-then call expose_port. Poll list_exposed_ports until the route is ready. Tell the owner to use
-Actions → Exposed ports → Open app in the portal to start their private browser session.
+INSTRUCTIONS = """When the user wants a website preview, check get_sandbox.exposed_ports and
+list_exposed_ports for an allowed HTTP port. Start the app and use run_command in that same sandbox
+to GET its expected page or health path on 127.0.0.1:<port> with a short timeout. Verify the
+expected HTTP status and content before reporting that the app responds locally.
+Call expose_port once. Poll list_exposed_ports with backoff and a bounded wait. ready=true means
+the owned Ingress matches the requested configuration. DNS, ingress controller updates and TLS
+certificate issuance or loading can take longer. Report a conflict or persistent error to the
+owner. Keep certificate verification enabled and leave the existing exposure in place while waiting.
+The owner can verify the website end to end using Actions → Exposed ports → Open app in the portal.
+An unauthenticated 403 from the preview host does not verify the app. Report which checks succeeded.
 Use remove_exposed_port to revoke just that port."""
 
 
@@ -20,7 +26,7 @@ def register(service):
         annotations=ToolAnnotations(readOnlyHint=True, idempotentHint=True)
     )
     async def list_exposed_ports(sandbox_id: str) -> CallToolResult:
-        """List the owner's available ports and current HTTPS routes, including readiness, for this sandbox."""
+        """List the owner's available ports and current HTTPS routes, including route configuration status. ready does not probe the application, DNS or TLS."""
         return await service.tool("list_exposed_ports", sandbox_id=sandbox_id)
 
     @service.server.tool(

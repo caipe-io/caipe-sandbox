@@ -81,6 +81,26 @@ Owners who enable [MCP access](mcp.md#tools) can also ask their agent to list, e
 4. Use **Remove port 3000** on its row. Reload both browser tabs. The 3000
    session loses access, while the 8080 app remains accessible.
 
+## Verify a preview
+
+A successful HTTP request to the expected page on `127.0.0.1:<port>` inside the sandbox confirms
+that the app is responding locally. Once the panel reports **Ingress configured**, the owned
+Ingress matches the requested host, backend and TLS Secret reference. The controller may still
+be applying the route or loading the certificate, and DNS changes can take time to reach the
+owner’s network.
+
+The platform supplies the wildcard TLS Secret. Exposing a port references that Secret and does
+not request a certificate per port. If the platform uses an external certificate issuer, initial
+issuance or renewal and the controller’s subsequent reload have their own timing. If a browser
+shows a DNS or certificate error, retry **Open app** after a short interval with normal certificate
+verification. If it persists, have the operator check DNS from the owner’s network and the
+certificate the ingress controller serves for that hostname. Recreating the exposure does not
+speed up issuance.
+
+The end-to-end check is seeing the expected application page in the owner’s authenticated preview.
+A bare HTTPS request can reach the preview handler and receive `403` before the handler ever
+connects to the app.
+
 ## Traffic, state and permissions
 
 The exact-host Ingress routes to the preview handler on the portal Service.

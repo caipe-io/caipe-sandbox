@@ -44,11 +44,20 @@ When the platform enables exposed ports, MCP also advertises these owner tools.
 | `expose_port` | Request one allowed port on a running sandbox. Repeating the request preserves its existing session. |
 | `remove_exposed_port` | Revoke access to one port. Other ports and the running application are independent. |
 
-For a website, inspect `get_sandbox.exposed_ports.allowed_ports`. If it includes 8080, start
-your HTTP server on 8080 inside the sandbox and call `expose_port` with
-`{"sandbox_id": "<same sandbox ID>", "port": 8080}`. Check `list_exposed_ports` until
-`ready` is true. The owner opens **Actions → Exposed ports → Open app** in the portal to start
-an authenticated browser session. The HTTPS address alone does not grant access.
+For a website preview, inspect `exposed_ports.allowed_ports` in the `get_sandbox` result.
+If it includes 8080, start the app there. Use `run_command` on the same sandbox to check
+the page the owner expects. This example makes a five-second local HTTP request and shows
+the status and first 200 bytes so the agent can recognize the application.
+
+```sh
+python3 -c "from http.client import HTTPConnection; c = HTTPConnection('127.0.0.1', 8080, timeout=5); c.request('GET', '/'); r = c.getresponse(); print(r.status, r.read(200))"
+```
+
+When the expected page responds, call `expose_port` with
+`{"sandbox_id": "<same sandbox ID>", "port": 8080}`. Poll `list_exposed_ports` with a
+bounded wait. Report the local response and the route status separately. The owner can
+confirm external HTTPS and the actual page through **Actions → Exposed ports → Open app**.
+See [how to verify a preview and diagnose TLS delays](exposed-ports.md#verify-a-preview).
 Shared shell permission does not grant these owner tools. The portal and MCP use the
 same saved intent and the same [platform and profile allowlists](exposed-ports.md).
 Disabling MCP stops further MCP port operations. Previously exposed ports remain manageable
