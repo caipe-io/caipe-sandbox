@@ -1,0 +1,353 @@
+"""Owner-only previews through the ordinary profile, panel and browser APIs."""
+
+import json
+import socket
+import threading
+from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from kubernetes.client import ApiException
+from pydantic import ValidationError
+
+from test_caipe import CAIPE, headers
+from test_portal import OWNER, OTHER, Omnigent
+from test_profiles import store_for
+from portal.app import create_app
+from portal.integrations.agent_sandbox import preview
+from portal.integrations.ingresses import panel, routes
+from portal.integrations.ingresses.access import COOKIE
+from portal.integrations.ingresses.profile import IngressProfile, Platform
+
+PLATFORM = dict(
+    enabled=True,
+    domain="sandbox-preview.example.net",
+    className="internal",
+    tlsSecret="sandbox-preview-tls",
+    allowedPorts=[3000, 8000, 8080],
+)
+API = CAIPE.base_path + "/api"
+
+
+@pytest.fixture
+def setup(monkeypatch):
+    profiles = json.loads(CAIPE.profiles)
+    offered = next(p for p in profiles if p["id"] == CAIPE.default_profile)
+    offered["integrations"] = {
+        "agentSandbox": offered.pop("agentSandbox"),
+        "ingresses": {"allowedPorts": [3000, 8080, 9999]},
+    }
+    settings = replace(
+        CAIPE, profiles=json.dumps(profiles), ingresses=json.dumps(PLATFORM)
+    )
+    store, kube = store_for(settings)
+    sandbox = store.create(OWNER)
+    cr = kube.items[(sandbox.scope, sandbox.name)]
+    cr["status"] = {
+        "conditions": [{"type": "Ready", "status": "True", "observedGeneration": 1}]
+    }
+    pod = SimpleNamespace(
+        status=SimpleNamespace(phase="Running"),
+        spec=SimpleNamespace(host_network=False),
+        metadata=SimpleNamespace(
+            uid="pod-one",
+            deletion_timestamp=None,
+            owner_references=[
+                SimpleNamespace(uid=sandbox.uid, kind="Sandbox", controller=True)
+            ],
+        ),
+    )
+    monkeypatch.setattr(
+        kube, "read_namespaced_pod", lambda *args, **kwargs: pod, raising=False
+    )
+
+    api = Mock()
+    api.list_namespaced_ingress.return_value.items = []
+    api.read_namespaced_ingress.side_effect = ApiException(404)
+    api.create_namespaced_ingress.return_value.metadata.uid = "ingress-one"
+    monkeypatch.setattr(routes.client, "NetworkingV1Api", lambda: api)
+
+    async def no_periodic_work(*args):
+        return
+
+    monkeypatch.setattr(routes, "maintain", no_periodic_work)
+    with TestClient(
+        create_app(settings, store, Omnigent()), base_url=CAIPE.origin
+    ) as browser:
+        yield browser, store, api, pod, sandbox
+
+
+def edit(browser, path, port, *, revision=None, action="add"):
+    form = browser.get(path, headers=headers()).json()
+    current = next(
+        (
+            item["revision"]
+            for item in form["available"] + form["exposures"]
+            if item["port"] == port
+        ),
+        "none",
+    )
+    return browser.put(
+        path,
+        headers=headers(),
+        json={
+            "uid": form["uid"],
+            "revision": form["revision"],
+            "native_revision": revision or current,
+            "configuration": {"action": action, "port": port},
+        },
+    )
+
+
+def test_owner_exposes_opens_and_removes(setup, monkeypatch):
+    browser, store, _api, pod, sandbox = setup
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/ingresses"
+    assert browser.get(path, headers=headers()).json()["available"] == [
+        {"port": 3000, "revision": "none"},
+        {"port": 8080, "revision": "none"},
+    ]
+    assert edit(browser, path, 9999).status_code == 422
+    assert edit(browser, path, 8000).status_code == 422
+    assert edit(browser, path, True).status_code == 422
+    assert edit(browser, path, 8080).status_code == 200
+    assert edit(browser, path, 8080, revision="none").status_code == 409
+    assert browser.post(
+        path + "/ports/8080/launch", headers=headers(email=OTHER)
+    ).status_code in {403, 404}
+    info = browser.get(path, headers=headers()).json()
+    url = info["exposures"][0]["url"]
+    assert info["exposures"][0]["status"] == "Waiting for Ingress"
+    assert browser.get(url).status_code == 403
+    assert (
+        browser.get(url + "apps/sandbox/api/profiles", headers=headers()).status_code
+        == 403
+    )
+    launch = browser.post(path + "/ports/8080/launch", headers=headers()).json()
+    action, data = launch["action"], {"ticket": launch["ticket"]}
+    assert (
+        browser.post(
+            action, data=data, headers={"Origin": "https://another.example"}
+        ).status_code
+        == 403
+    )
+    response = browser.post(
+        action, data=data, headers={"Origin": CAIPE.origin}, follow_redirects=False
+    )
+    assert response.status_code == 303
+    assert COOKIE in response.cookies and "HttpOnly" in response.headers["set-cookie"]
+    assert (
+        browser.post(action, data=data, headers={"Origin": CAIPE.origin}).status_code
+        == 403
+    )
+
+    received = []
+
+    def open_socket(*_):
+        a, b = socket.socketpair()
+
+        def app():
+            with b:
+                received.append(b.recv(4096))
+                b.sendall(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nSet-Cookie: nope=secret\r\nContent-Length: 5\r\n\r\nhello"
+                )
+
+        threading.Thread(target=app, daemon=True).start()
+        return a
+
+    monkeypatch.setattr(preview, "connect", open_socket)
+    result = browser.get(
+        url + "hello?q=1",
+        headers={"Authorization": "Bearer private", "X-Caipe-Identity": "private"},
+    )
+    assert result.status_code == 200 and result.text == "hello"
+    assert "set-cookie" not in result.headers
+    assert (
+        b"/hello?q=1" in received[0]
+        and b"private" not in received[0]
+        and COOKIE.encode() not in received[0]
+    )
+    assert (
+        browser.post(url, headers={"origin": "https://other.example"}).status_code
+        == 403
+    )
+    pod.metadata.uid = "replacement"
+    assert browser.get(url).status_code == 403
+    assert edit(browser, path, 8080, action="remove").status_code == 200
+    assert browser.get(url).status_code == 403
+
+
+def test_reconcile_creates_and_deletes_only_bound_ingress(setup):
+    browser, store, api, _, sandbox = setup
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/ingresses"
+    assert edit(browser, path, 8080).status_code == 200
+    routes.sync(api, store, str(sandbox.record.id), "8080")
+    ns, desired = api.create_namespaced_ingress.call_args.args
+    assert desired["spec"]["tls"] == [
+        {
+            "hosts": [f"s-{sandbox.record.id.hex}-p8080.{PLATFORM['domain']}"],
+            "secretName": PLATFORM["tlsSecret"],
+        }
+    ]
+    assert ns == store.settings.portal_namespace
+    assert (
+        desired["spec"]["rules"][0]["http"]["paths"][0]["backend"]["service"]["name"]
+        == store.settings.portal_service_account
+    )
+    assert edit(browser, path, 8080, action="remove").status_code == 200
+    api.read_namespaced_ingress.side_effect = None
+    live = api.read_namespaced_ingress.return_value
+    live.metadata.labels = desired["metadata"]["labels"]
+    live.metadata.uid = "different-object"
+    routes.sync(api, store, str(sandbox.record.id), "8080")
+    api.delete_namespaced_ingress.assert_not_called()
+    live.metadata.uid = "ingress-one"
+    live.metadata.resource_version = "17"
+    routes.sync(api, store, str(sandbox.record.id), "8080")
+    assert api.delete_namespaced_ingress.call_args.kwargs["body"]["preconditions"] == {
+        "uid": "ingress-one",
+        "resourceVersion": "17",
+    }
+
+
+def test_platform_policy_and_workload_eligibility():
+    with pytest.raises(ValidationError):
+        Platform(enabled=True)
+    with pytest.raises(ValidationError):
+        Platform(**{**PLATFORM, "domain": "*.example.net"})
+    assert not Platform().ports(IngressProfile(allowedPorts=[8080]))
+    assert not panel.supports_sandbox(
+        SimpleNamespace(
+            provider="openShell",
+            profile_snapshot={
+                "definition": {
+                    "integrations": {
+                        "openShell": {},
+                        "ingresses": {"allowedPorts": [8080]},
+                    }
+                }
+            },
+        )
+    )
+    assert not panel.supports_sandbox(
+        SimpleNamespace(
+            provider="agentSandbox",
+            profile_snapshot={"definition": {"agentSandbox": {}}},
+        )
+    )
+
+
+def test_websocket_revoked_while_open(setup, monkeypatch):
+    from urllib.parse import urlsplit
+    from fastapi import FastAPI, WebSocket
+    from starlette.websockets import WebSocketDisconnect
+    from test_caipe_transport import running
+    from portal.integrations.ingresses import proxy
+
+    browser, _, _, _, sandbox = setup
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/ingresses"
+    assert edit(browser, path, 8080).status_code == 200
+    launch = browser.post(path + "/ports/8080/launch", headers=headers()).json()
+    response = browser.post(
+        launch["action"],
+        data={"ticket": launch["ticket"]},
+        headers={"Origin": CAIPE.origin},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    origin = "https://" + urlsplit(launch["action"]).netloc
+    app = FastAPI()
+
+    @app.websocket("/echo")
+    async def echo(ws: WebSocket):
+        assert "cookie" not in ws.headers and "authorization" not in ws.headers
+        await ws.accept(subprotocol="echo")
+        try:
+            while True:
+                await ws.send_text(await ws.receive_text())
+        except WebSocketDisconnect:
+            pass
+
+    with running(app) as url:
+        monkeypatch.setattr(proxy, "RECHECK_SECONDS", 0.1)
+        monkeypatch.setattr(
+            preview,
+            "connect",
+            lambda *_: socket.create_connection(
+                ("127.0.0.1", urlsplit(url).port), timeout=2
+            ),
+        )
+        with browser.websocket_connect(
+            origin.replace("https:", "wss:") + "/echo",
+            headers={
+                "origin": origin,
+                "cookie": f"{COOKIE}={response.cookies[COOKIE]}",
+            },
+            subprotocols=["echo"],
+        ) as ws:
+            assert ws.accepted_subprotocol == "echo"
+            ws.send_text("hello")
+            assert ws.receive_text() == "hello"
+            assert edit(browser, path, 8080, action="remove").status_code == 200
+            with pytest.raises(WebSocketDisconnect) as closed:
+                ws.receive_text()
+            assert closed.value.code == 1008
+
+
+def test_reconcile_after_lost_create_response(setup):
+    browser, store, api, _, sandbox = setup
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/ingresses"
+    assert edit(browser, path, 8080).status_code == 200
+    api.create_namespaced_ingress.side_effect = ApiException(504)
+    with pytest.raises(ApiException):
+        routes.sync(api, store, sandbox.record.id, "8080")
+    assert edit(browser, path, 8080, action="remove").status_code == 200
+    api.read_namespaced_ingress.side_effect = None
+    live = api.read_namespaced_ingress.return_value
+    live.metadata.labels = api.create_namespaced_ingress.call_args.args[1]["metadata"][
+        "labels"
+    ]
+    live.metadata.uid = "late-object"
+    live.metadata.resource_version = "2"
+    routes.sync(api, store, sandbox.record.id, "8080")
+    assert (
+        api.delete_namespaced_ingress.call_args.kwargs["body"]["preconditions"]["uid"]
+        == "late-object"
+    )
+
+
+def test_multiple_ports_are_independent(setup):
+    browser, store, _, _, sandbox = setup
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/ingresses"
+
+    def credentials(port):
+        grant = browser.post(path + f"/ports/{port}/launch", headers=headers()).json()
+        response = browser.post(
+            grant["action"],
+            data={"ticket": grant["ticket"]},
+            headers={"origin": CAIPE.origin},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+        return grant["action"].split("/")[2], response.cookies[COOKIE]
+
+    assert edit(browser, path, 3000).status_code == 200
+    assert edit(browser, path, 8080).status_code == 200
+    active = browser.get(path, headers=headers()).json()["exposures"]
+    assert [entry["port"] for entry in active] == [3000, 8080]
+    host1, cookie1 = credentials(3000)
+    host2, cookie2 = credentials(8080)
+    from portal.integrations.ingresses.access import Access
+
+    access = Access(store.settings)
+    assert host1 != host2
+    with pytest.raises(HTTPException):
+        access.target(store, cookie1, host2)
+    assert edit(browser, path, 3000, action="remove").status_code == 200
+    assert access.target(store, cookie2, host2)[1] == 8080
+    assert edit(browser, path, 3000).status_code == 200
+    with pytest.raises(HTTPException):
+        access.target(store, cookie1, host1)

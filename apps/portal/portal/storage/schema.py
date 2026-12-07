@@ -72,3 +72,19 @@ requests = sa.Table(
         "sandbox_id", sa.String(36), sa.ForeignKey("sandboxes.id"), nullable=False
     ),
 )
+
+attachments = sa.Table(
+    "object_attachments",
+    metadata,
+    sa.Column(
+        "sandbox_id", sa.String(36), sa.ForeignKey("sandboxes.id"), primary_key=True
+    ),
+    sa.Column("integration", sa.String(40), primary_key=True),
+    sa.Column("slot", sa.String(40), primary_key=True),
+    sa.Column("revision", sa.String(36), nullable=False),
+    sa.Column("desired", sa.JSON, nullable=False),
+    sa.Column("ownership", sa.String(36), nullable=False),
+    sa.Column("object_uid", sa.String(128)),
+    sa.Column("launch_hash", sa.String(64)),
+    sa.Column("next_check", sa.DateTime(timezone=True)),
+)

@@ -1194,3 +1194,15 @@ def test_bundled_openshell_requires_driver_attachment_approval_for_pvc_mode(tmp_
         },
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_ingress_example_policy_and_permissions(tmp_path):
+    example = CHART.parents[1] / "apps/portal/examples/ingresses.values.yaml"
+    result = render(tmp_path, {}, extra_file=example)
+    assert result.returncode == 0, result.stderr
+    objects = [item for item in yaml.safe_load_all(result.stdout) if item]
+    role = next(item for item in objects if item["metadata"]["name"] == "portal-preview-routes" and item["kind"] == "Role")
+    assert role["rules"] == [{"apiGroups":["networking.k8s.io"], "resources":["ingresses"], "verbs":["get","list","create","update","delete"]}]
+    assert any("pods/portforward" in rule["resources"] for item in objects if item["kind"] == "ClusterRole" for rule in item["rules"])
+    assert "pods/portforward" not in render(tmp_path, {}).stdout
+    assert render(tmp_path, {"ingresses":{"enabled":True}}).returncode != 0

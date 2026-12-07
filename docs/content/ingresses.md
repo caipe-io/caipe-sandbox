@@ -1,0 +1,107 @@
+---
+title: Expose application ports
+description: Give each selected HTTP port on an Agent Sandbox an owner-only HTTPS address.
+---
+
+An owner can expose several applications from one running Agent Sandbox. Each
+exposed port has a stable HTTPS hostname, a Kubernetes Ingress and an independent
+preview session. Applications can listen on loopback.
+
+| Who | Where | Example |
+| --- | --- | --- |
+| Platform engineer | Helm `settings.ingresses` | Select the IngressClass, DNS zone and TLS Secret. Allow ports 3000, 8000 and 8080. |
+| Profile author | `profiles[].integrations.ingresses.allowedPorts` | Offer 3000 and 8080 on the web-app profile. Omit the integration from profiles that do not offer previews. |
+| Sandbox owner | **Actions → Exposed ports** | Add either or both offered ports, open each app, or remove a port independently. |
+
+## Configure a deployment and profile
+
+Use a dedicated DNS site for workload content, separate from the portal and any
+domain carrying organization-wide cookies. Point wildcard DNS at an installed
+ingress controller that preserves the original Host and supports WebSocket
+upgrades. Provision a matching wildcard TLS Secret in the portal namespace.
+The portal uses its CAIPE or OIDC session Secret to sign preview credentials.
+Run the metadata schema upgrade before enabling previews.
+
+```yaml
+settings:
+  ingresses:
+    enabled: true
+    domain: preview.example.net
+    className: internal
+    tlsSecret: preview-wildcard-tls
+    allowedPorts: [3000, 8000, 8080]
+```
+
+Add the following option beside `agentSandbox` in the same profile.
+
+```yaml
+profiles:
+  - id: web-app
+    title: Web application
+    integrations:
+      agentSandbox:
+        spec: # supply the native workload spec here
+      ingresses:
+        allowedPorts: [3000, 8080]
+```
+
+The [complete example values file](https://github.com/caipe-io/caipe-sandbox/blob/main/apps/portal/examples/ingresses.values.yaml)
+includes the workload specification. Merge its profile into your catalog to
+retain existing entries. Helm passes the deployment settings through
+`PORTAL_INGRESSES`. Updating the profile affects newly created VMs. Changing
+the platform allowlist applies to existing previews when the portal rolls out.
+
+## Open two applications
+
+1. Create a sandbox using the example profile. In its terminal, run:
+
+   ```sh
+   python -m http.server 3000 --bind 127.0.0.1 --directory /usr &
+   python -m http.server 8080 --bind 127.0.0.1 --directory /tmp
+   ```
+
+2. Choose **Actions → Exposed ports → Add port**. Select **3000**, choose
+   **Expose port**, and repeat for **8080**. Port 8000 stays unavailable
+   because the saved profile offers only 3000 and 8080.
+3. When a row shows **Ingress configured**, choose **Open app**. Port 3000
+   opens at `https://s-<sandbox-uuid-without-hyphens>-p3000.preview.example.net/`.
+   Port 8080 gets the sibling hostname ending in `-p8080.preview.example.net`.
+   The status reflects the observed Ingress spec. DNS, certificate validity
+   and the application listener are checked by opening the URL.
+4. Use **Remove port 3000** on its row. Reload both browser tabs. The 3000
+   session loses access, while the 8080 app remains accessible.
+
+## Traffic, state and permissions
+
+The exact-host Ingress routes to the preview handler on the portal Service.
+The handler establishes a Kubernetes port-forward to the verified Agent
+Sandbox Pod. It checks the native Sandbox and Pod identities and rejects
+host-network Pods. Existing workload network policies stay in force. Helm
+grants the portal `get` and `create` on `pods/portforward` in managed workload
+namespaces and Ingress management permissions in the portal namespace.
+
+The owner receives a 30-second single-use launch ticket. The preview host sets
+a Secure, HttpOnly, host-only session cookie lasting up to five minutes.
+The proxy forwards an allowlist of HTTP headers and strips browser cookies,
+authorization headers and upstream Set-Cookie. Applications that require
+browser cookies or service workers are outside this version. HTTP bodies
+are limited to 8 MiB per request or response. A portal replica accepts
+up to 16 concurrent preview requests or connections. WebSockets and slow
+requests recheck access and workload binding during the connection. Reopen
+the app from the portal after expiry or workload replacement.
+
+An additive database migration creates `object_attachments`. Each port has a
+row keyed by VM UUID, integration and port. It records desired exposure,
+revision, an ownership marker and the native Ingress UID. Existing VMs start
+with zero attachments. Removal and VM deletion revoke access before background
+cleanup. Retried operations check ownership and UID. A replaced Ingress
+requires operator attention. Re-adding a port reuses its hostname and
+requires a new owner session.
+
+To retire previews, set `enabled: false` while keeping the domain configured
+until the generated Ingresses are gone. This keeps cleanup permissions in place.
+This release supports Agent Sandbox and operator-managed TLS. OpenShell needs
+its own verified gateway forwarding implementation.
+
+See [How to add an integration](contribute-integration.md) for profile,
+panel and provider registration.

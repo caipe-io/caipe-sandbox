@@ -18,6 +18,7 @@ dependencies = [
   "PyYAML>=6.0.3,<7",
   "joserfc>=1.7.7,<2",
   "websocket-client>=1.9,<2",
+  "websockets>=17.1,<18",
   "certifi>=2026.10.19",
   "oauthlib>=4.0.1,<5",
   "openshell>=0.1.6,<0.1.7",
@@ -33,7 +34,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=9.0.3,<10", "supervisor>=4.3,<5", "websockets>=17.1,<18"]
+test = ["pytest>=9.0.3,<10", "supervisor>=4.3,<5"]
 
 [dependency-groups]
 build = ["pip>=26.2.1,<27", "setuptools>=84.1.0,<85", "wheel>=0.48,<0.49"]

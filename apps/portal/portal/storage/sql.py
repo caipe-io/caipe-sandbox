@@ -31,7 +31,7 @@ from . import (
     StorageError,
 )
 from .database import DatabaseSettings
-from .schema import controls, grants, leases, requests, sandboxes
+from .schema import attachments, controls, grants, leases, requests, sandboxes
 
 # Transaction-scoped and shared by all migrators of this database.
 MIGRATION_LOCK_ID = 0x706F7274616C6462
@@ -320,6 +320,126 @@ class SQLMetadataStore:
             except ValidationError:
                 raise StorageError("Saved sandbox metadata is invalid") from None
         return records
+
+    def attachments(self, sandbox_id, integration, slot=None):
+        columns = attachments.c
+        query = sa.select(
+            columns.slot,
+            columns.revision,
+            columns.desired,
+            columns.ownership,
+            columns.object_uid,
+        ).where(
+            columns.sandbox_id == str(sandbox_id), columns.integration == integration
+        )
+        if slot is not None:
+            query = query.where(columns.slot == str(slot))
+        with self._transaction() as connection:
+            return {row.slot: dict(row._mapping) for row in connection.execute(query)}
+
+    def attachment_ids(self, integration, *, after=None, limit=100):
+        columns = attachments.c
+        query = sa.select(columns.sandbox_id, columns.slot).where(
+            columns.integration == integration,
+            sa.or_(columns.next_check.is_(None), columns.next_check <= sa.func.now()),
+        )
+        if after is not None:
+            query = query.where(
+                sa.tuple_(columns.sandbox_id, columns.slot) > tuple(after)
+            )
+        with self._transaction() as connection:
+            return connection.execute(
+                query.order_by(columns.sandbox_id, columns.slot).limit(limit)
+            ).all()
+
+    def save_attachment(
+        self, sandbox_id, integration, slot, expected, desired, sandbox_revision
+    ):
+        with self._transaction(write=True) as connection:
+            live = connection.execute(
+                sa.select(sandboxes.c.revision)
+                .where(
+                    sandboxes.c.id == str(sandbox_id), sandboxes.c.deleted_at.is_(None)
+                )
+                .with_for_update()
+            ).scalar_one_or_none()
+            if live != sandbox_revision:
+                raise Conflict("Sandbox changed; refresh the panel")
+            values = dict(
+                revision=str(uuid4()),
+                desired=desired,
+                launch_hash=None,
+                next_check=None,
+            )
+            if expected == "none":
+                connection.execute(
+                    attachments.insert().values(
+                        sandbox_id=str(sandbox_id),
+                        integration=integration,
+                        slot=str(slot),
+                        ownership=str(uuid4()),
+                        **values,
+                    )
+                )
+            elif (
+                connection.execute(
+                    attachments.update()
+                    .where(
+                        attachments.c.sandbox_id == str(sandbox_id),
+                        attachments.c.integration == integration,
+                        attachments.c.slot == str(slot),
+                        attachments.c.revision == expected,
+                    )
+                    .values(**values)
+                ).rowcount
+                != 1
+            ):
+                raise Conflict("Exposure changed; refresh the panel")
+
+    def bind_attachment_object(self, sandbox_id, integration, slot, previous, current):
+        with self._transaction(write=True) as connection:
+            changed = connection.execute(
+                attachments.update()
+                .where(
+                    attachments.c.sandbox_id == str(sandbox_id),
+                    attachments.c.integration == integration,
+                    attachments.c.slot == str(slot),
+                    attachments.c.object_uid == previous,
+                )
+                .values(object_uid=current)
+            )
+            if changed.rowcount != 1:
+                raise Conflict("Attached object identity changed")
+
+    def defer_attachment_check(self, sandbox_id, integration, slot, revision):
+        # Revisit confirmed deletions occasionally in case a delayed native create arrives.
+        with self._transaction(write=True) as connection:
+            connection.execute(
+                attachments.update()
+                .where(
+                    attachments.c.sandbox_id == str(sandbox_id),
+                    attachments.c.integration == integration,
+                    attachments.c.slot == str(slot),
+                    attachments.c.revision == revision,
+                )
+                .values(next_check=datetime.now(UTC) + timedelta(hours=1))
+            )
+
+    def preview_launch(self, sandbox_id, revision, digest, *, redeem=False):
+        match = attachments.update().where(
+            attachments.c.sandbox_id == str(sandbox_id),
+            attachments.c.integration == "ingresses",
+            attachments.c.revision == revision,
+        )
+        if redeem:
+            match = match.where(attachments.c.launch_hash == digest)
+        with self._transaction(write=True) as connection:
+            return (
+                connection.execute(
+                    match.values(launch_hash=None if redeem else digest)
+                ).rowcount
+                == 1
+            )
 
     def get_sandbox(self, sandbox_id):
         with self._transaction() as connection:

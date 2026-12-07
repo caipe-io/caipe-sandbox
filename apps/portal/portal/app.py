@@ -200,6 +200,13 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
                 with span(action, tracer=telemetry.tracer, actor="system"):
                     return await asyncio.to_thread(function, **kwargs)
 
+            if previews.platform.domain:
+                tasks.append(
+                    asyncio.create_task(
+                        preview_routes.maintain(app.state.store, reconciliation_stop)
+                    )
+                )
+
             if settings.reconcile_interval_seconds:
 
                 async def reconcile_resources():
@@ -308,6 +315,13 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
             same_site="lax",
             https_only=True,
         )
+
+    from .integrations.ingresses import routes as preview_routes
+    from .integrations.ingresses.access import Access
+    from .integrations.ingresses.proxy import PreviewHosts
+
+    previews = Access(settings)
+    app.add_middleware(PreviewHosts, portal=app, access=previews)
 
     async def current_principal(connection):
         principal = await auth.principal(connection, app.state.upstream)
@@ -986,6 +1000,21 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
         return view(
             await asyncio.to_thread(app.state.store.configure, name, owner, body)
         )
+
+    @app.post(prefix + "/api/sandboxes/{name}/integrations/ingresses/ports/{port}/launch")
+    async def launch_preview(name: str, port: int, request: Request):
+        owner = await user_target(request, name)
+        if not previews.platform.enabled:
+            raise HTTPException(404, "Previews are disabled")
+        identity = (
+            request.state.terminal_identity
+            if auth.hosted
+            else request.session["identity"]
+        )
+        launch = await asyncio.to_thread(
+            previews.issue, app.state.store, name, owner, port, identity["expires"]
+        )
+        return JSONResponse(launch, headers={"Cache-Control": "no-store"})
 
     @app.get(prefix + "/api/sandboxes/{name}/integrations/{panel}")
     async def integration_panel(

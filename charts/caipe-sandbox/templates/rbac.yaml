@@ -19,6 +19,11 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     verbs: [get, list]
+  {{- if .Values.settings.ingresses.enabled }}
+  - apiGroups: [""]
+    resources: [pods/portforward]
+    verbs: [get, create]
+  {{- end }}
   - apiGroups: [""]
     resources: [pods/exec]
     verbs: [get, create]

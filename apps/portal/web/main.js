@@ -1001,6 +1001,7 @@ async function handleAction(event) {
       const target = `${panelPath}/integrations/${encodeURIComponent(panel)}${panelQuery}`;
       return {
         read: () => api(target),
+        launch: !admin && panel === "ingresses" ? port => api(target + "/ports/" + encodeURIComponent(port) + "/launch", "POST") : null,
         apply: body => api(target, "PUT", body),
         retry: () => api(path + "/retry" + query + (namespace ? "&uid=" + encodeURIComponent(row.uid) : ""), "POST"),
       };

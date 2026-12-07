@@ -8,6 +8,7 @@ module.exports = {
       label: "Configuration",
       items: [
         "profiles",
+        "ingresses",
         "profile-fields",
         "helm-values",
         "environment-variables",

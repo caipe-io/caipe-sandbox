@@ -239,6 +239,10 @@
               {"required": ["openShell"]}
             ],
             "properties": {
+              "ingresses": {
+                "type": "object", "additionalProperties": false, "required": ["allowedPorts"],
+                "properties": {"allowedPorts": {"$ref": "#/definitions/PreviewPorts"}}
+              },
               "agentSandbox": {
                 "$ref": "#/definitions/ProfileProvider"
               },
@@ -386,6 +390,23 @@
     "settings": {
       "type": "object",
       "properties": {
+        "ingresses": {
+          "type": "object", "additionalProperties": false,
+          "if": {"required": ["enabled"], "properties": {"enabled": {"const": true}}},
+          "then": {
+            "required": ["domain", "className", "tlsSecret", "allowedPorts"],
+            "properties": {
+              "domain": {"minLength": 1}, "className": {"minLength": 1}, "tlsSecret": {"minLength": 1}
+            }
+          },
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "domain": {"type": "string"},
+            "className": {"type": "string"},
+            "tlsSecret": {"type": "string"},
+            "allowedPorts": {"$ref": "#/definitions/PreviewPorts"}
+          }
+        },
         "headerLinks": {
           "type": "array",
           "maxItems": 3,
@@ -877,6 +898,10 @@
   },
   "additionalProperties": false,
   "definitions": {
+    "PreviewPorts": {
+      "type": "array", "minItems": 1, "maxItems": 64,
+      "items": {"type": "integer", "minimum": 1, "maximum": 65535}
+    },
     "ProfileProvider": {
       "type": "object",
       "additionalProperties": false,

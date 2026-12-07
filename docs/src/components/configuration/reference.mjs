@@ -162,6 +162,13 @@ export const groups = [
     "The updated portal process uses these values after rollout.",
   ),
   group(
+    "platform-ingresses", "deployment", "Sandbox port exposure", /^settings\.ingresses(?:\.|$)/,
+    "Platform operator", ["helm", "portal", "kubernetes"],
+    "The portal intersects these ports with the saved profile and checks the owner on preview launch.",
+    "Operators supply the DNS zone, Ingress class and TLS Secret.",
+    "Settings apply on portal rollout. Disabling access rejects preview sessions.",
+  ),
+  group(
     "platform-openshell",
     "deployment",
     "OpenShell connection",
@@ -353,6 +360,12 @@ const notes = {
   description: "Optional explanatory text shown with the profile definition.",
   integrations:
     "Provider map for exactly one of agentSandbox or openShell. Legacy profiles can declare the same provider block at the profile root. Use one layout per profile.",
+  "integrations.ingresses.allowedPorts": "Application ports offered by the saved Agent Sandbox profile. A port must also appear in settings.ingresses.allowedPorts.",
+  "settings.ingresses.enabled": "Enable owner-only HTTPS previews for opted-in Agent Sandbox profiles.",
+  "settings.ingresses.domain": "Dedicated preview DNS zone. Each sandbox uses an exact hostname under this zone.",
+  "settings.ingresses.className": "The installed Kubernetes IngressClass responsible for preview routes.",
+  "settings.ingresses.tlsSecret": "Name of the operator-managed TLS Secret in the portal namespace.",
+  "settings.ingresses.allowedPorts": "Deployment-wide allowlist. Each profile can offer a subset.",
   "integrations.agentSandbox.spec":
     "Native Agent Sandbox specification. Currently one workload container named host and one claim named home are required. Init containers are supported within the allocation; additional workload/sidecar containers are not. The portal injects protected Pod fields, resources and claim sizing.",
   "integrations.openShell.spec":
@@ -661,6 +674,7 @@ const envValues = {
     "Kubernetes downward API injects this Pod's UID for log/trace resource identity. It is not a sandbox or Linux UID.",
   POD_IP:
     "Kubernetes downward API injects the portal Pod IP for authenticated MCP session forwarding between replicas.",
+  INGRESSES: "settings.ingresses",
   MCP_POLICY:
     "mcp: authenticated MCP resource, trusted issuer, identity mapping and bounded live-session limits.",
 };
