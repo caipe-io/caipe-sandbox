@@ -1,6 +1,6 @@
 ---
-title: Contribute an integration
-description: Add a sandbox provider, a creation or edit panel, or an inventory status badge.
+title: How to add an integration
+description: Choose a Python or browser integration point, decide who owns each setting, and follow OpenShell from profile to running sandbox.
 ---
 
 CAIPE Sandbox integrations are shipped with the portal. Python owns
@@ -10,17 +10,54 @@ select which profiles to offer.
 
 ## Choose the integration point
 
-| What you are adding                                                         | Where to start                                                                                  | In-tree example                                                                  |
-| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| A provider that provisions and runs the sandbox                             | Implement the provider adapter and register it in Python. Own its typed profile block.          | Agent Sandbox and OpenShell                                                      |
-| A create panel, a post-create action or a section in **Network & security** | Register a Python panel controller and its JavaScript UI with the same panel ID.                | OpenShell creation settings and policy editing, Kubernetes namespace policy      |
-| An inventory badge                                                          | Return an `IntegrationStatus` from provider status or register an independent status source.    | OpenShell admission status, Kata runtime configuration, Omnigent startup service |
-| A tool, login helper or service inside an existing sandbox                  | Use the workload image, native startup command, `helpers` or the guest's service configuration. | Omnigent host startup and profile helpers                                        |
+| What you are adding                                                         | Where to start                                                                                                           | In-tree example                                                                  |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| A provider that provisions and runs the sandbox                             | Implement the provider adapter and register it in Python. Own its typed profile block.                                   | Agent Sandbox and OpenShell                                                      |
+| A create panel, a post-create action or a section in **Network & security** | Register a Python panel controller and its JavaScript UI with the same panel ID.                                         | OpenShell creation settings and policy editing, Kubernetes namespace policy      |
+| An inventory badge                                                          | Return an `IntegrationStatus` from provider status or register an independent status source.                             | OpenShell admission status, Kata runtime configuration, Omnigent startup service |
+| A tool, login helper or service inside an existing sandbox                  | Use the workload image, native startup command, `helpers` or the guest's service configuration.                          | Omnigent host startup and profile helpers                                        |
+| An optional setting shared by multiple providers                            | Register a typed model in `PROFILE_OPTIONS` and add its Helm schema. Consumers read the setting from the parsed profile. | The test-only `audit` option in `apps/portal/tests/test_integrations.py`.        |
+| A controller that repairs namespace drift                                   | Register the controller in `SCOPE_RECONCILERS` and implement eligibility and reconciliation.                             | Kubernetes NetworkPolicy                                                         |
+| A hosting or protocol integration                                           | Work at the portal authentication, navigation or protocol boundary.                                                      | CAIPE embedding and MCP                                                          |
 
 Use the smallest integration point that owns the behavior. A namespace policy
 panel can work with an existing provider. Kata's runtime and operator wiring
 select the isolation layer, and its status source reports the configured
 RuntimeClass. Omnigent's in-tree badge reports a configured startup service.
+
+## Decide who controls each setting
+
+| Level             | Owner                                                                 | Example                                                                                                                                                                                                                                                                                                              |
+| ----------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Code              | Integration contributor                                               | Python defines accepted fields, eligibility, authorization checks and how to observe or change native state. JavaScript defines the form, its placement and its logo. These ship with the portal.                                                                                                                    |
+| App configuration | Platform engineer at portal startup                                   | Process-wide `Settings` holds gateway connections and approved runtime classes. The profile catalog holds defaults for each offered workload. The portal reads the catalog from `PORTAL_PROFILES_FILE` or inline `PORTAL_PROFILES`.                                                                                  |
+| Helm              | Platform engineer at install or upgrade                               | Chart values install optional controllers and wire RBAC, Secrets, environment variables and the profile ConfigMap. For example, `openShell.enabled` installs the gateway chart and `settings.openShell.endpoint` supplies the portal's `PORTAL_OPENSHELL_ENDPOINT`. An existing gateway can supply the same service. |
+| Runtime           | Sandbox user or administrator, subject to the operation's permissions | A create request selects a profile and allowed overrides. A later edit uses the retained sandbox identity and revision. The portal stores the applied profile and intended manifest. The provider reports what it observes.                                                                                          |
+
+Use a key under `profiles[].integrations` when two profiles should be able to
+offer different defaults. Put a cluster-wide limit or connection in deployment
+settings. Give a user a runtime input only when the integration can validate
+and apply it. The field references show the actual [profile fields](profile-fields.mdx),
+[Helm values](helm-values.mdx), [process settings](environment-variables.mdx)
+and [saved state](saved-state.mdx).
+
+## Integration matrix
+
+| Integration and code contribution                                                      | Deployment and profile inputs                                                                                                                                                                                                               | What a user or admin can do or see                                                                                                                              |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Agent Sandbox** · Kubernetes provider, lifecycle, drift repair and execution         | `agentSandbox.enabled` optionally installs the controller. `integrations.agentSandbox.spec` selects the Pod workload. The deployment sets approved runtimes and resource limits, and `ui.resources` supplies per-profile bounds.            | Select a profile and size. A fully suspended sandbox can change CPU and memory. Admin inventory reports the VM lifecycle.                                       |
+| **OpenShell** · gateway provider, create panel, live policy editor and admission badge | `settings.openShell` connects the portal to the gateway. `integrations.openShell.spec` sets the workload and initial policy.                                                                                                                | Set startup restrictions at creation, edit supported live network rules and inspect admission status. See the [worked example](#worked-example-with-openshell). |
+| **Kubernetes NetworkPolicy** · namespace reconciler and security panel                 | `namespacePolicy` supplies the deployment baseline through `PORTAL_NAMESPACE_POLICY`. The controller works on managed namespaces.                                                                                                           | Inspect **Network & security**. Platform admins can edit supported namespace rules. An edit affects sandboxes sharing the namespace.                            |
+| **Kata** · RuntimeClass status source                                                  | Operators install the runtime independently or with `kata.enabled`. They approve classes with `settings.allowedRuntimeClasses` and set a default with `settings.runtimeClass`. An Agent Sandbox profile can select a class in its Pod spec. | Select an offered profile. The badge reports **Configured** when the observed RuntimeClass selects a Kata handler.                                              |
+| **Omnigent** · guest startup service and status source                                 | The provider profile selects a suitable image and the `sandbox-start --service omnigent` command. Profile helpers can supply sign-in. `omnigent.enabled` optionally installs the Omnigent service.                                          | Run the image's login and registration flow. The badge reports configured startup. Connection health is owned by the guest and the Omnigent service.            |
+| **MCP** · portal protocol, authorization and per-VM opt-in                             | Helm's `mcp` values become `PORTAL_MCP_POLICY`, including deployment enablement and tool limits.                                                                                                                                            | Enable MCP for an eligible sandbox. Admin inventory shows the deployment setting and the number of opted-in sandboxes. See [MCP access](mcp.md).                |
+| **CAIPE embedding** · hosted identity and browser navigation                           | `auth.mode`, `auth.caipe`, the portal origin and base path must agree with the host's catalog and routes.                                                                                                                                   | Launch the embedded portal and terminal using the verified host identity. See [CAIPE embedding](caipe-embedding.md).                                            |
+
+To check what the portal sees, open **All sandboxes → Integrations** as an
+administrator. It summarizes registered providers, offered profiles, available
+panels, sandbox badges and MCP settings from the latest inventory. For example,
+**Panel available** means the sandbox supports a control, while OpenShell's
+admission badge reflects the gateway's reported policy state.
 
 ## Add a sandbox provider in Python
 
@@ -134,11 +171,57 @@ inventory responses through the existing routes.
   Badge images use the `image` filename in `IntegrationStatus` and local
   assets served from `portal/static/integrations/`. Keep a fallback icon.
 
-OpenShell provides a full example. The files `policy.py` and `profile.py`
-own the native policy and provider configuration. The browser's
-`creation.js` handles startup policy fields and `panel.js` handles live network
-policy edits. The network panel reads both the active native revision and the
-saved policy so it can distinguish applying, rejected and active changes.
+## Worked example with OpenShell
+
+1. **Wire the gateway.** The platform engineer sets the endpoint, client TLS Secret, gateway identity, service accounts and storage under `settings.openShell`. The chart mounts the credentials. The gateway and runner must already be available when users provision a sandbox.
+2. **Offer a profile.** The profile author sets the image, command and initial version 1 policy under `integrations.openShell.spec`. The provider's `profile.py` validates the native spec. The catalog excerpt below assumes the workload image and gateway have been supplied by the deployment.
+3. **Collect create inputs.** `GET /api/profiles` returns the eligible panel and its defaults. The browser's `openshell/creation.js` collects filesystem, Landlock and process settings. The request uses the panel ID `openshell`. Python's `openshell/policy.py` validates the overrides and applies them to a copy of the manifest. The saved profile still identifies the original defaults.
+4. **Edit and observe.** For an existing OpenShell VM, **Network & security → OpenShell** uses `GET /api/sandboxes/{name}/integrations/openshell`. The panel reads saved and observed policy. A `PUT` carries the sandbox UID, portal revision, native revision and the proposed policy. Only `network_policies` and `network_middlewares` can change live. The admission badge lets the user see whether the gateway accepted the change.
+
+**Profile catalog excerpt**
+
+```yaml
+profiles:
+  - id: protected-engineering
+    title: Protected engineering
+    integrations:
+      openShell:
+        spec:
+          template:
+            image: example.invalid/engineering-host:demo
+          command: ["sandbox-start"]
+          policy:
+            version: 1
+            process: { run_as_user: "sandbox", run_as_group: "sandbox" }
+```
+
+**Example body for `POST /api/sandboxes`**
+
+```json
+{
+  "profile": "protected-engineering",
+  "integrations": {
+    "openshell": {
+      "policy": {
+        "process": { "run_as_user": "1000", "run_as_group": "1000" }
+      }
+    }
+  }
+}
+```
+
+The example overrides the process identity for one sandbox. To trace a similar
+contribution, start with these files relative to the repository root.
+
+| File or directory                                                         | Responsibility                                                                                                                                                                              |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/portal/portal/integrations/openshell/{__init__,profile,service}.py` | Provider identity, profile parsing, native lifecycle and execution.                                                                                                                         |
+| `apps/portal/portal/integrations/openshell/policy.py`                     | Panel descriptor, eligibility, defaults, validation, native reads and policy writes.                                                                                                        |
+| `apps/portal/portal/integrations/__init__.py`                             | Python provider, profile option, controller and UI registration.                                                                                                                            |
+| `apps/portal/web/integrations/openshell/`                                 | Browser registration in `index.js`, create form in `creation.js`, live editor in `panel.js`, logo and styles. Register the contribution in `web/integrations/index.js` under `apps/portal`. |
+| `charts/caipe-sandbox/`                                                   | Chart values, profile schema and portal connection wiring under `templates/integrations/openshell/`.                                                                                        |
+| `apps/portal/examples/openshell.values.yaml`                              | Complete deployment example using the supported legacy profile layout.                                                                                                                      |
+| `apps/portal/tests/test_openshell_policy.py` and `apps/portal/web/tests/` | Server policy contracts and browser interaction tests.                                                                                                                                      |
 
 ## Report status and inspect the guest
 
