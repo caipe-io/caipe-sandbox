@@ -414,6 +414,7 @@
             "allowedPorts": {"$ref": "#/definitions/PreviewPorts"}
           }
         },
+        "recipientDirectory": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$"},
         "headerLinks": {
           "type": "array",
           "maxItems": 3,

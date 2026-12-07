@@ -22,6 +22,7 @@ class CaipePolicy(BaseModel):
 
 
 class CaipeAuthentication:
+    recipient_directory = "caipe"
     signin_message = (
         "Your CAIPE session may have expired. Reopen Sandbox from CAIPE to continue."
     )

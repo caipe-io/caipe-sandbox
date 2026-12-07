@@ -1,4 +1,4 @@
-import { searchCaipePeople } from "./integrations/caipe/people.js";
+import { recipientDirectory } from "./integrations/recipient-directories.js";
 import { attachRecipientPicker } from "./recipient-picker.js";
 import { portBadges } from "./integrations/exposed-ports/index.js";
 import { terminalLoader } from "./terminal-loader.js";
@@ -78,6 +78,7 @@ let adminControls, editingControls, editingSandbox, editingUser, globalAnnouncem
 const selectedSandboxes = new Set();
 let loginUrl = base + "/auth/login";
 let authConfig = {};
+let searchPeople = null;
 const hostedNavigationGuard = new HostedNavigationGuard();
 let terminalNavigationState = {active:false};
 const terminalNavigationGuard = new TerminalNavigationGuard(state => {
@@ -1004,7 +1005,7 @@ async function handleAction(event) {
       const target = `${panelPath}/integrations/${encodeURIComponent(panel)}${panelQuery}`;
       return {
         read: () => api(target),
-        searchPeople: authConfig.mode === "caipe" ? searchCaipePeople : null,
+        searchPeople,
         launch: !admin && panel === "exposedPorts" ? port => api(target + "/ports/" + encodeURIComponent(port) + "/launch", "POST") : null,
         apply: body => api(target, "PUT", body),
         retry: () => api(path + "/retry" + query + (namespace ? "&uid=" + encodeURIComponent(row.uid) : ""), "POST"),
@@ -1204,10 +1205,9 @@ async function start() {
     }
     if (!response.ok) throw new Error("Portal login configuration is unavailable");
     const auth = authConfig = await response.json();
-    if (auth.mode === "caipe") {
-      const clearRecipients = attachRecipientPicker(byId("sharing-email"), searchCaipePeople);
-      if (clearRecipients) byId("sharing-dialog").addEventListener("close", clearRecipients);
-    }
+    searchPeople = recipientDirectory(auth.recipient_directory);
+    const clearRecipients = attachRecipientPicker(byId("sharing-email"), searchPeople);
+    if (clearRecipients) byId("sharing-dialog").addEventListener("close", clearRecipients);
     const links = byId("header-links");
     links.replaceChildren(...(auth.header_links || []).map(({title, url}) => {
       const link = document.createElement("a");

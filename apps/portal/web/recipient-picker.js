@@ -8,7 +8,7 @@ export function attachRecipientPicker(input, search) {
   list.className = "recipient-options";
   list.id = "recipient-suggestions-" + ++nextList;
   list.setAttribute("role", "listbox");
-  list.setAttribute("aria-label", "Matching CAIPE users");
+  list.setAttribute("aria-label", "Matching people");
   input.before(wrapper);
   wrapper.append(input, list);
   input.setAttribute("role", "combobox");

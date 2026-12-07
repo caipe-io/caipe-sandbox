@@ -396,7 +396,11 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
 
     @app.get(prefix + "/auth/config")
     def auth_config():
+        directory = settings.recipient_directory
+        if directory == "auto":
+            directory = auth.hosted.recipient_directory if auth.hosted else "none"
         return {
+            "recipient_directory": directory,
             "mode": settings.auth_mode,
             "login_url": auth.login_url,
             "header_links": links,
