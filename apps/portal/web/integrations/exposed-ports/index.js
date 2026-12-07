@@ -1,4 +1,4 @@
-import { attachRecipientPicker } from "../../recipient-picker.js";
+import { openPortSharing } from "../../sharing-dialog.js";
 import { icon } from "../../icons.js";
 import "./panel.css";
 
@@ -47,42 +47,11 @@ export async function openPanel(dialog, request, row) {
       <div class="ports-actions"><button type="button" class="secondary" data-cancel>Cancel</button>
       <button type="submit">Expose port</button></div>
     </form>
-    <form class="port-sharing-form" hidden>
-      <strong data-share-title></strong>
-      <label>Who can open this app?<select name="mode">
-        <option value="private">Only me</option><option value="people">Specific people</option>
-        <option value="link">Anyone with the link</option></select></label>
-      <label data-recipients hidden>Email addresses (comma-separated)
-        <input type="email" multiple name="people" autocomplete="off"></label>
-      <p data-public-note hidden>Anyone who can reach this URL can use the app without signing in.</p>
-      <div class="ports-actions"><button type="button" class="secondary" data-close-share>Cancel</button>
-      <button type="submit">Save access</button></div>
-    </form>
     <p class="ports-feedback" role="status" aria-live="polite">Loading ports…</p>
   </section>`;
   const list = root.querySelector("[data-list]");
   const form = root.querySelector("form");
   const select = form.elements.port;
-  const sharingForm = root.querySelector(".port-sharing-form");
-  const mode = sharingForm.elements.mode;
-  const people = sharingForm.elements.people;
-  const clearRecipients = attachRecipientPicker(people, request.searchPeople);
-  if (clearRecipients) dialog.addEventListener("close", clearRecipients, {once:true});
-  let editing;
-  function showMode() {
-    clearRecipients?.();
-    people.required = mode.value === "people";
-    people.disabled = !people.required;
-    sharingForm.querySelector("[data-recipients]").hidden = !people.required;
-    sharingForm.querySelector("[data-public-note]").hidden = mode.value !== "link";
-  }
-  mode.onchange = showMode;
-  sharingForm.querySelector("[data-close-share]").onclick = () => { sharingForm.hidden = true; };
-  sharingForm.onsubmit = event => {
-    event.preventDefault();
-    const recipients = people.disabled ? [] : people.value.split(",").map(value => value.trim());
-    apply("share", editing, {sharing:{mode:mode.value, people:recipients}});
-  };
   const add = root.querySelector("[data-add]");
   const refresh = root.querySelector("[data-refresh]");
   const feedback = root.querySelector("[role=status]");
@@ -96,10 +65,10 @@ export async function openPanel(dialog, request, row) {
     const item = document.createElement("li");
     item.innerHTML = `<div class="port-number">${icon("server")}<strong></strong></div>
       <div class="port-destination"><span class="port-state"></span><code></code><small data-access></small></div>
-      <div class="ports-actions"><button type="button" class="secondary" data-open>Open app ${icon("external")}</button>
-      <button type="button" class="secondary icon-button" data-copy title="Copy link">${icon("copy")}</button>
-      <button type="button" class="secondary" data-share>Sharing</button>
-      <button type="button" class="secondary icon-button danger" data-remove>${icon("trash")}</button></div>`;
+      <div class="ports-actions"><button type="button" class="secondary button-compact" data-open>Open app ${icon("external")}</button>
+      <button type="button" class="secondary button-compact icon-button" data-copy title="Copy link">${icon("copy")}</button>
+      <button type="button" class="secondary button-compact" data-share>Sharing</button>
+      <button type="button" class="secondary button-compact icon-button danger" data-remove>${icon("trash")}</button></div>`;
     item.querySelector("strong").textContent = exposure.port;
     const badge = item.querySelector(".port-state");
     badge.textContent = exposure.status;
@@ -129,14 +98,15 @@ export async function openPanel(dialog, request, row) {
     share.hidden = !state.can_edit;
     share.setAttribute("aria-label", `Sharing for port ${exposure.port}`);
     share.onclick = () => {
-      editing = exposure;
-      form.hidden = true;
-      sharingForm.querySelector("[data-share-title]").textContent = `Sharing for :${exposure.port}`;
-      mode.value = access.mode;
-      people.value = (access.people || []).join(", ");
-      showMode();
-      sharingForm.hidden = false;
-      mode.focus();
+      const {uid, revision} = state;
+      const sharing = openPortSharing(exposure, request.searchPeople, async settings => {
+        await request.apply({uid, revision, native_revision:exposure.revision, configuration:{action:"share", port:exposure.port, sharing:settings}});
+        await load();
+        report(`Access updated for port ${exposure.port}.`);
+      });
+      sharing.addEventListener("close", () => {
+        if (current()) list.querySelector(`[aria-label="Sharing for port ${exposure.port}"]`)?.focus();
+      }, {once:true});
     };
     const remove = item.querySelector("[data-remove]");
     remove.hidden = !state.can_edit;
@@ -180,7 +150,7 @@ export async function openPanel(dialog, request, row) {
     } catch (error) { report(error.message); }
   }
 
-  async function apply(action, exposure, changes = {}) {
+  async function apply(action, exposure) {
     if (working) return;
     working = true;
     ++pendingRead;
@@ -189,10 +159,9 @@ export async function openPanel(dialog, request, row) {
     for (const button of root.querySelectorAll("button")) button.disabled = true;
     let message;
     try {
-      await request.apply({uid:state.uid, revision:state.revision, native_revision:exposure.revision, configuration:{action, port:exposure.port, ...changes}});
-      message = action === "share" ? `Access updated for port ${exposure.port}.` : action === "remove" ? `Port ${exposure.port} removed.` : `Port ${exposure.port} added.`;
+      await request.apply({uid:state.uid, revision:state.revision, native_revision:exposure.revision, configuration:{action, port:exposure.port}});
+      message = action === "remove" ? `Port ${exposure.port} removed.` : `Port ${exposure.port} added.`;
       form.hidden = true;
-      sharingForm.hidden = true;
     } catch (error) { message = error.message; }
     finally {
       working = false;
@@ -209,7 +178,7 @@ export async function openPanel(dialog, request, row) {
     }
   }
 
-  add.onclick = () => { sharingForm.hidden = true; form.hidden = false; select.focus(); };
+  add.onclick = () => { form.hidden = false; select.focus(); };
   root.querySelector("[data-cancel]").onclick = () => { form.hidden = true; add.focus(); };
   refresh.onclick = () => load();
   form.onsubmit = event => {

@@ -10,7 +10,6 @@
 }
 .ports-toolbar { flex-wrap: wrap; }
 .ports-privacy { margin-right: auto; font-size: 13px; color: var(--muted); }
-.ports-panel button { font-size: 13px; }
 .ports-panel .icon { width: 16px; height: 16px; }
 .ports-list { list-style: none; padding: 0; margin: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 9px; }
 .ports-list li { display: grid; grid-template-columns: minmax(84px,auto) minmax(0,1fr) auto; align-items: center; gap: 18px; padding: 14px; }
@@ -31,7 +30,8 @@
 .ports-feedback { margin: 0; }
 .ports-feedback:empty { display: none; }
 @media (max-width: 640px) {
-  .ports-list li { grid-template-columns: 1fr auto; gap: 9px; }
+  .ports-list li { grid-template-columns: minmax(0,1fr); gap: 9px; }
+  .ports-list .ports-actions { flex-wrap: wrap; }
   .port-destination { grid-column: 1 / -1; grid-row: 2; }
   .ports-privacy { flex-basis: 100%; }
   .ports-form { flex-wrap: wrap; }
@@ -39,7 +39,4 @@
 }
 .preview-port-badge { display: inline-flex; align-items: center; gap: 4px; margin: 3px; padding: 2px 6px; border: 1px solid var(--line); border-radius: 6px; font: 12px var(--mono); }
 .preview-port-badge .icon { width: 14px; height: 14px; }
-.port-sharing-form { display: grid; gap: 10px; padding: 14px; background: var(--inset); border: 1px solid var(--line); border-radius: 9px; }
-.port-sharing-form[hidden], .port-sharing-form [hidden] { display: none; }
-.port-sharing-form label { margin: 0; }
-.port-sharing-form p, .port-destination small { color: var(--muted); font-size: 12px; margin: 0; }
+.port-destination small { color: var(--muted); font-size: 12px; }

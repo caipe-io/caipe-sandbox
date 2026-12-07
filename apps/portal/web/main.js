@@ -1,5 +1,5 @@
 import { recipientDirectory } from "./integrations/recipient-directories.js";
-import { attachRecipientPicker } from "./recipient-picker.js";
+import { openNamespaceSharing } from "./sharing-dialog.js";
 import { portBadges } from "./integrations/exposed-ports/index.js";
 import { terminalLoader } from "./terminal-loader.js";
 import "@xterm/xterm/css/xterm.css";
@@ -70,10 +70,10 @@ const busy = new Set();
 const sandboxRows = new Map();
 const toolStatuses = new Map(), toolChecks = new Set(), toolRefreshPending = new Set();
 let profiles = [];
-let namespaceDefault, namespaceChoices = [], sharingRevision;
+let namespaceDefault, namespaceChoices = [];
 let availableNamespaces = [], currentUser, currentRole;
 let profileFilterOptions = "";
-let resourcePolicy, editingId, sharingId, sharingMembers = {}, canManage = false;
+let resourcePolicy, editingId, canManage = false;
 let adminControls, editingControls, editingSandbox, editingUser, globalAnnouncement;
 const selectedSandboxes = new Set();
 let loginUrl = base + "/auth/login";
@@ -1088,16 +1088,12 @@ async function handleAction(event) {
   button.closest(".card-menu")?.removeAttribute("open");
   if (action === "sharing") {
     const sandbox = sandboxRows.get(id);
-    sharingId = id; sharingMembers = {...sandbox.sharing}; sharingRevision = Number(sandbox.resource_version);
-    byId("sharing-sandbox").textContent = sandbox.title;
     const siblings = [...sandboxRows.values()].filter(row => row.namespace_key === sandbox.namespace_key);
-    byId("sharing-namespace").textContent = sandbox.namespace;
-    byId("sharing-scope-description").textContent = `Access covers all ${siblings.length} micro VM${siblings.length === 1 ? "" : "s"} currently in this namespace and any created here later. Removing a collaborator revokes shared access; creators keep access to their own micro VMs.`;
-    byId("sharing-scope-members").textContent = siblings.map(row => row.title).join(" · ");
-    byId("sharing-email").value = ""; byId("sharing-error").hidden = true;
-    const link = location.origin + base + "/?owner=" + encodeURIComponent(sandbox.namespace_owner || sandbox.owner);
-    byId("sharing-link").href = link; byId("sharing-link").textContent = link;
-    renderSharing(); byId("sharing-dialog").showModal();
+    const url = location.origin + base + "/?owner=" + encodeURIComponent(sandbox.namespace_owner || sandbox.owner);
+    openNamespaceSharing(sandbox, siblings, url, searchPeople, async members => {
+      await api(`/sandboxes/${encodeURIComponent(id)}/sharing`, "PUT", {members, revision:Number(sandbox.resource_version)});
+      await refresh();
+    });
     return;
   }
   if (action === "resources") {
@@ -1148,31 +1144,6 @@ document.addEventListener("keydown", event => {
 });
 byId("confirm-power").onclick = handleAction;
 byId("cancel-power").onclick = () => byId("power-dialog").close();
-function renderSharing() {
-  byId("sharing-members").innerHTML = Object.entries(sharingMembers).map(([email, access]) => `<p>${esc(email)} — ${access === "shell" ? "View and shell" : "View status"} <button class="secondary" type="button" data-remove="${esc(email)}">Remove</button></p>`).join("") || "<p>No shared access yet.</p>";
-}
-byId("sharing-members").onclick = event => {
-  const button = event.target.closest("button[data-remove]");
-  if (button) { delete sharingMembers[button.dataset.remove]; renderSharing(); }
-};
-byId("add-collaborator").onclick = () => {
-  const input = byId("sharing-email");
-  if (!input.value || !input.reportValidity()) return;
-  sharingMembers[input.value.trim().toLowerCase()] = byId("sharing-access").value;
-  input.value = ""; renderSharing();
-};
-byId("cancel-sharing").onclick = () => byId("sharing-dialog").close();
-byId("sharing-form").onsubmit = async event => {
-  event.preventDefault();
-  byId("save-sharing").disabled = true;
-  try {
-    if (byId("sharing-email").value.trim()) throw new Error("Click Add collaborator before saving");
-    await api(`/sandboxes/${encodeURIComponent(sharingId)}/sharing`, "PUT", {members: sharingMembers, revision:sharingRevision});
-    byId("sharing-dialog").close(); await refresh();
-  } catch (err) {
-    byId("sharing-error").hidden = false; byId("sharing-error").textContent = err.message;
-  } finally { byId("save-sharing").disabled = false; }
-};
 byId("cancel-resources").onclick = () => byId("resource-dialog").close();
 byId("resource-form").onsubmit = async (event) => {
   event.preventDefault();
@@ -1206,8 +1177,6 @@ async function start() {
     if (!response.ok) throw new Error("Portal login configuration is unavailable");
     const auth = authConfig = await response.json();
     searchPeople = recipientDirectory(auth.recipient_directory);
-    const clearRecipients = attachRecipientPicker(byId("sharing-email"), searchPeople);
-    if (clearRecipients) byId("sharing-dialog").addEventListener("close", clearRecipients);
     const links = byId("header-links");
     links.replaceChildren(...(auth.header_links || []).map(({title, url}) => {
       const link = document.createElement("a");

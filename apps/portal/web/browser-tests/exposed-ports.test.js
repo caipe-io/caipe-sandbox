@@ -1,7 +1,29 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {readFileSync} from "node:fs";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
+
+const html = readFileSync(new URL("../../portal/static/index.html", import.meta.url), "utf8");
+const dialogs = html.match(/<dialog id="integration-dialog"[\s\S]*?<\/dialog>/)[0]
+  + html.match(/<template id="sharing-template"[\s\S]*?<\/template>/)[0];
+
+const styles = ["../style.css", "../integrations/exposed-ports/panel.css"]
+  .map(path => readFileSync(new URL(path, import.meta.url), "utf8")).join("\n");
+
+async function checkButtonSizes(dialog) {
+  const buttons = await dialog.locator("button:visible").evaluateAll(items => items.map(button => {
+    const {height, width} = button.getBoundingClientRect();
+    return {name:button.outerHTML, height, width, radius:getComputedStyle(button).borderRadius,
+      compact:button.classList.contains("button-compact"), icon:button.classList.contains("icon-button")};
+  }));
+  assert.ok(buttons.length);
+  for (const button of buttons) {
+    assert.equal(button.height, button.compact ? 32 : 36, button.name);
+    assert.equal(button.radius, "8px", button.name);
+    if (button.icon) assert.equal(button.width, button.height, button.name);
+  }
+}
 
 test("route readiness controls launch and removing one port keeps the other app open", async t => {
   const bundle = await build({
@@ -32,7 +54,8 @@ test("route readiness controls launch and removing one port keeps the other app 
     return route.fulfill({body: exposures.has(port) ? `Application ${port}` : "Removed",
       status: exposures.has(port) ? 200 : 403, contentType: "text/plain"});
   });
-  await page.setContent('<dialog><button data-integration-close>Close</button><div data-integration-content></div></dialog>');
+  await page.setContent(dialogs);
+  await page.addStyleTag({content:styles});
   await page.addScriptTag({content: bundle.outputFiles[0].text});
   await page.evaluate(() => window.panel.openPanel(document.querySelector("dialog"), {
     read: window.readPanel, apply: window.applyEdit, launch: window.launchPort,
@@ -88,17 +111,27 @@ test("ports start private and the people badge follows only the port whose acces
     assert.equal(row.revision, edit.native_revision);
     row.sharing = edit.configuration.sharing;
   });
-  await page.setContent('<dialog><button data-integration-close>Close</button><div data-integration-content></div></dialog>');
+  await page.setContent(dialogs);
+  await page.addStyleTag({content:styles});
   await page.addScriptTag({content:bundle.outputFiles[0].text});
   await page.evaluate(() => window.panel.openPanel(document.querySelector("dialog"), {
     read:window.readPanel, apply:window.saveAccess,
   }, {state:"Running"}));
+  await checkButtonSizes(page.locator("#integration-dialog"));
   const sharing = page.getByRole("button", {name:"Sharing for port 8080"});
   await sharing.click();
   const audience = page.getByLabel("Who can open this app?");
   assert.equal(await audience.inputValue(), "private");
+  await checkButtonSizes(page.locator("#sharing-dialog"));
+  // Dismissing a draft leaves the active port and the panel intact.
+  await audience.selectOption("link");
+  await page.getByRole("button", {name:"Close sharing settings"}).click();
+  await page.locator("#sharing-dialog").waitFor({state:"detached"});
+  assert.equal(exposures[1].sharing.mode, "private");
+  assert.equal(await sharing.evaluate(button => button === document.activeElement), true);
+  await sharing.click();
   await audience.selectOption("people");
-  await page.getByLabel(/Email addresses/).fill("reviewer@example.net");
+  await page.getByLabel("Recipient email").fill("reviewer@example.net");
   await page.getByRole("button",{name:"Save access"}).click();
   await page.getByRole("status").filter({hasText:"Access updated"}).waitFor();
   assert.deepEqual(exposures[1].sharing, {mode:"people",people:["reviewer@example.net"]});
@@ -114,4 +147,65 @@ test("ports start private and the people badge follows only the port whose acces
   await page.getByRole("button",{name:"Save access"}).click();
   await page.getByText("Anyone with the link",{exact:true}).filter({visible:true}).first().waitFor();
   assert.deepEqual(exposures[1].sharing,{mode:"link",people:[]});
+});
+
+test("namespace sharing uses the common dialog and preserves per-person roles and scope", async t => {
+  const bundle = await build({entryPoints:["web/sharing-dialog.js"], bundle:true,
+    write:false, format:"iife", globalName:"sharing"});
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(dialogs);
+  await page.addStyleTag({content:styles});
+  await page.addScriptTag({content:bundle.outputFiles[0].text});
+  const writes = [];
+  let members = {"sam@example.test":"shell"};
+  let rejectNext = true;
+  await page.exposeFunction("saveMembers", grants => {
+    if (rejectNext) {
+      rejectNext = false;
+      throw new Error("Unable to save access");
+    }
+    writes.push(grants);
+    members = grants;
+  });
+  const open = () => page.evaluate(sharing => {
+    window.sharing.openNamespaceSharing({namespace:"demo", sharing}, [{title:"App"}, {title:"Worker"}],
+      "https://portal.example.test/?owner=owner", async () => [{email:"lee@example.test", name:"Lee"}], window.saveMembers);
+  }, members);
+  await open();
+  const audience = page.getByLabel("Who can access this namespace?");
+  assert.deepEqual(await audience.locator("option").allTextContents(), ["No collaborators","Specific people"]);
+  assert.equal(await audience.inputValue(), "people");
+  assert.match(await page.getByRole("note").innerText(), /App · Worker/);
+  await page.setViewportSize({width:375, height:760});
+  await checkButtonSizes(page.locator("#sharing-dialog"));
+  const input = page.getByLabel("Recipient email");
+  await input.fill("Lee");
+  await page.getByRole("option", {name:/Lee · lee/}).click();
+  await page.getByRole("button", {name:"Add person"}).click();
+  await page.getByRole("combobox", {name:"Access for sam@example.test"}).selectOption("view");
+  await page.getByRole("button", {name:"Save access"}).click();
+  await page.getByRole("alert").filter({hasText:"Unable to save access"}).waitFor();
+  assert.equal(writes.length, 0);
+  assert.equal(await page.getByRole("combobox", {name:"Access for sam@example.test"}).inputValue(), "view");
+  await page.getByRole("button", {name:"Save access"}).click();
+  await page.locator("#sharing-dialog").waitFor({state:"detached"});
+  assert.deepEqual(writes, [{"sam@example.test":"view","lee@example.test":"view"}]);
+
+  await open();
+  await page.getByRole("button", {name:"Remove lee@example.test"}).click();
+  await page.keyboard.press("Escape");
+  await page.locator("#sharing-dialog").waitFor({state:"detached"});
+  assert.equal(writes.length, 1);
+  await open();
+  assert.equal(await page.getByRole("button", {name:"Remove lee@example.test"}).isVisible(), true);
+  await audience.selectOption("private");
+  await page.getByRole("button", {name:"Save access"}).click();
+  await page.locator("#sharing-dialog").waitFor({state:"detached"});
+  assert.deepEqual(writes[1], {});
+  await open();
+  assert.equal(await audience.inputValue(), "private");
+  await page.getByRole("button", {name:"Cancel"}).click();
+  assert.equal(writes.length, 2);
 });
