@@ -16,10 +16,11 @@ sys.path.insert(0, str(ROOT / "apps/portal"))
 from portal.commands import Probe  # noqa: E402
 from portal.config import Settings  # noqa: E402
 from portal.controls import GlobalPolicy, NamespaceControl, SandboxControl  # noqa: E402
-from portal.profile_layout import provider_keys  # noqa: E402
+from portal.integrations import profile_models  # noqa: E402
+from portal.profile_layout import LEGACY_PROVIDERS, provider_keys  # noqa: E402
 from portal.profile_migration import convert_values  # noqa: E402
 from portal.profiles import Profile, Profiles  # noqa: E402
-from portal.integrations.agent_sandbox.inventory import resolve  # noqa: E402
+from portal.integrations.kubernetes.inventory import resolve  # noqa: E402
 from portal.storage import Lease, SandboxRecord  # noqa: E402
 
 DESTINATION = ROOT / "docs/src/components/configuration/reference.json"
@@ -272,10 +273,13 @@ def reference():
     profile_schema = schema["properties"]["profiles"]["items"]
     integrations = profile_schema["properties"]["integrations"]
     providers = set(provider_keys())
-    assert providers == set(integrations["properties"])
+    assert set(profile_models()) == set(integrations["properties"])
+    assert {tuple(rule["required"]) for rule in integrations["oneOf"]} == {(k,) for k in providers}
     for entry in profile:
-        if entry["path"].split(".")[0] in providers:
-            entry["legacyPath"] = entry["path"]
+        key = entry["path"].split(".")[0]
+        if key in integrations["properties"]:
+            if key in LEGACY_PROVIDERS:
+                entry["legacyPath"] = entry["path"]
             entry["path"] = "integrations." + entry["path"]
     profile.insert(
         0,
@@ -283,7 +287,6 @@ def reference():
             "path": "integrations",
             "type": integrations["type"],
             "minProperties": integrations["minProperties"],
-            "maxProperties": integrations["maxProperties"],
         },
     )
     # Array item constraints are owned by the probe model even without a helper.

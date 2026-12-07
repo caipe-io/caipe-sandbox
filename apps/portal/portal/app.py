@@ -159,9 +159,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
             "integrations": creation_ui(profile),
             "resources": profiles.size(profile).model_dump(),
             "resource_bounds": profiles.bounds(profile),
-            "provider": selected.key
-            if (selected := profile_backend(profile))
-            else "agentSandbox",
+            "provider": profile_backend(profile).key,
         }
 
     @asynccontextmanager
@@ -870,7 +868,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
                 "profiles": [
                     {
                         **public_profile(p),
-                        "definition": p.model_dump(exclude_none=True),
+                        "definition": p.snapshot_definition(),
                         "sandboxes": [
                             {
                                 "id": sandbox.name,

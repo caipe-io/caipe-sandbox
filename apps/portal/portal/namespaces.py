@@ -11,6 +11,7 @@ from kubernetes.client import ApiException
 from pydantic import BaseModel, ConfigDict, Field
 
 from .integrations import namespace_backend, registered
+from .integrations.agent_sandbox.namespaces import namespace_name
 
 APP = "agent-sandbox-portal"
 PREFIX = "sandbox.caipe.io/"
@@ -127,15 +128,6 @@ def namespace_config(settings):
             "perSandbox aggregate owner quota supports only CPU, memory, storage, PVC, Pod and Sandbox counts"
         )
     return value
-
-
-def namespace_name(settings, owner, sandbox=None):
-    if sandbox:
-        digest = hashlib.sha256((owner + "/" + sandbox).encode()).hexdigest()[:32]
-        return f"{settings.namespace_prefix}-sandbox-{digest}"
-    slug = re.sub(r"[^a-z0-9]+", "-", owner.lower()).strip("-")[:32] or "user"
-    digest = hashlib.sha256(owner.encode()).hexdigest()[:10]
-    return f"{settings.namespace_prefix}-{slug}-{digest}"
 
 
 def matches(expected, actual):
@@ -278,7 +270,7 @@ class UserNamespaces:
                 {**placement.model_dump(), "strategy": strategy}
             )
         provider = namespace_backend(backend)
-        name = namespace or (provider.namespace_name if provider else namespace_name)(
+        name = namespace or provider.namespace_name(
             settings, owner, sandbox if placement.strategy == "perSandbox" else None
         )
         previous = self.get(owner, name)
@@ -314,12 +306,11 @@ class UserNamespaces:
                 "name": name,
                 "labels": {
                     **labels,
+                    **provider.namespace_labels(settings),
+                    # Admission identifies direct namespaces by the absence of a backend label.
                     **(
-                        {
-                            PREFIX + "backend": provider.key,
-                            **provider.namespace_labels(settings),
-                        }
-                        if provider
+                        {PREFIX + "backend": provider.key}
+                        if provider.key != "agentSandbox"
                         else {}
                     ),
                     LABEL: APP,
@@ -343,74 +334,7 @@ class UserNamespaces:
                 409, "User namespace is being removed; retry when cleanup completes"
             )
         metadata = {"namespace": name, "labels": {LABEL: APP}}
-        if provider:
-            provider.bootstrap(self, name, metadata)
-        else:
-            sa = {
-                "apiVersion": "v1",
-                "kind": "ServiceAccount",
-                "metadata": {**metadata, "name": settings.runner_service_account},
-                "automountServiceAccountToken": False,
-            }
-            self.ensure_object(
-                sa,
-                self.core.create_namespaced_service_account,
-                self.core.read_namespaced_service_account,
-                name,
-            )
-            egress = [
-                {
-                    "to": [
-                        {
-                            "namespaceSelector": {
-                                "matchLabels": {
-                                    "kubernetes.io/metadata.name": "kube-system"
-                                }
-                            },
-                            "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
-                        }
-                    ],
-                    "ports": [
-                        {"protocol": protocol, "port": 53}
-                        for protocol in ("UDP", "TCP")
-                    ],
-                }
-            ]
-            if policy.get("publicHttpsEgress", True):
-                egress.append(
-                    {
-                        "to": [
-                            {
-                                "ipBlock": {
-                                    "cidr": "0.0.0.0/0",
-                                    "except": [
-                                        "10.0.0.0/8",
-                                        "172.16.0.0/12",
-                                        "192.168.0.0/16",
-                                        "169.254.0.0/16",
-                                        "127.0.0.0/8",
-                                        "100.64.0.0/10",
-                                    ],
-                                }
-                            }
-                        ],
-                        "ports": [{"protocol": "TCP", "port": 443}],
-                    }
-                )
-            egress.extend(policy.get("extraEgress", []))
-            network = {
-                "apiVersion": "networking.k8s.io/v1",
-                "kind": "NetworkPolicy",
-                "metadata": {**metadata, "name": "sandbox-isolation"},
-                "spec": {
-                    "podSelector": {},
-                    "policyTypes": ["Ingress", "Egress"],
-                    "ingress": [],
-                    "egress": egress,
-                },
-            }
-            if policy.get("baselineNetworkPolicy", False):
-                self.ensure_network(network, name)
+        provider.bootstrap(self, name, metadata)
         if policy.get("quota"):
             quota = {
                 "apiVersion": "v1",

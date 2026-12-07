@@ -234,7 +234,10 @@
             "type": "object",
             "additionalProperties": false,
             "minProperties": 1,
-            "maxProperties": 1,
+            "oneOf": [
+              {"required": ["agentSandbox"]},
+              {"required": ["openShell"]}
+            ],
             "properties": {
               "agentSandbox": {
                 "$ref": "#/definitions/ProfileProvider"

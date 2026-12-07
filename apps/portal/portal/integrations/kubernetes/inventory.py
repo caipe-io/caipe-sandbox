@@ -16,8 +16,6 @@ from kubernetes.utils.quantity import parse_quantity
 from ...config import runner_pull_secrets
 from ...controls import SandboxControl
 from ...inventory import Sandbox
-from ...names import sandbox_name
-from ...profile_layout import profile_spec
 from ...resources import allocation
 
 GROUP, VERSION, PLURAL = "agents.x-k8s.io", "v1beta1", "sandboxes"
@@ -48,7 +46,7 @@ def resolve(
     namespace_owner=None,
     namespace_uid=None,
 ):
-    from ...namespaces import namespace_config, namespace_name
+    from ...namespaces import namespace_config
     from ...profiles import MAX_SNAPSHOT_BYTES, Profiles, encoded
 
     catalog = catalog or Profiles(settings)
@@ -58,10 +56,10 @@ def resolve(
 
     provider = profile_backend(profile)
     request_id = uuid.UUID(str(request_id)) if request_id else uuid.uuid4()
-    name = (provider.sandbox_name if provider else sandbox_name)(request_id)
+    name = provider.sandbox_name(request_id)
     placement = namespace_config(settings).select(namespace_strategy)
     strategy = placement.strategy
-    namespace = namespace or (provider.namespace_name if provider else namespace_name)(
+    namespace = namespace or provider.namespace_name(
         settings, owner, name if strategy == "perSandbox" else None
     )
     labels = {
@@ -73,15 +71,14 @@ def resolve(
         spec = catalog.render(profile, size)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
-    if provider is None:
-        pod = spec["podTemplate"]
-        pod.setdefault("metadata", {}).setdefault("labels", {}).update(labels)
-        pod["spec"]["imagePullSecrets"] = runner_pull_secrets(settings)
+    if prepare := getattr(provider.profile, "prepare_spec", None):
+        prepare(spec, settings, labels)
+    definition = profile.snapshot_definition()
     snapshot = {
-        "schemaVersion": 1,
+        "schemaVersion": 2 if "integrations" in definition else 1,
         "id": profile.id,
         "revision": profile.revision,
-        "definition": profile.snapshot_definition(),
+        "definition": definition,
         "namespace": namespace,
         "namespaceStrategy": strategy,
         "namespaceOwner": namespace_owner or owner,
@@ -104,7 +101,7 @@ def resolve(
             "annotations": {
                 PREFIX + "owner": owner,
                 PREFIX + "request-id": str(request_id),
-                PREFIX + "backend": provider.key if provider else "agentSandbox",
+                PREFIX + "backend": provider.key,
                 PREFIX + "namespace-strategy": strategy,
                 **(
                     {PREFIX + "namespace-owner": namespace_owner}
@@ -403,28 +400,6 @@ class Inventory:
             return None
         return {"uid": value["metadata"]["uid"]}
 
-    def configuration(self, cr, result):
-        snapshot = result.get("creation")
-        result["profile_spec"] = profile_spec(snapshot, "agentSandbox")
-        if cr is None:
-            return {**result, "observation_error": "Native allocation is unavailable"}
-        result["native_configuration"] = {
-            "apiVersion": cr["apiVersion"],
-            "kind": cr["kind"],
-            "metadata": {
-                key: cr["metadata"].get(key, {}) for key in ("labels", "annotations")
-            },
-            "spec": cr["spec"],
-        }
-        return {
-            **result,
-            "namespace_configuration": self.namespaces.data(
-                self.core.read_namespace(cr["metadata"]["namespace"])
-            ),
-            "desired": result["desired"],
-            "observed": cr.get("status", {}),
-        }
-
     def backend_for(self, resource):
         from .. import registered
 
@@ -441,12 +416,11 @@ class Inventory:
             raise HTTPException(
                 409, "Sandbox backend identity conflicts; execution is blocked"
             )
-        if matches:
-            return self.store.integrations.items[matches[0].key]
-        if declared in self.store.integrations.items:
-            return self.store.integrations.items[declared]
-        if declared not in (None, "agentSandbox"):
+        # Historical direct resources have no provider marker.
+        key = matches[0].key if matches else declared or "agentSandbox"
+        backend = self.store.integrations.items.get(key)
+        if backend is None:
             raise HTTPException(
                 409, "Sandbox backend is unavailable; execution is blocked"
             )
-        return self.store.integrations.items["agentSandbox"]
+        return backend

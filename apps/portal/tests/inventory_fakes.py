@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from portal.integrations.agent_sandbox.inventory import describe
+from portal.integrations.kubernetes.inventory import describe
 from portal.inventory import Sandbox
 
 

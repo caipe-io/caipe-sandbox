@@ -26,9 +26,10 @@ RuntimeClass. Omnigent's in-tree badge reports a configured startup service.
 
 1. Put the backend under `apps/portal/portal/integrations/<service>/`. Start with
    OpenShell's `__init__.py`, `profile.py` and `service.py`. Give the module a
-   stable provider key, implement its typed profile field in `Profile`, register
-   the module in `PROVIDERS`, and declare the provider in the chart's profile
-   schema. The key is used in the catalog and in retained VM provider identity.
+   stable `key` and expose its Pydantic type as `profile_model`. Register the
+   module in `PROVIDERS` and declare its key in the chart's provider alternatives.
+   The portal builds the typed profile fields at startup. The key also identifies
+   the provider of each saved allocation.
 2. Own the native validation, manifest rendering, resource sizing and
    capabilities in the provider. Keep platform settings such as endpoints,
    Secret references and admission/RBAC in deployment values and the
@@ -50,11 +51,35 @@ RuntimeClass. Omnigent's in-tree badge reports a configured startup service.
 The [profile field reference](profile-fields.mdx) documents the two current
 provider blocks. Each profile selects one provider. The catalog accepts a
 legacy provider block at the profile root and the current nested layout.
-`profile_layout.py` normalizes them for validation and reading. New allocations
+`profile_layout.py` normalizes them for validation and reading. Existing provider-only profiles
 serialize version 1 definitions, preserving profile revisions and retry
 fingerprints during rolling upgrades. Read saved provider specs through
 `profile_spec()` when working with both definition layouts. Existing VMs use
 their saved provider, profile snapshot and effective native intent.
+
+## Own an optional profile key
+
+A contribution that needs per-profile configuration can expose a `key` and a
+Pydantic `profile_model` through `PROFILE_OPTIONS`. Add its schema under the profile item’s
+`properties.integrations.properties` in the chart schema, alongside the provider
+properties. The provider alternatives count only provider keys. The portal
+rejects unregistered keys, duplicate owners and collisions with common profile fields.
+
+The two existing providers keep version 1 snapshots and revisions for provider-only profiles.
+A profile using a new provider or an optional key retains its complete nested definition in a version 2
+snapshot. Upgrade all readers before offering such a profile. Its integration
+must remain available to read allocations created with it. Both shipped
+providers work without optional keys.
+
+## Reconcile a namespace
+
+Register a controller by ID in `SCOPE_RECONCILERS`. Its `supports_scope(record)`
+selects eligible records. Each maintenance pass calls `reconcile_scope(backend, record)`
+once per eligible provider, provider instance and namespace for that controller.
+Multiple replicas can run maintenance, so the controller owns the lease and
+native identity checks for its writes. The Kubernetes network policy controller
+shows how to read saved intent, compare observed state and repair drift. A
+controller can run without a UI panel.
 
 ## Add a create or edit panel
 

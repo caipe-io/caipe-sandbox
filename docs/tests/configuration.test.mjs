@@ -110,7 +110,6 @@ test("command execution and portal-only probe interpretation have different cons
 test("the profile reference shows nested provider paths and compatible examples", () => {
   const map = catalog("profile").find((entry) => entry.path === "integrations");
   assert.equal(map.minProperties, 1);
-  assert.equal(map.maxProperties, 1);
   for (const provider of ["agentSandbox", "openShell"]) {
     const legacy = `${provider}.spec`;
     const [entry] = searchEntries("profile", legacy);

@@ -17,7 +17,7 @@ from openshell_fakes import Cluster, EchoStream, Native
 from test_portal import BASE, HEADERS, OTHER, OWNER, SETTINGS, Omnigent
 
 from portal.app import create_app
-from portal.integrations.agent_sandbox.inventory import PREFIX
+from portal.integrations.kubernetes.inventory import PREFIX
 from portal.integrations.openshell.client import Gateway
 from portal.integrations.openshell.client import failure
 from portal.namespaces import UserNamespaces

@@ -25,7 +25,7 @@ from .controls import (
     sandbox_control,
 )
 from .coordination import claim
-from .integrations import Integrations, prepare_creation, sandbox_ui
+from .integrations import Integrations, prepare_creation, sandbox_ui, scope_reconcilers
 from .integrations.errors import CreationRejected
 from .inventory import Sandbox
 from .namespace_access import NamespaceAccess
@@ -996,31 +996,26 @@ class Store:
         failures = []
         seen = set()
         for sandbox in self.admin_list():
-            key = (
-                sandbox.record.provider,
-                sandbox.record.provider_instance,
-                sandbox.scope,
-            )
-            if key not in seen:
-                seen.add(key)
-                for controller in sandbox_ui(sandbox.record).values():
-                    reconcile = getattr(controller, "reconcile_scope", None)
-                    if not callable(reconcile):
-                        continue
-                    try:
-                        reconcile(self._backend(sandbox.record), sandbox.record)
-                    except (HTTPException, StorageError):
-                        logging.getLogger(__name__).warning(
-                            "scope_controls_reconcile_failed integration=%s scope=%s",
-                            controller.descriptor["id"],
-                            sandbox.scope,
-                        )
-                        failures.append(
-                            {
-                                "namespace": sandbox.scope,
-                                "error": "Integration policies need administrator attention",
-                            }
-                        )
+            record = sandbox.record
+            for key, controller in scope_reconcilers(record):
+                scope = (key, record.provider, record.provider_instance, record.scope)
+                if scope in seen:
+                    continue
+                seen.add(scope)
+                try:
+                    controller.reconcile_scope(self._backend(record), record)
+                except (HTTPException, StorageError):
+                    logging.getLogger(__name__).warning(
+                        "scope_controls_reconcile_failed integration=%s scope=%s",
+                        key,
+                        record.scope,
+                    )
+                    failures.append(
+                        {
+                            "namespace": record.scope,
+                            "error": "Integration policies need administrator attention",
+                        }
+                    )
             if (
                 not disabled(sandbox, policy)
                 or sandbox.observed_mode == "Suspended"
