@@ -58,9 +58,9 @@ When the expected page responds, call `expose_port` with
 bounded wait. Before handing off, use `run_command` to [check the external HTTPS hostname
 from the sandbox](exposed-ports.md#check-the-external-hostname-from-the-sandbox). Report the
 local app response, route status, and observed DNS/TLS result. An unauthenticated `403` after
-a verified TLS handshake is expected. The owner can then use **Actions → Exposed ports → Open app**
+a verified TLS handshake is expected on private and named-person ports. A port explicitly shared with anyone can return the app response. The owner can then use **Actions → Exposed ports → Open app**
 to verify the page from their browser.
-Shared shell permission does not grant these owner tools. The portal and MCP use the
+Ports exposed through MCP start private. Owners choose sharing in the port panel. Shared shell permission does not grant these owner tools. The portal and MCP use the
 same saved intent and the same [platform and profile allowlists](exposed-ports.md).
 Disabling MCP stops further MCP port operations. Previously exposed ports remain manageable
 in the portal until the owner removes them or platform policy disables them.

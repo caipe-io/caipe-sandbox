@@ -833,6 +833,13 @@
       "maxItems": 64
     },
     {
+      "path": "settings.exposedPorts.sessionSeconds",
+      "type": "integer",
+      "default": 3600,
+      "minimum": 60,
+      "maximum": 86400
+    },
+    {
       "path": "settings.headerLinks",
       "type": "array",
       "default": [

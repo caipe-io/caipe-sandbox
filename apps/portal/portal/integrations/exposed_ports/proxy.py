@@ -4,7 +4,7 @@ import asyncio
 import http.client
 import re
 import socket
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlencode
 
 from fastapi import HTTPException
 from kubernetes.client import ApiException
@@ -16,7 +16,7 @@ from websockets.asyncio.client import connect as websocket_connect
 from websockets.exceptions import WebSocketException
 
 from ...storage import StorageError
-from .access import COOKIE, LAUNCH_PATH
+from .access import COOKIE, LAUNCH_PATH, SignInRequired, destination
 
 HOST = re.compile(r"s-[a-f0-9]{32}-p[0-9]+\.")
 REQUEST_HEADERS = {
@@ -197,14 +197,21 @@ class PreviewHosts:
             ticket = parse_qs(raw.decode("ascii", errors="replace")).get(
                 "ticket", [""]
             )[0]
-            session = await asyncio.to_thread(self.access.redeem, store, ticket, host)
+            session, path, max_age = await asyncio.to_thread(
+                self.access.redeem, store, ticket, host
+            )
             result = RedirectResponse(
-                "/",
+                path,
                 303,
                 headers={"cache-control": "no-store", "referrer-policy": "no-referrer"},
             )
             result.set_cookie(
-                COOKIE, session, max_age=300, secure=True, httponly=True, samesite="lax"
+                COOKIE,
+                session,
+                max_age=max_age,
+                secure=True,
+                httponly=True,
+                samesite="lax",
             )
             return result
         if (
@@ -219,7 +226,25 @@ class PreviewHosts:
             raise HTTPException(405, "Unsupported preview request")
         token = request.cookies.get(COOKIE)
         args = (store, token, host)
-        target, port = await asyncio.to_thread(self.access.target, *args)
+        try:
+            target, port, revision = await asyncio.to_thread(self.access.target, *args)
+        except SignInRequired:
+            if (
+                ws is not None
+                or request.method != "GET"
+                or request.headers.get("sec-fetch-mode") != "navigate"
+                or request.headers.get("sec-fetch-dest") != "document"
+            ):
+                raise
+            sandbox, port_number = self.access.route(host)
+            settings = store.settings
+            url = f"{settings.origin.rstrip('/')}{settings.base_path}/preview/{sandbox.hex}/{port_number}"
+            query = urlencode({"path": destination(target_path(request.scope))})
+            return RedirectResponse(
+                f"{url}?{query}",
+                303,
+                headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+            )
         payload = (
             await asyncio.wait_for(body(request, LIMIT), 10) if ws is None else None
         )
@@ -250,16 +275,20 @@ class PreviewHosts:
                     )
                 )
             deadline = asyncio.get_running_loop().time() + (
-                300 if ws is not None else 15
+                self.access.platform.sessionSeconds if ws is not None else 15
             )
             while asyncio.get_running_loop().time() < deadline:
                 done, _ = await asyncio.wait({task}, timeout=RECHECK_SECONDS)
                 if done:
                     return task.result()
-                current, current_port = await asyncio.to_thread(
+                current, current_port, current_revision = await asyncio.to_thread(
                     self.access.target, *args
                 )
-                if (current.identity, current_port) != (target.identity, port):
+                if (current.identity, current_port, current_revision) != (
+                    target.identity,
+                    port,
+                    revision,
+                ):
                     raise HTTPException(403, "Preview workload changed")
             raise HTTPException(504, "Preview connection expired")
         finally:

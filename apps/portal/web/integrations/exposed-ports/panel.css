@@ -37,3 +37,9 @@
   .ports-form { flex-wrap: wrap; }
   .ports-form label { min-width: 100%; }
 }
+.preview-port-badge { display: inline-flex; align-items: center; gap: 4px; margin: 3px; padding: 2px 6px; border: 1px solid var(--line); border-radius: 6px; font: 12px var(--mono); }
+.preview-port-badge .icon { width: 14px; height: 14px; }
+.port-sharing-form { display: grid; gap: 10px; padding: 14px; background: var(--inset); border: 1px solid var(--line); border-radius: 9px; }
+.port-sharing-form[hidden], .port-sharing-form [hidden] { display: none; }
+.port-sharing-form label { margin: 0; }
+.port-sharing-form p, .port-destination small { color: var(--muted); font-size: 12px; margin: 0; }

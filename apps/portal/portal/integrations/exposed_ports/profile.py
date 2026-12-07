@@ -25,6 +25,7 @@ class IngressSettings(BaseModel):
 class Platform(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     enabled: bool = False
+    sessionSeconds: int = Field(default=3600, ge=60, le=86400)
     domain: str = Field(default="", max_length=210, pattern=rf"^$|{DNS_NAME}")
     ingress: IngressSettings = Field(default_factory=IngressSettings)
     allowedPorts: Ports = Field(default_factory=lambda: [8080])

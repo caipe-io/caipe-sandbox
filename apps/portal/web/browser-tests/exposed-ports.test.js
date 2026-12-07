@@ -66,3 +66,52 @@ test("route readiness controls launch and removing one port keeps the other app 
   assert.equal((await second.reload()).status(), 200);
   assert.equal(await second.locator("body").innerText(), "Application 8080");
 });
+
+test("ports start private and the people badge follows only the port whose access was saved", async t => {
+  const bundle = await build({
+    entryPoints: ["web/integrations/exposed-ports/index.js"], bundle: true, write: false,
+    format: "iife", globalName: "panel", loader: {".css": "empty"},
+  });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const exposures = [3000, 8080].map(port => ({
+    port, revision: String(port), ready:true, status:"Ingress configured",
+    url:`https://p${port}.preview.example.net/`, sharing: {mode:"private", people:[]},
+  }));
+  await page.exposeFunction("readPanel", () => ({
+    uid:"vm", revision:1, editable:true, can_edit:true, available:[], exposures,
+  }));
+  await page.exposeFunction("saveAccess", edit => {
+    assert.equal(edit.configuration.action, "share");
+    const row = exposures.find(item => item.port === edit.configuration.port);
+    assert.equal(row.revision, edit.native_revision);
+    row.sharing = edit.configuration.sharing;
+  });
+  await page.setContent('<dialog><button data-integration-close>Close</button><div data-integration-content></div></dialog>');
+  await page.addScriptTag({content:bundle.outputFiles[0].text});
+  await page.evaluate(() => window.panel.openPanel(document.querySelector("dialog"), {
+    read:window.readPanel, apply:window.saveAccess,
+  }, {state:"Running"}));
+  const sharing = page.getByRole("button", {name:"Sharing for port 8080"});
+  await sharing.click();
+  const audience = page.getByLabel("Who can open this app?");
+  assert.equal(await audience.inputValue(), "private");
+  await audience.selectOption("people");
+  await page.getByLabel(/Email addresses/).fill("reviewer@example.net");
+  await page.getByRole("button",{name:"Save access"}).click();
+  await page.getByRole("status").filter({hasText:"Access updated"}).waitFor();
+  assert.deepEqual(exposures[1].sharing, {mode:"people",people:["reviewer@example.net"]});
+  const badges = await page.evaluate(ports => {
+    const group = document.createElement("div");
+    group.innerHTML = window.panel.portBadges(ports);
+    return [...group.children].map(element => [element.textContent, !!element.querySelector("svg"), element.getAttribute("aria-label")]);
+  }, exposures.map(e => ({port:e.port, mode:e.sharing.mode})));
+  assert.deepEqual(badges, [[":3000",false,"Port 3000 · Owner only"],[":8080",true,"Port 8080 · Specific people"]]);
+  await sharing.click();
+  await audience.selectOption("link");
+  assert.equal(await page.getByText(/without signing in/).isVisible(), true);
+  await page.getByRole("button",{name:"Save access"}).click();
+  await page.getByText("Anyone with the link",{exact:true}).filter({visible:true}).first().waitFor();
+  assert.deepEqual(exposures[1].sharing,{mode:"link",people:[]});
+});

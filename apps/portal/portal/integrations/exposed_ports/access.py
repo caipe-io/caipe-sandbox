@@ -1,6 +1,7 @@
 """Short-lived, single-use portal-to-preview authentication handoff."""
 
 import hashlib
+import re
 import secrets
 import time
 from uuid import UUID
@@ -9,9 +10,29 @@ from fastapi import HTTPException
 from itsdangerous import BadData, URLSafeTimedSerializer
 
 from . import profile
+from .sharing import sharing
 
 COOKIE = "__Host-caipe-preview"
 LAUNCH_PATH = "/.caipe/launch"
+
+
+class SignInRequired(HTTPException):
+    def __init__(self):
+        super().__init__(403, "Open this preview from the sandbox portal")
+
+
+def destination(path):
+    if (
+        len(path) > 1200
+        or not path.startswith("/")
+        or path.startswith("//")
+        or "\\" in path
+        or not path.isascii()
+        or any(ord(char) < 32 or ord(char) == 127 for char in path)
+        or path.split("?", 1)[0] == LAUNCH_PATH
+    ):
+        raise HTTPException(400, "Invalid preview destination")
+    return path
 
 
 class Access:
@@ -31,9 +52,27 @@ class Access:
             signer_kwargs={"digest_method": hashlib.sha256},
         )
 
-    def resolve(self, store, sandbox_id, owner, port, revision=None):
-        sandbox = store.check_access(store.get(str(sandbox_id), owner))
-        record = sandbox.record
+    def resolve(self, store, sandbox_id, visitor, port, revision=None):
+        try:
+            sandbox_uuid = UUID(str(sandbox_id))
+        except ValueError:
+            record = store.metadata.find_sandbox(str(sandbox_id), owner=visitor)
+        else:
+            record = store.metadata.get_sandbox(sandbox_uuid)
+        if not record or record.deleted_at:
+            raise HTTPException(404, "Preview unavailable")
+        entry = store.metadata.attachments(record.id, "exposedPorts", port).get(
+            str(port)
+        )
+        if not entry or not entry["desired"]["enabled"]:
+            raise HTTPException(403, "The port is no longer exposed")
+        if not sharing(entry).allows(visitor, record.owner):
+            if visitor is None:
+                raise SignInRequired()
+            raise HTTPException(403, "You do not have access to this application")
+        if revision is not None and revision != entry["revision"]:
+            raise SignInRequired()
+        sandbox = store.check_access(store.get(str(record.id), record.owner))
         if (
             not self.platform.enabled
             or not profile.supports_sandbox(record)
@@ -41,23 +80,13 @@ class Access:
             or record.requested_mode != "running"
             or record.operation
             or not sandbox.reference
-            or record.owner != owner
-        ):
-            raise HTTPException(403, "Preview access is unavailable")
-        entry = store.metadata.attachments(record.id, "exposedPorts", port).get(
-            str(port)
-        )
-        if (
-            not entry
-            or (revision and entry["revision"] != revision)
-            or not entry["desired"]["enabled"]
             or port not in self.platform.ports(profile.options(record))
         ):
-            raise HTTPException(403, "The port is no longer exposed")
+            raise HTTPException(403, "Preview access is unavailable")
         return sandbox, entry
 
-    def issue(self, store, name, owner, port, expires):
-        sandbox, entry = self.resolve(store, name, owner, port)
+    def issue(self, store, name, visitor, port, expires, path="/"):
+        sandbox, entry = self.resolve(store, name, visitor, port)
         record = sandbox.record
         host = profile.hostname(record, self.platform, port)
         nonce = secrets.token_urlsafe(32)
@@ -68,10 +97,11 @@ class Access:
                 "workload": store._backend(record).preview_target(sandbox).identity,
                 "nonce": nonce,
                 "id": str(record.id),
-                "owner": owner,
+                "owner": visitor,
                 "rev": entry["revision"],
                 "host": host,
-                "exp": min(expires, time.time() + 300),
+                "exp": min(expires, time.time() + self.platform.sessionSeconds),
+                "path": destination(path),
             }
         )
         if not store.metadata.preview_launch(
@@ -86,7 +116,10 @@ class Access:
 
     def claims(self, token, host, kind):
         try:
-            c = self.signer.loads(token or "", max_age=30 if kind == "launch" else 300)
+            c = self.signer.loads(
+                token or "",
+                max_age=30 if kind == "launch" else self.platform.sessionSeconds,
+            )
             if (
                 not self.platform.enabled
                 or c["kind"] != kind
@@ -97,9 +130,7 @@ class Access:
                 raise ValueError
             return c
         except (BadData, ValueError, KeyError, TypeError):
-            raise HTTPException(
-                403, "Open this preview from the sandbox portal"
-            ) from None
+            raise SignInRequired() from None
 
     def redeem(self, store, token, host):
         claims = self.claims(token, host, "launch")
@@ -111,15 +142,31 @@ class Access:
             claims["id"], claims["rev"], digest, redeem=True
         ):
             raise HTTPException(403, "Open a fresh preview from the sandbox portal")
-        return self.signer.dumps({**claims, "kind": "session"})
+        path = claims.pop("path", "/")
+        return (
+            self.signer.dumps({**claims, "kind": "session"}),
+            path,
+            max(0, int(claims["exp"] - time.time())),
+        )
 
     def target(self, store, token, host):
-        claims = self.claims(token, host, "session")
-        sandbox, _ = self.resolve(
-            store, claims["id"], claims["owner"], claims["port"], claims["rev"]
-        )
-        backend = store._backend(sandbox.record)
-        target = backend.preview_target(sandbox)
-        if claims["workload"] != target.identity:
-            raise HTTPException(403, "Workload replaced; open a fresh preview")
-        return target, claims["port"]
+        sandbox_id, port = self.route(host)
+        try:
+            claims = self.claims(token, host, "session")
+            sandbox, entry = self.resolve(
+                store, sandbox_id, claims["owner"], port, claims["rev"]
+            )
+        except SignInRequired:
+            claims = None
+            sandbox, entry = self.resolve(store, sandbox_id, None, port)
+        target = store._backend(sandbox.record).preview_target(sandbox)
+        if claims and claims["workload"] != target.identity:
+            raise SignInRequired()
+        return target, port, entry["revision"]
+
+    def route(self, host):
+        label, _, domain = host.partition(".")
+        match = re.fullmatch(r"s-([a-f0-9]{32})-p([1-9][0-9]{0,4})", label)
+        if not match or domain != self.platform.domain or int(match[2]) > 65535:
+            raise HTTPException(404, "Preview unavailable")
+        return UUID(hex=match[1]), int(match[2])

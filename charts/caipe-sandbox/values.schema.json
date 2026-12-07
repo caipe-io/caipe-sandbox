@@ -410,6 +410,7 @@
               "type": "object", "additionalProperties": false,
               "properties": {"className": {"type": "string"}, "tlsSecret": {"type": "string"}}
             },
+            "sessionSeconds": {"type": "integer", "minimum": 60, "maximum": 86400},
             "allowedPorts": {"$ref": "#/definitions/PreviewPorts"}
           }
         },
