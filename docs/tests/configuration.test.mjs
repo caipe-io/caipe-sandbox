@@ -4,6 +4,7 @@ import {
   catalog,
   scopes,
   searchEntries,
+  sources,
 } from "../src/components/configuration/reference.mjs";
 
 test("every exported setting has an explanation and ownership/enforcement group", () => {
@@ -101,7 +102,24 @@ test("command execution and portal-only probe interpretation have different cons
   );
   assert.ok(
     !profile
-      .find((entry) => entry.path === "agentSandbox.spec")
+      .find((entry) => entry.path === "integrations.agentSandbox.spec")
       .section.readers.includes("openshell"),
   );
+});
+
+test("the profile reference shows nested provider paths and compatible examples", () => {
+  const map = catalog("profile").find((entry) => entry.path === "integrations");
+  assert.equal(map.minProperties, 1);
+  assert.equal(map.maxProperties, 1);
+  for (const provider of ["agentSandbox", "openShell"]) {
+    const legacy = `${provider}.spec`;
+    const [entry] = searchEntries("profile", legacy);
+    assert.equal(entry.path, `integrations.${legacy}`);
+    assert.equal(entry.legacyPath, legacy);
+    assert.equal(entry.section.label, "Profile integrations");
+    const example = sources.examples[provider];
+    assert.ok(example.integrations[provider].spec);
+    assert.ok(!Object.hasOwn(example, provider));
+    assert.ok(sources.examples.native[provider].small.spec);
+  }
 });

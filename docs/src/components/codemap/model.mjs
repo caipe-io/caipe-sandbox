@@ -7,6 +7,18 @@ export const modules = {
     path: "apps/portal/web/terminal-connection.js",
     job: "Browser WebSocket connection, readiness and retry handling.",
   },
+  webIntegrations: {
+    path: "apps/portal/web/integrations/index.js",
+    job: "Register bundled browser integrations for creation and existing-VM panels.",
+  },
+  webIntegrationRegistry: {
+    path: "apps/portal/web/integrations/registry.js",
+    job: "Mount editors from API descriptors and dispatch VM actions and Network & security sections.",
+  },
+  integrationBadges: {
+    path: "apps/portal/web/integration-badges.js",
+    job: "Render inventory badge status, icons and overflow from server data.",
+  },
   app: {
     path: "apps/portal/portal/app.py",
     job: "FastAPI routes, request authorization and terminal stream handling.",
@@ -49,7 +61,23 @@ export const modules = {
   },
   profiles: {
     path: "apps/portal/portal/profiles.py",
-    job: "Deployment-owned profiles and retained allocation snapshots.",
+    job: "Validate profiles, resolve sizes and retain a stable definition for snapshot writes and revision hashes.",
+  },
+  profileLayout: {
+    path: "apps/portal/portal/profile_layout.py",
+    job: "Normalize legacy and nested provider blocks and read either layout from a saved definition.",
+  },
+  profileMigration: {
+    path: "apps/portal/portal/profile_migration.py",
+    job: "Convert a values file to integrations.<provider> from a standalone operator CLI.",
+  },
+  profileSchema: {
+    path: "charts/caipe-sandbox/values.schema.json",
+    job: "Validate the catalog and its two accepted provider layouts at Helm render time.",
+  },
+  snapshot: {
+    path: "apps/portal/portal/integrations/agent_sandbox/inventory.py",
+    job: "Resolve native creation intent and build the version 1 allocation snapshot.",
   },
   resources: {
     path: "apps/portal/portal/resources.py",
@@ -61,7 +89,11 @@ export const modules = {
   },
   registry: {
     path: "apps/portal/portal/integrations/__init__.py",
-    job: "Register backends, integration status/panels and native dispatch for profiles or saved allocations.",
+    job: "Register providers and panels, collect status and select the adapter for profiles or saved allocations.",
+  },
+  integrationStatus: {
+    path: "apps/portal/portal/integrations/status.py",
+    job: "Define the status, metadata and local image contract for inventory badges.",
   },
   openShellProfile: {
     path: "apps/portal/portal/integrations/openshell/profile.py",
@@ -243,11 +275,18 @@ export const components = [
       "Renders the sandbox portal and sends HTTP requests and terminal WebSocket traffic to the API.",
     handles: [
       "Profile and resource selection, inventory and lifecycle controls.",
+      "Provider-specific create forms, existing-VM actions and inventory badges.",
       "Browser terminal connection state and rendering.",
     ],
     boundary:
       "JavaScript in the browser. It does not receive Kubernetes credentials or talk directly to native services.",
-    files: ["ui", "socket"],
+    files: [
+      "ui",
+      "webIntegrations",
+      "webIntegrationRegistry",
+      "integrationBadges",
+      "socket",
+    ],
   },
   {
     id: "routes",
@@ -307,14 +346,26 @@ export const components = [
     summary:
       "Reads the operator-managed catalog and interprets the image, commands, helpers and permitted resource choices for each profile.",
     handles: [
-      "Profile selection and revision validation.",
+      "Accepting legacy and integrations.<provider> catalog entries and computing the same revision for equivalent definitions.",
       "Default sizes, editable ranges and platform resource limits.",
-      "Deployment-supplied profile configuration and examples.",
+      "Resolving the applied profile into native intent and a version 1 allocation snapshot.",
+      "One-time YAML conversion for operator-managed catalogs.",
     ],
     boundary:
-      "The catalog is deployment configuration, not a service or a table in the portal metadata database. Existing allocations retain their applied profile.",
-    symbols: "Profiles.get() · Profiles.size() · Profiles.validate_size()",
-    files: ["profiles", "resources", "bounds", "chart", "examples"],
+      "The portal reads the deployment catalog and saves the applied profile with each allocation. Operators run the converter separately against a values file.",
+    symbols:
+      "normalize_definition() · Profiles.get() · Profile.snapshot_definition()",
+    files: [
+      "profileSchema",
+      "profiles",
+      "profileLayout",
+      "profileMigration",
+      "snapshot",
+      "resources",
+      "bounds",
+      "chart",
+      "examples",
+    ],
   },
   {
     id: "metadata",
@@ -361,15 +412,17 @@ export const components = [
       "Selects the configured sandbox backend and delegates lifecycle and execution operations through its adapter.",
     handles: [
       "Selecting a backend from the profile or retained allocation.",
-      "Delegating native lifecycle, supported reconciliation and Network & security panels.",
+      "Delegating native lifecycle and supported reconciliation to the provider.",
+      "Publishing create and edit panel descriptors and collecting inventory badges.",
       "Verifying the native identity and binding the connector used by an ExecutionTarget.",
     ],
     boundary:
       "The adapters are Python modules inside the portal process. The Sandbox Provider box represents the external backend selected by the profile, such as OpenShell or Agent Sandbox.",
     symbols:
-      "Integrations.for_profile() · Integration.create() · Integration.execution()",
+      "Integrations.for_profile() · creation_ui() · sandbox_ui() · Integrations.status()",
     files: [
       "registry",
+      "integrationStatus",
       "direct",
       "directExec",
       "protected",

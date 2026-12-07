@@ -43,13 +43,24 @@ export const groups = [
   group(
     "profile-identity",
     "profile",
-    "Identity & backend",
-    /^(id|title|description|agentSandbox|openShell|envoyEgress)/,
+    "Profile identity",
+    /^(id|title|description|envoyEgress)$/,
     "Profile administrator",
-    ["portal", "database", "kubernetes", "openshell"],
-    "The portal validates exactly one backend. Native Kubernetes/OpenShell systems validate and enforce their own supported specifications.",
+    ["portal", "database"],
+    "The portal validates stable IDs and catalog metadata.",
     "Engineers select an offered profile at creation; the catalog is deployment-managed.",
     "Catalog edits affect new sandboxes. Existing sandboxes retain their applied snapshot.",
+  ),
+  group(
+    "profile-integrations",
+    "profile",
+    "Profile integrations",
+    /^integrations(?:\.|$)/,
+    "Profile administrator",
+    ["helm", "portal"],
+    "Helm and the portal require one supported provider. The portal validates the selected native spec before rendering and provisioning.",
+    "Engineers select an offered profile at creation; the catalog is deployment-managed.",
+    "Provider or spec edits affect new sandboxes. Changing only the layout keeps the applied profile revision.",
   ),
   group(
     "profile-terminal",
@@ -340,9 +351,11 @@ const notes = {
   id: "Stable catalog identifier, distinct from a sandbox ID or Kubernetes UID. IDs must be unique in the catalog.",
   title: "Friendly profile title shown in the selection dropdown.",
   description: "Optional explanatory text shown with the profile definition.",
-  "agentSandbox.spec":
+  integrations:
+    "Provider map for exactly one of agentSandbox or openShell. Legacy profiles can declare the same provider block at the profile root. Use one layout per profile.",
+  "integrations.agentSandbox.spec":
     "Native Agent Sandbox specification. Currently one workload container named host and one claim named home are required. Init containers are supported within the allocation; additional workload/sidecar containers are not. The portal injects protected Pod fields, resources and claim sizing.",
-  "openShell.spec":
+  "integrations.openShell.spec":
     "Native OpenShell SandboxSpec, not a Kubernetes PodSpec. Requires template.image, command and policy.version=1. Resources map to template.resources; runtime uses template.runtime_class_name. Caller driver_config is rejected. Filesystem/process controls are creation-time; supported network edits are retained as overrides.",
   envoyEgress:
     "Reserved field only: non-null values are rejected. Envoy integration is deferred, not implemented.",
@@ -369,7 +382,7 @@ const notes = {
   "helpers[].status.signed_out_contains":
     "Case-insensitive stdout/stderr text matches indicating signed-out status after earlier probe checks. Unrecognized results remain unknown.",
   profiles:
-    "Complete offered catalog. No generated fallback catalog. Its profile-level fields are explored in the Profile fields tab.",
+    "Complete offered catalog. Use integrations.<provider> for new profiles. The checked-in defaults use legacy provider keys and the chart accepts both layouts.",
   defaultProfile:
     "ID of a seeded profile to preselect. Startup rejects an ID missing from the catalog.",
   "settings.headerLinks":
@@ -738,12 +751,12 @@ export function describe(entry, scope) {
     if (path.startsWith("record.profile_snapshot.")) {
       const snapshotNotes = {
         schemaVersion:
-          "Version of the portal's allocation snapshot shape, distinct from the Alembic database schema revision.",
+          "Version of the portal's allocation snapshot shape. Current writes use version 1 for rolling-upgrade compatibility.",
         id: "Applied catalog profile ID, not the portal's sandbox UUID.",
         revision:
-          "Content hash of the applied profile definition, not Kubernetes resourceVersion. Catalog edits produce a different revision.",
+          "Content hash of the applied profile definition. Equivalent legacy and nested catalog entries produce the same revision.",
         definition:
-          "Retained complete profile definition, including helpers and starting native spec.",
+          "Retained profile, including helpers and starting native spec. Current snapshots write the provider at the profile root so older portal replicas can read it.",
         namespace: "Namespace chosen when this allocation was resolved.",
         namespaceStrategy:
           "perSandbox/perUser placement selected for this allocation.",
@@ -804,13 +817,12 @@ export function catalog(scope) {
     let section = groups.find(
       (item) => item.scope === scope && item.match.test(entry.path),
     );
-    if (scope === "profile" && section?.id === "profile-identity") {
-      const readers =
-        entry.path === "agentSandbox.spec"
-          ? ["portal", "database", "kubernetes"]
-          : entry.path === "openShell.spec"
-            ? ["portal", "database", "openshell"]
-            : ["portal", "database"];
+    if (scope === "profile" && section?.id === "profile-integrations") {
+      const readers = entry.path.startsWith("integrations.agentSandbox.")
+        ? ["helm", "portal", "database", "kubernetes"]
+        : entry.path.startsWith("integrations.openShell.")
+          ? ["helm", "portal", "database", "openshell"]
+          : section.readers;
       section = { ...section, readers };
     }
     if (scope === "profile" && section?.id === "profile-terminal") {
@@ -831,7 +843,7 @@ export function searchEntries(scope, query = "") {
   const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
   const matching = catalog(scope).filter((entry) =>
     words.every((word) =>
-      `${entry.path} ${entry.summary} ${entry.section?.label}`
+      `${entry.path} ${entry.legacyPath ?? ""} ${entry.summary} ${entry.section?.label}`
         .toLowerCase()
         .includes(word),
     ),

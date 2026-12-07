@@ -16,6 +16,8 @@ sys.path.insert(0, str(ROOT / "apps/portal"))
 from portal.commands import Probe  # noqa: E402
 from portal.config import Settings  # noqa: E402
 from portal.controls import GlobalPolicy, NamespaceControl, SandboxControl  # noqa: E402
+from portal.profile_layout import provider_keys  # noqa: E402
+from portal.profile_migration import convert_values  # noqa: E402
 from portal.profiles import Profile, Profiles  # noqa: E402
 from portal.integrations.agent_sandbox.inventory import resolve  # noqa: E402
 from portal.storage import Lease, SandboxRecord  # noqa: E402
@@ -141,15 +143,15 @@ def chart_entries(defaults, schema):
 
 def reference():
     chart = ROOT / "charts/caipe-sandbox"
-    values = yaml.safe_load((chart / "values.yaml").read_text())
+    values_source = (chart / "values.yaml").read_text()
+    values = yaml.safe_load(values_source)
     schema = json.loads((chart / "values.schema.json").read_text())
     settings = Settings()
-    openshell_values = yaml.safe_load(
-        (ROOT / "apps/portal/examples/openshell.values.yaml").read_text()
-    )
+    openshell_source = (ROOT / "apps/portal/examples/openshell.values.yaml").read_text()
+    openshell_values = yaml.safe_load(openshell_source)
     examples = {
-        "agentSandbox": values["profiles"][0],
-        "openShell": openshell_values["profiles"][0],
+        "agentSandbox": yaml.safe_load(convert_values(values_source)[0])["profiles"][0],
+        "openShell": yaml.safe_load(convert_values(openshell_source)[0])["profiles"][0],
         "native": {},
         "platform": {},
     }
@@ -267,6 +269,23 @@ def reference():
         )
     ]
     profile = model_entries(Profile)
+    profile_schema = schema["properties"]["profiles"]["items"]
+    integrations = profile_schema["properties"]["integrations"]
+    providers = set(provider_keys())
+    assert providers == set(integrations["properties"])
+    for entry in profile:
+        if entry["path"].split(".")[0] in providers:
+            entry["legacyPath"] = entry["path"]
+            entry["path"] = "integrations." + entry["path"]
+    profile.insert(
+        0,
+        {
+            "path": "integrations",
+            "type": integrations["type"],
+            "minProperties": integrations["minProperties"],
+            "maxProperties": integrations["maxProperties"],
+        },
+    )
     # Array item constraints are owned by the probe model even without a helper.
     assert set(Probe.model_fields) == {
         e["path"].split(".")[-1]

@@ -16,6 +16,9 @@ and [saved state and IDs](saved-state.mdx) for the full reference, or follow the
 [worked example](configuration-example.mdx) to see how resource choices map to
 native fields.
 
+See [Contribute an integration](contribute-integration.md) for the code behind
+providers, panels and badges.
+
 ## Manage the catalog
 
 Define `profiles` and `defaultProfile` in the chart's values. Profiles are managed
@@ -23,25 +26,76 @@ through deployment configuration or GitOps; the portal lets engineers select
 them and lets administrators inspect their definitions. It does not provide a
 live profile editor.
 
-Each profile needs a unique `id`, a `title`, and **exactly one** backend section:
-`agentSandbox` or `openShell`. Defining both is rejected. `defaultProfile` must
-reference an entry in the catalog. Unknown top-level profile fields are rejected;
-this is not an arbitrary Kubernetes manifest passthrough.
+Each profile needs a unique `id`, a `title`, and **exactly one** provider under
+`integrations`. The available providers are `agentSandbox` and `openShell`.
+`defaultProfile` must reference an entry in the catalog. The chart and portal
+reject unknown profile fields and provider keys.
 
-| Profile field                | What it configures                                                            | Who reads it                                                   |
-| ---------------------------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `id`, `title`, `description` | Catalog identity and labels displayed in the portal.                          | Portal API and UI.                                             |
-| `agentSandbox.spec`          | Native Agent Sandbox spec: image, command, mounts and supported Pod settings. | Portal renderer, then Agent Sandbox controller and Kubernetes. |
-| `openShell.spec`             | Native OpenShell `SandboxSpec`: image, command and starting policy.           | OpenShell integration, gateway and sandbox runtime.            |
-| `terminal.command`           | Command to execute when opening a terminal.                                   | Portal terminal connection.                                    |
-| `helpers`                    | Buttons with a title, icon, shell script and optional status probe.           | Portal helper execution and status checks.                     |
-| `ui.resources`               | Default, minimum and maximum CPU, memory and storage choices.                 | Portal forms **and API validation**.                           |
+| Profile field                    | What it configures                                                            | Who reads it                                                   |
+| -------------------------------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `id`, `title`, `description`     | Catalog identity and labels displayed in the portal.                          | Portal API and UI.                                             |
+| `integrations.agentSandbox.spec` | Native Agent Sandbox spec, including image, command, mounts and Pod settings. | Portal renderer, then Agent Sandbox controller and Kubernetes. |
+| `integrations.openShell.spec`    | Native OpenShell `SandboxSpec`, including image, command and starting policy. | OpenShell integration, gateway and sandbox runtime.            |
+| `terminal.command`               | Command to execute when opening a terminal.                                   | Portal terminal connection.                                    |
+| `helpers`                        | Buttons with a title, icon, shell script and optional status probe.           | Portal helper execution and status checks.                     |
+| `ui.resources`                   | Default, minimum and maximum CPU, memory and storage choices.                 | Portal forms **and API validation**.                           |
 
 Gateway addresses, gateway credentials, namespace rules, storage class and
 approved runtime classes belong to **deployment values**, not individual
 profiles. For example, namespace configuration is the chart's top-level
 `namespace` section; it is not a supported profile key. See
 [packaging](packaging.md) for the installation settings.
+
+### Convert an existing values file
+
+The chart and portal also accept legacy profiles with `agentSandbox` or
+`openShell` beside `id` and `title`. A catalog can mix layouts across profiles.
+Each profile declares its provider once. Move the entire provider block,
+including its `spec`, underneath `integrations` at the profile level. For an
+OpenShell profile, the corresponding key is `integrations.openShell`.
+
+```yaml
+profiles:
+  - id: engineering
+    title: Engineering terminal
+    integrations:
+      agentSandbox:
+        spec:
+          podTemplate:
+            spec:
+              containers:
+                - name: host
+                  image: python:3.12-slim@sha256:cb33f7f771ecec2ef1225cf39b159591a040391bd73e4c01f00fdfc4c47611d2
+                  command: ["sleep", "infinity"]
+                  volumeMounts:
+                    - name: home
+                      mountPath: /home/sandbox
+    terminal:
+      command: ["/bin/sh", "-i"]
+```
+
+From `apps/portal` in the repository checkout, pass your values file to the
+converter. Save its output to a separate file, review the diff, and render
+the chart with your usual deployment overlays before updating the deployment.
+
+```sh
+uv run --locked python -m portal.profile_migration --dry-run /path/to/values.yaml
+uv run --locked python -m portal.profile_migration /path/to/values.yaml > /path/to/values.converted.yaml
+diff -u /path/to/values.yaml /path/to/values.converted.yaml
+```
+
+The converter is idempotent and only relocates the provider block inside each
+profile. It writes converted YAML to stdout. A conversion can reformat YAML
+and remove comments, so review any operator notes in the diff. Define the
+`profiles` list explicitly and expand YAML merge keys that supply its provider
+blocks before conversion.
+
+Deploy a chart and portal that support both layouts before updating the catalog
+to use `integrations`. Keep the old values file handy when rolling back to a
+chart or portal that only understands legacy profile inputs. Profile revisions,
+saved snapshots and VM configuration survive the conversion. The portal
+continues to write legacy-shaped snapshots and show the same profile details
+during the transition. No database migration or VM recreation is required.
 
 ## What engineers can change
 
@@ -75,10 +129,10 @@ For direct Agent Sandbox, the current renderer requires one workload container
 named `host` and one persistent claim named `home`. Initialization containers are
 supported within the selected allocation; additional workload containers and
 sidecar-style init containers are not supported. When using `ui.resources`, do
-not also put CPU/memory defaults or claim storage sizing in `agentSandbox.spec`:
+not also put CPU/memory defaults or claim storage sizing in `integrations.agentSandbox.spec`:
 the renderer rejects that duplication and writes the selected values itself.
 
-OpenShell maps CPU and memory to `openShell.spec.template.resources`. Disk
+OpenShell maps CPU and memory to `integrations.openShell.spec.template.resources`. Disk
 choices depend on the deployment's storage mode.
 
 ### OpenShell disk choices
@@ -107,7 +161,7 @@ the form does not grant extra capacity.
 
 The portal creates a `ReadWriteOnce` filesystem PVC in the sandbox's namespace,
 then uses OpenShell's native `driver_config.kubernetes` attachment to mount it at
-the profile's `openShell.spec.environment.HOME`. OpenShell reserves `/sandbox`
+the profile's `integrations.openShell.spec.environment.HOME`. OpenShell reserves `/sandbox`
 itself, so set `HOME` to a normalized child such as `/sandbox/home`. Configure
 the terminal to start there, for example `["bash", "-lc", "cd \"$HOME\"; exec bash -i"]`.
 The portal generates this attachment; arbitrary profile-supplied
