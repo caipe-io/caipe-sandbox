@@ -12,16 +12,16 @@ from openshell._proto import sandbox_pb2 as spb
 
 from ...profile_layout import profile_spec
 from ...storage import NativeBinding
-from ..agent_sandbox.inventory import Inventory, describe
-from ..agent_sandbox.metadata import (
+from ..kubernetes.inventory import Inventory, describe
+from ..kubernetes.metadata import (
     binding as compute_binding,
 )
-from ..agent_sandbox.metadata import (
+from ..kubernetes.metadata import (
     contains,
     manifest,
     native_errors,
 )
-from ..agent_sandbox.status import enrich
+from ..kubernetes.status import enrich
 from ..status import IntegrationStatus
 from . import policy, volumes
 from .client import Gateway, data, scope

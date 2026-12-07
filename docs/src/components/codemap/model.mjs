@@ -76,8 +76,8 @@ export const modules = {
     job: "Validate the catalog and its two accepted provider layouts at Helm render time.",
   },
   snapshot: {
-    path: "apps/portal/portal/integrations/agent_sandbox/inventory.py",
-    job: "Resolve native creation intent and build the version 1 allocation snapshot.",
+    path: "apps/portal/portal/integrations/kubernetes/inventory.py",
+    job: "Resolve native creation intent, build the allocation snapshot and discover Kubernetes resources for both providers.",
   },
   resources: {
     path: "apps/portal/portal/resources.py",
@@ -89,11 +89,19 @@ export const modules = {
   },
   registry: {
     path: "apps/portal/portal/integrations/__init__.py",
-    job: "Register providers and panels, collect status and select the adapter for profiles or saved allocations.",
+    job: "Register providers, optional profile keys, scope reconcilers, panels and status sources.",
   },
   integrationStatus: {
     path: "apps/portal/portal/integrations/status.py",
     job: "Define the status, metadata and local image contract for inventory badges.",
+  },
+  directProfile: {
+    path: "apps/portal/portal/integrations/agent_sandbox/profile.py",
+    job: "Size and render the native Agent Sandbox workload and apply platform constraints.",
+  },
+  directNamespaces: {
+    path: "apps/portal/portal/integrations/agent_sandbox/namespaces.py",
+    job: "Name direct namespaces and provision their runner account and configured baseline policy.",
   },
   openShellProfile: {
     path: "apps/portal/portal/integrations/openshell/profile.py",
@@ -412,7 +420,7 @@ export const components = [
       "Selects the configured sandbox backend and delegates lifecycle and execution operations through its adapter.",
     handles: [
       "Selecting a backend from the profile or retained allocation.",
-      "Delegating native lifecycle and supported reconciliation to the provider.",
+      "Delegating native lifecycle to the selected provider and namespace drift repair to registered scope reconcilers.",
       "Publishing create and edit panel descriptors and collecting inventory badges.",
       "Verifying the native identity and binding the connector used by an ExecutionTarget.",
     ],
@@ -427,6 +435,8 @@ export const components = [
       "directExec",
       "protected",
       "gateway",
+      "directProfile",
+      "directNamespaces",
       "openShellProfile",
       "openShellPolicy",
       "networkPolicy",

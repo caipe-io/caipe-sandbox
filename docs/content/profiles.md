@@ -16,7 +16,7 @@ and [saved state and IDs](saved-state.mdx) for the full reference, or follow the
 [worked example](configuration-example.mdx) to see how resource choices map to
 native fields.
 
-See [Contribute an integration](contribute-integration.md) for the code behind
+See [How to add an integration](contribute-integration.md) for the code behind
 providers, panels and badges.
 
 ## Manage the catalog

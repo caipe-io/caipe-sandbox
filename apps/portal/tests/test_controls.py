@@ -15,7 +15,7 @@ from test_portal import BASE, HEADERS, OTHER, OWNER, SETTINGS, Omnigent
 from portal.app import create_app
 from portal.controls import GlobalUpdate, SandboxUpdate, sandbox_control
 from portal.integrations.agent_sandbox import execution
-from portal.integrations.agent_sandbox.inventory import PREFIX
+from portal.integrations.kubernetes.inventory import PREFIX
 from portal.namespaces import UserNamespaces
 from portal.sandboxes import Store
 from portal.storage import StorageError

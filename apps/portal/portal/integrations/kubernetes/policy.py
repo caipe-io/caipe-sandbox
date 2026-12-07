@@ -38,15 +38,17 @@ class PolicyState(BaseModel):
     updated_at: str
 
 
-def supports_sandbox(record):
-    from .. import agent_sandbox, registered
+def supports_scope(record):
+    from .. import registered
 
-    providers = (agent_sandbox, *registered())
     return any(
         module.Integration.key == record.provider
         and module.Integration.__dict__.get("namespace_network_selector") is not None
-        for module in providers
+        for module in registered()
     )
+
+
+supports_sandbox = supports_scope
 
 
 def supports_profile(profile):

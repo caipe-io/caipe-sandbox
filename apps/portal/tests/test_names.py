@@ -35,10 +35,10 @@ def test_saved_friendly_name_is_reused_after_naming_changes(monkeypatch, strateg
     settings = replace(SETTINGS, namespace=json.dumps({"strategy": strategy}))
     store, kube = store_for(settings)
     request = uuid4()
-    original_name = sandbox_name(request)
+    original_name = "retained-name"
     with monkeypatch.context() as previous:
         previous.setattr(
-            "portal.integrations.agent_sandbox.inventory.sandbox_name",
+            "portal.integrations.agent_sandbox.sandbox_name",
             lambda _: original_name,
         )
         retained = store.create(OWNER, "Existing", request).reference
@@ -63,7 +63,7 @@ def test_name_collision_does_not_return_another_creation(monkeypatch):
     store, kube = store_for()
     first = store.create(OWNER).reference
     monkeypatch.setattr(
-        "portal.integrations.agent_sandbox.inventory.sandbox_name",
+        "portal.integrations.agent_sandbox.sandbox_name",
         lambda _: first["metadata"]["name"],
     )
     with pytest.raises(Conflict):

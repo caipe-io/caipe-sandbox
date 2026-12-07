@@ -213,7 +213,7 @@ that every image, runtime version or cluster configuration is safe.
 | Concern                                              | Owning source                                                               |
 | ---------------------------------------------------- | --------------------------------------------------------------------------- |
 | Sign-in, origin checks and terminal revalidation     | `apps/portal/portal/auth.py`, `app.py`                                      |
-| Direct workload restrictions and namespace bootstrap | `apps/portal/portal/profiles.py`, `namespaces.py`                           |
+| Direct workload restrictions and namespace bootstrap | `apps/portal/portal/integrations/agent_sandbox/profile.py`, `agent_sandbox/namespaces.py`                           |
 | Native access, admission and portal Pod security     | `charts/caipe-sandbox/templates/rbac.yaml`, `admission.yaml`, `portal.yaml` |
 | OpenShell connection, identity and policy controls   | `apps/portal/portal/integrations/openshell/`                                |
 | Administrator network-policy edits                   | `apps/portal/portal/integrations/kubernetes/policy.py`                      |

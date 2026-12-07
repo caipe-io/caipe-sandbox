@@ -8,7 +8,7 @@ import yaml
 from yaml.events import ScalarEvent
 from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
-from .profile_layout import normalize_definition, provider_keys
+from .profile_layout import LEGACY_PROVIDERS, normalize_definition, provider_keys
 
 YAML_MAP = "tag:yaml.org,2002:map"
 YAML_STRING = "tag:yaml.org,2002:str"
@@ -48,10 +48,10 @@ def _provider_key(definition, providers):
         raise ValueError("Choose exactly one of " + " or ".join(providers))
     provider = declared[0]
     block = normalized[provider]
-    if (
-        not isinstance(block, dict)
-        or set(block) != {"spec"}
-        or not isinstance(block["spec"], dict)
+    if not isinstance(block, dict):
+        raise ValueError(f"{provider} must be a mapping")
+    if provider in LEGACY_PROVIDERS and (
+        set(block) != {"spec"} or not isinstance(block["spec"], dict)
     ):
         raise ValueError(f"{provider} must contain a spec mapping")
     return provider

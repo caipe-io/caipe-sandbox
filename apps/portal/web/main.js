@@ -21,6 +21,7 @@ import { openIntegrationPanel, openSecurityPanel, mountIntegrationCreation, Host
 import { copyJson } from "./json-view.js";
 import { sandboxMetadata } from "./timestamps.js";
 import { createInventoryQueryNavigation } from "./query-navigation.js";
+import { adminIntegrations } from "./admin-integrations.js";
 import { renderGlobalPolicySummary, sandboxPolicyBadges } from "./admin-policy-view.js";
 import {mcpAction, mcpEnabledRow, openMCP} from "./mcp-view.js";
 let mcpConfiguration = {enabled:false};
@@ -617,6 +618,14 @@ async function refresh() {
     mcpConfiguration = data.mcp || {enabled:false};
     byId("admin-nav").hidden = data.role !== "admin";
     byId("admin-controls").hidden = !adminView;
+    const integrationsButton = byId("admin-integrations");
+    if (integrationsButton) {
+      integrationsButton.hidden = !(adminView && data.role === "admin" && data.providers);
+      if (!integrationsButton.hidden) {
+        const refreshed = new Date().toLocaleTimeString();
+        integrationsButton.onclick = () => showConfiguration("Integrations", adminIntegrations(data, refreshed));
+      }
+    }
     profiles = data.profiles || [];
     namespaceDefault = data.namespace_strategy;
     namespaceChoices = data.namespace_choices || [];
@@ -755,6 +764,13 @@ byId("configuration-content").onkeydown = event => {
   byId("configuration-content").querySelector("[data-refresh-configuration]").focus();
 };
 byId("configuration-content").onclick = async (event) => {
+  const affected = event.target.closest("[data-find-sandbox]");
+  if (affected && adminView) {
+    byId("configuration-dialog").close();
+    inventoryNavigation.filters(affected.dataset.findSandbox, "");
+    byId("admin-filter").focus();
+    return;
+  }
   const action = event.target.closest("[data-refresh-configuration], [data-sync-configuration]");
   if (action && configurationTarget) {
     const target = configurationTarget;

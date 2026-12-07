@@ -185,7 +185,7 @@ def test_second_replica_recovers_lost_response_after_claim_release(database):
 
 def test_all_management_calls_omit_native_ids_with_full_history():
     from test_openshell_policy import update
-    from portal.integrations.agent_sandbox.inventory import PREFIX
+    from portal.integrations.kubernetes.inventory import PREFIX
     from portal.integrations.openshell.policy import REQUEST
 
     _, store, _, native = setup_store()

@@ -15,7 +15,7 @@ from test_portal import BASE, HEADERS, OWNER, SETTINGS, Omnigent
 from test_profiles import store_for
 
 from portal.app import create_app
-from portal.integrations.agent_sandbox.inventory import manifest, resolve
+from portal.integrations.kubernetes.inventory import manifest, resolve
 from portal.profiles import Profile, Profiles
 
 APP = Path(__file__).resolve().parents[1]

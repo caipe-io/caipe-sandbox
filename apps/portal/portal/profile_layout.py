@@ -1,31 +1,44 @@
 """Compatibility for catalog and saved profile definitions."""
 
+LEGACY_PROVIDERS = ("agentSandbox", "openShell")
+
+
 def provider_keys():
     from .integrations import registered
 
-    return ("agentSandbox", *(provider.key for provider in registered()))
+    return tuple(provider.key for provider in registered())
 
 
 def normalize_definition(value):
     """Project the catalog layout onto the existing profile and snapshot fields."""
-    if not isinstance(value, dict) or "integrations" not in value:
+    from .integrations import PROFILE_OPTIONS
+
+    if not isinstance(value, dict):
+        return value
+    options = {item.key for item in PROFILE_OPTIONS}
+    if options.intersection(value):
+        raise ValueError("Declare optional integration keys only under integrations")
+    if "integrations" not in value:
+        if set(provider_keys()).difference(LEGACY_PROVIDERS).intersection(value):
+            raise ValueError("Declare the sandbox provider under integrations")
         return value
 
-    integrations = value["integrations"]
-    if not isinstance(integrations, dict) or len(integrations) != 1:
-        raise ValueError("integrations must contain exactly one sandbox provider")
-    key, configuration = next(iter(integrations.items()))
+    blocks = value["integrations"]
+    if not isinstance(blocks, dict):
+        raise ValueError("integrations must be a mapping")
     providers = provider_keys()
-    if key not in providers:
+    unknown = blocks.keys() - options - set(providers)
+    if unknown:
         raise ValueError(
-            "Unknown profile integration; choose " + " or ".join(providers)
+            f"Unknown profile integration: {', '.join(sorted(map(str, unknown)))}"
         )
-    if any(provider in value for provider in providers):
+    if len(blocks.keys() & set(providers)) != 1:
+        raise ValueError("integrations must contain exactly one sandbox provider")
+    if any(key in value for key in providers):
         raise ValueError("Declare the sandbox provider only under integrations")
-    return {
-        **{name: field for name, field in value.items() if name != "integrations"},
-        key: configuration,
-    }
+    if any(block is None for block in blocks.values()):
+        raise ValueError("Each integration must declare its configuration")
+    return {**{k: v for k, v in value.items() if k != "integrations"}, **blocks}
 
 
 def profile_spec(snapshot, provider):

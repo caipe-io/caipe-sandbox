@@ -103,10 +103,13 @@ def test_admin_sees_database_owned_records_without_adopting_foreign_allocations(
     assert response.status_code == 200
     body = response.json()
     assert body["role"] == "admin" and len(body["sandboxes"]) == 2
+    assert {row["provider"] for row in body["sandboxes"]} == {"agentSandbox"}
+    assert {"key": "openShell", "title": "OpenShell", "badge_id": "openshell"} in body["providers"]
     assert external["metadata"]["name"] not in {r["id"] for r in body["sandboxes"]}
     assert {r["owner"] for r in body["sandboxes"]} == {OWNER, OTHER}
     assert "podTemplate" not in response.text
     personal = browser.get(BASE + "/sandboxes", headers=HEADERS).json()
+    assert "providers" not in personal
     assert personal["role"] == "admin" and personal["can_manage"]
     assert len(personal["sandboxes"]) == 1
 
