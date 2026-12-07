@@ -41,7 +41,7 @@ from .controls import (
 )
 from .drain import Drain, duration_label
 from .execution import connect as connect_execution
-from .integrations import creation_ui, profile_backend
+from .integrations import creation_ui, profile_backend, registered
 from .namespaces import namespace_config
 from .profiles import Helper, Identifier, Profiles, applied
 from .profiles import helper as applied_helper
@@ -629,6 +629,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
         observations = await asyncio.to_thread(app.state.store.status_views, items)
         rows = []
         for sandbox, row in zip(items, observations, strict=True):
+            row["provider"] = sandbox.provider
             row["disabled_reason"] = disabled(sandbox, control_policy)
             row["disabled"] = bool(row["disabled_reason"])
             row["namespace_locked"] = control_policy.namespaces.get(
@@ -651,6 +652,14 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
                 "namespace": "All namespaces",
                 "namespace_strategy": placement.strategy,
                 "namespace_choices": placement.choices,
+                "providers": [
+                    {
+                        "key": provider.key,
+                        "title": getattr(provider, "title", provider.key),
+                        "badge_id": getattr(provider, "badge_id", None),
+                    }
+                    for provider in registered()
+                ],
                 "profiles": [public_profile(p) for p in profiles.items.values()],
                 "default_profile": settings.default_profile,
                 "resource_policy": policy(settings).model_dump(),

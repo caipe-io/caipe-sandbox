@@ -3,6 +3,7 @@ import { icon } from "./icons.js";
 const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const labels = { active:"Active", pending:"Pending", inactive:"Inactive", configured:"Configured", unknown:"Status unavailable", error:"Needs attention" };
 const imageName = /^[a-z0-9][a-z0-9-]*\.(svg|png|webp|jpe?g)$/;
+export const integrationStateLabel = state => Object.hasOwn(labels, state) ? labels[state] : labels.unknown;
 const stateOf = integration => Object.hasOwn(labels, integration.state) ? integration.state : "unknown";
 const priority = new Map(["openshell", "omnigent", "kata"].map((id, index) => [id, index]));
 const ordered = integrations => [...integrations].sort((a,b) => (priority.get(a.id) ?? 3) - (priority.get(b.id) ?? 3));

@@ -8,6 +8,7 @@ from .service import Integration
 __all__ = ["profile", "bootstrap", "Integration", "namespace_name", "sandbox_name"]
 
 key = Integration.key
+title = "Agent Sandbox"
 profile_model = profile.AgentSandbox
 reserved_prefixes = ()
 
