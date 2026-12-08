@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {mcpAction, mcpEnabledRow, mcpDialogContent, openMCP} from "../mcp-view.js";
+import {mcpAction, mcpEnabledBadge, mcpDialogContent, openMCP} from "../mcp-view.js";
 
 const row = {id:"calm-otter",portal_id:"immutable-sandbox-id",title:"Engineering",mcp:{enabled:false}};
 const configuration = {enabled:true,resource_url:"https://sandbox.example.com/api/mcp",docs_url:"https://docs.example.com/mcp"};
@@ -29,13 +29,13 @@ test("confirmation identifies capabilities, immutable sandbox ID and authenticat
 });
 
 test("enabled badge opens details only when both the service and sandbox are enabled", () => {
-  assert.equal(mcpEnabledRow(row,configuration),"");
+  assert.equal(mcpEnabledBadge(row,configuration),"");
   const enabled = {...row,mcp:{enabled:true}};
-  assert.match(mcpEnabledRow(enabled,configuration),/MCP Enabled/);
-  assert.match(mcpEnabledRow(enabled,configuration),/data-action="mcp"/);
-  assert.match(mcpEnabledRow(enabled,configuration),/aria-haspopup="dialog"/);
-  assert.doesNotMatch(mcpEnabledRow(enabled,configuration),/<svg|<img/);
-  assert.equal(mcpEnabledRow(enabled,{enabled:false}),"");
+  assert.match(mcpEnabledBadge(enabled,configuration),/MCP Enabled/);
+  assert.match(mcpEnabledBadge(enabled,configuration),/data-action="mcp"/);
+  assert.match(mcpEnabledBadge(enabled,configuration),/aria-haspopup="dialog"/);
+  assert.doesNotMatch(mcpEnabledBadge(enabled,configuration),/<svg|<img/);
+  assert.equal(mcpEnabledBadge(enabled,{enabled:false}),"");
 });
 
 test("confirmed MCP changes close the modal immediately after saving", async () => {

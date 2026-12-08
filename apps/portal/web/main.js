@@ -1,5 +1,5 @@
 import { recipientDirectory } from "./integrations/recipient-directories.js";
-import { namespaceSharingLabel, openNamespaceSharing } from "./sharing-dialog.js";
+import { namespaceSharingBadge, namespaceSharingLabel, openNamespaceSharing } from "./sharing-dialog.js";
 import { portBadges } from "./integrations/exposed-ports/index.js";
 import { terminalLoader } from "./terminal-loader.js";
 import "@xterm/xterm/css/xterm.css";
@@ -28,7 +28,7 @@ import { sandboxMetadata } from "./timestamps.js";
 import { createInventoryQueryNavigation } from "./query-navigation.js";
 import { adminIntegrations } from "./admin-integrations.js";
 import { renderGlobalPolicySummary, sandboxPolicyBadges } from "./admin-policy-view.js";
-import {mcpAction, mcpEnabledRow, openMCP} from "./mcp-view.js";
+import {mcpAction, mcpEnabledBadge, openMCP} from "./mcp-view.js";
 let mcpConfiguration = {enabled:false};
 
 for (const element of document.querySelectorAll("[data-icon]")) element.innerHTML = icon(element.dataset.icon);
@@ -396,9 +396,14 @@ function helperButtons(row, definitions, attributes) {
   return definitions.map(h => helperButton(h, states, {attributes:attributes(h),disabled:!ready})).join("");
 }
 function integrationActions(row, attributes) {
-  const panels=(row?.control_panels || []).filter(panel=>!panel.placements || panel.placements.includes("overflow"));
+  const panels=panelsForPlacement(row?.control_panels || [], "overflow");
   return (panels.some(panel=>panel.category==="security") ? `<button class="secondary" type="button" data-action="network-security" ${attributes}>${icon("shield")}Network &amp; security</button>` : "")+
     panels.filter(panel=>panel.category!=="security").map(panel=>`<button class="secondary" type="button" data-action="integration-panel" data-panel="${esc(panel.id)}" ${attributes}>${icon(panel.icon)}${esc(panel.title)}</button>`).join("");
+}
+
+function sandboxPortBadges(row, attributes) {
+  const panel = panelsForPlacement(row.control_panels || [], "overflow").find(item => item.id === "exposedPorts");
+  return portBadges(row.exposed_ports, panel ? attributes : "");
 }
 
 function cardHelpers(s) {
@@ -460,14 +465,14 @@ function sandboxCard(s) {
   return `<article class="sandbox-card ${stateClass}${s.disabled ? " access-disabled" : ""}" data-sandbox="${esc(s.id)}">
     ${note ? `<button class="sandbox-notice" type="button" data-action="notice" data-id="${esc(s.id)}" aria-label="Message from admin: ${esc(note.title)}. Read message"><span class="sandbox-notice-icon">${icon("message")}</span><span class="sandbox-notice-copy"><span class="sandbox-notice-heading">Message from admin<span class="sandbox-notice-link">Read message ${icon("chevron")}</span></span><strong>${esc(note.title)}</strong><span class="sandbox-notice-preview">${esc(note.body.replace(/\s+/g, " ").slice(0,180))}</span></span></button>` : ""}
     ${s.disabled ? `<div class="sandbox-disabled-note">${icon("shield")}<span><strong>Access disabled</strong> · ${esc(s.disabled_reason)}</span></div>` : ""}
-    <div class="machine-top"><div class="machine-symbol">${icon("server")}</div><div class="machine-title"><h2 title="${esc(s.title)}">${esc(s.title)}</h2><code class="machine-id" title="Sandbox ID">${esc(s.native_id || s.id)}</code>${integrationBadges(s.integrations,{key:`card-${s.namespace}/${s.id}/${s.uid || ""}`,assetBase:base + "/assets/integrations",limit:3})}${portBadges(s.exposed_ports)}</div><div class="machine-controls">${stateButton}</div></div>${sandboxRestartWarning(s.id)}
+    <div class="machine-top"><div class="machine-symbol">${icon("server")}</div><div class="machine-title"><h2 title="${esc(s.title)}">${esc(s.title)}</h2><code class="machine-id" title="Sandbox ID">${esc(s.native_id || s.id)}</code>${integrationBadges(s.integrations,{key:`card-${s.namespace}/${s.id}/${s.uid || ""}`,assetBase:base + "/assets/integrations",limit:3})}</div><div class="machine-controls">${stateButton}</div></div>${sandboxRestartWarning(s.id)}
     <div class="machine-status-row">${runtimeStatus(s)}${overflow}</div>
     ${a ? `<div class="capacity-grid">
       <div class="capacity" title="${esc(a.cpu_request_millicores/1000)} cores reserved; ${esc(a.cpu_limit_millicores/1000)} cores limit"><span>${icon("cpu")}CPU</span><strong>${esc(a.cpu_limit_millicores/1000)}<small>cores</small></strong></div>
       <div class="capacity" title="${esc(a.memory_request_mib/1024)} GiB reserved; ${esc(a.memory_limit_mib/1024)} GiB limit"><span>${icon("memory")}Memory</span><strong>${esc(a.memory_limit_mib/1024)}<small>GiB</small></strong></div>
       <div class="capacity" title="Persistent disk"><span>${icon("disk")}Disk</span><strong>${esc(a.workspace_gib)}<small>GiB</small></strong></div>
     </div>` : ""}
-    ${mcpEnabledRow(s,mcpConfiguration)}
+    <div class="machine-feature-row">${mcpEnabledBadge(s,mcpConfiguration)}${namespaceSharingBadge(s,`data-id="${esc(s.id)}"`)}${sandboxPortBadges(s,`data-id="${esc(s.id)}"`)}</div>
     <section class="helper-section" aria-label="Profile helpers" ${helpers ? "" : "hidden"}>${helpers}</section>
     <div class="machine-actions">${button("terminal","Open terminal","terminal",!running,"terminal-button")}</div>
     <footer class="machine-footer">${sandboxMetadata(s)}</footer>
@@ -483,7 +488,7 @@ function adminInventory(rows) {
   return `<div class="admin-inventory"><table><thead><tr><th>Select</th><th>Sandbox</th><th>Owner</th><th>Profile</th><th>Namespace</th><th>Status</th><th>CPU / RAM / disk</th><th>Actions</th></tr></thead><tbody>${filtered.map(s => {
     const key = s.namespace + "/" + s.id;
     const action = (name, label, glyph, disabled = false, className = "") => `<button class="secondary ${className}" type="button" data-action="admin-${name}" data-id="${esc(s.id)}" data-namespace="${esc(s.namespace)}" ${disabled ? "disabled" : ""}>${icon(glyph)}${label}</button>`;
-    return `<tr data-sandbox="${esc(key)}"><td><input type="checkbox" data-select-sandbox="${esc(key)}" aria-label="Select ${esc(s.title)}" ${selectedSandboxes.has(key) ? "checked" : ""}></td><td><strong>${esc(s.title)}</strong>${sandboxRestartWarning(key)}<small>${esc(s.native_id || s.id)}</small>${sandboxPolicyBadges(s, adminControls)}${s.admin_control?.notice ? `<small class="admin-message-marker">${icon("message")}${esc(s.admin_control.notice.title)}</small>` : ""}</td><td>${esc(s.owner || "Unassigned")}${s.owner ? action("user", "User restrictions", "shield") : ""}</td><td>${s.profile ? `<span class="profile-badge" title="${esc(s.profile.id)} · ${esc(s.profile.revision)}">${esc(s.profile.title)}</span>` : "—"}</td><td><span class="admin-namespace"><code>${esc(s.namespace)}</code>${namespaceLockBadge(s.namespace_locked,s.id)}</span></td><td><span class="admin-status ${esc(s.state.toLowerCase())}"><i class="led ${s.state === "Running" ? "running" : s.state === "Error" ? "error" : "provisioning"}"></i>${esc(s.state)}</span>${integrationBadges(s.integrations,{key:`admin-${key}/${s.uid || ""}`,assetBase:base + "/assets/integrations",limit:1})}${portBadges(s.exposed_ports)}${s.disabled ? `<small class="access-lock-label">${icon("shield")}Access disabled</small>` : ""}<small>${esc(s.disabled ? s.disabled_reason : s.state === "Error" ? "Needs attention" : s.reason || "")}</small>${runtimeError(s)}</td><td>${s.allocation ? `${esc(s.allocation.cpu_limit_millicores/1000)} cores · ${esc(s.allocation.memory_limit_mib/1024)} GiB · ${esc(s.allocation.workspace_gib)} GiB` : "—"}</td><td><div class="admin-actions"><div class="admin-tools-actions" role="group" aria-label="Sandbox tools">${action("terminal", "Terminal", "terminal", s.state !== "Running")}<button class="secondary admin-more" type="button" data-action="admin-menu" data-id="${esc(s.id)}" data-namespace="${esc(s.namespace)}" aria-label="More actions for ${esc(s.title)}" aria-haspopup="true" aria-controls="admin-row-actions" title="Sandbox actions">Actions${icon("chevron")}</button></div><div class="admin-lifecycle-actions" role="group" aria-label="Sandbox lifecycle">${action(s.state === "Suspended" ? "resume" : "suspend", s.state === "Suspended" ? "Resume" : "Suspend", "power", s.state === "Deleting" || s.state === "Suspending" || (s.state !== "Suspended" && s.capabilities?.suspend === false) || (s.disabled && s.state === "Suspended"), s.state === "Suspended" ? "action-resume" : "action-suspend")}${action("delete", failedCreation(s) ? "Cancel creation" : "Delete", "trash", s.state === "Deleting", "action-delete")}</div></div></td></tr>`;
+    return `<tr data-sandbox="${esc(key)}"><td><input type="checkbox" data-select-sandbox="${esc(key)}" aria-label="Select ${esc(s.title)}" ${selectedSandboxes.has(key) ? "checked" : ""}></td><td><strong>${esc(s.title)}</strong>${sandboxRestartWarning(key)}<small>${esc(s.native_id || s.id)}</small>${sandboxPolicyBadges(s, adminControls)}${s.admin_control?.notice ? `<small class="admin-message-marker">${icon("message")}${esc(s.admin_control.notice.title)}</small>` : ""}</td><td>${esc(s.owner || "Unassigned")}${s.owner ? action("user", "User restrictions", "shield") : ""}</td><td>${s.profile ? `<span class="profile-badge" title="${esc(s.profile.id)} · ${esc(s.profile.revision)}">${esc(s.profile.title)}</span>` : "—"}</td><td><span class="admin-namespace"><code>${esc(s.namespace)}</code>${namespaceLockBadge(s.namespace_locked,s.id)}</span></td><td><span class="admin-status ${esc(s.state.toLowerCase())}"><i class="led ${s.state === "Running" ? "running" : s.state === "Error" ? "error" : "provisioning"}"></i>${esc(s.state)}</span>${integrationBadges(s.integrations,{key:`admin-${key}/${s.uid || ""}`,assetBase:base + "/assets/integrations",limit:1})}${sandboxPortBadges(s,`data-id="${esc(s.id)}" data-namespace="${esc(s.namespace)}"`)}${s.disabled ? `<small class="access-lock-label">${icon("shield")}Access disabled</small>` : ""}<small>${esc(s.disabled ? s.disabled_reason : s.state === "Error" ? "Needs attention" : s.reason || "")}</small>${runtimeError(s)}</td><td>${s.allocation ? `${esc(s.allocation.cpu_limit_millicores/1000)} cores · ${esc(s.allocation.memory_limit_mib/1024)} GiB · ${esc(s.allocation.workspace_gib)} GiB` : "—"}</td><td><div class="admin-actions"><div class="admin-tools-actions" role="group" aria-label="Sandbox tools">${action("terminal", "Terminal", "terminal", s.state !== "Running")}<button class="secondary admin-more" type="button" data-action="admin-menu" data-id="${esc(s.id)}" data-namespace="${esc(s.namespace)}" aria-label="More actions for ${esc(s.title)}" aria-haspopup="true" aria-controls="admin-row-actions" title="Sandbox actions">Actions${icon("chevron")}</button></div><div class="admin-lifecycle-actions" role="group" aria-label="Sandbox lifecycle">${action(s.state === "Suspended" ? "resume" : "suspend", s.state === "Suspended" ? "Resume" : "Suspend", "power", s.state === "Deleting" || s.state === "Suspending" || (s.state !== "Suspended" && s.capabilities?.suspend === false) || (s.disabled && s.state === "Suspended"), s.state === "Suspended" ? "action-resume" : "action-suspend")}${action("delete", failedCreation(s) ? "Cancel creation" : "Delete", "trash", s.state === "Deleting", "action-delete")}</div></div></td></tr>`;
   }).join("") || `<tr><td colspan="8">No matching sandboxes.</td></tr>`}</tbody></table></div>`;
 }
 function renderAdminInventory(rows) {

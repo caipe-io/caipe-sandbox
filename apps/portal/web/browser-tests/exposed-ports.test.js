@@ -131,6 +131,8 @@ test("ports start private and the people badge follows only the port whose acces
   }, {state:"Running"}));
   await checkButtonSizes(page.locator("#integration-dialog"));
   const sharing = page.getByRole("button", {name:"Sharing for port 8080"});
+  const accessLine = page.getByRole("listitem").filter({has:sharing}).locator(".port-destination small");
+  assert.equal(await accessLine.innerText(), "Sharing with: Only me");
   await sharing.click();
   const audience = page.getByLabel("Who can open this app?");
   assert.equal(await audience.inputValue(), "private");
@@ -148,10 +150,12 @@ test("ports start private and the people badge follows only the port whose acces
   await page.getByRole("button",{name:"Save access"}).click();
   await page.getByRole("status").filter({hasText:"Access updated"}).waitFor();
   assert.deepEqual(exposures[1].sharing, {mode:"people",people:["reviewer@example.net"]});
+  assert.equal(await accessLine.innerText(), "Sharing with: Specific people");
   const badges = await page.evaluate(ports => {
     const group = document.createElement("div");
-    group.innerHTML = window.panel.portBadges(ports);
-    return [...group.children].map(element => [element.textContent, !!element.querySelector("svg"), element.getAttribute("aria-label")]);
+    group.innerHTML = window.panel.portBadges(ports, 'data-id="sandbox-a"');
+    const buttons = group.querySelectorAll('button[data-action="integration-panel"][data-panel="exposedPorts"][data-id="sandbox-a"][aria-haspopup="dialog"]');
+    return [...buttons].map(element => [element.textContent, !!element.querySelector("svg"), element.getAttribute("aria-label")]);
   }, exposures.map(e => ({port:e.port, mode:e.sharing.mode})));
   assert.deepEqual(badges, [[":3000",false,"Port 3000 · Owner only"],[":8080",true,"Port 8080 · Specific people"]]);
   await sharing.click();

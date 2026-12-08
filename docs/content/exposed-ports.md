@@ -1,5 +1,5 @@
 ---
-title: Expose application ports
+title: Expose ports and apps
 description: Give each selected HTTP port on Agent Sandbox or OpenShell a private or shared HTTPS address.
 ---
 
@@ -11,7 +11,7 @@ preview session. Applications can listen on loopback.
 | --- | --- | --- |
 | Platform engineer | Helm `settings.exposedPorts` | Select the IngressClass, DNS zone and TLS Secret. Allow ports 3000, 8000 and 8080. |
 | Profile author | `profiles[].admin.exposedPorts.allowedPorts` | Offer 3000 and 8080 on the web-app profile. Set `enabled: false` to disable previews for a profile. |
-| Sandbox owner | **Actions → Exposed ports** | Add either or both offered ports, open each app, change its sharing settings, or remove it independently. |
+| Sandbox owner | **Actions → Expose ports and apps** | Add either or both offered ports, open each app, change its sharing settings, or remove it independently. |
 
 ## Configure a deployment and profile
 
@@ -67,7 +67,7 @@ Owners who enable [MCP access](mcp.md#tools) can also ask their agent to list, e
    python -m http.server 8080 --bind 127.0.0.1 --directory /tmp
    ```
 
-2. Choose **Actions → Exposed ports → Add port**. Select **3000**, choose
+2. Choose **Actions → Expose ports and apps → Add port**. Select **3000**, choose
    **Expose port**, and repeat for **8080**. Port 8000 stays unavailable
    because the saved profile offers only 3000 and 8080.
 3. When a row shows **Ingress configured**, choose **Open app**. Port 3000
@@ -83,7 +83,7 @@ Owners who enable [MCP access](mcp.md#tools) can also ask their agent to list, e
 
 ## Share an application
 
-Every newly exposed port starts with **Only me**, including ports created through MCP. Existing ports without a saved sharing choice are private. In **Actions → Exposed ports**, choose **Sharing** on the port, select who can open the app, and choose **Save access**.
+Every newly exposed port starts with **Only me**, including ports created through MCP. Existing ports without a saved sharing choice are private. In **Actions → Expose ports and apps**, choose **Sharing** on the port, select who can open the app, and choose **Save access**.
 
 | Choice | Who can use the app |
 | --- | --- |
@@ -97,7 +97,7 @@ Under **Specific people**, enter an email, paste a comma-separated list or searc
 
 Choose **Copy link** on the port row. Opening a private or named-person link in a browser takes the visitor through the portal’s sign-in and back to the requested app path. A signed-in visitor outside the list receives an access-denied response. Granting access to a port gives no inventory, shell, MCP, or port-management permissions. Changing sharing or removing the port revokes the previous authorization. Other ports keep their own settings.
 
-A card badge such as **:8080** identifies a private port. A people icon beside the port indicates sharing. Its accessible label and tooltip distinguish **Specific people** from **Anyone with the link**.
+Select a port badge such as **:8080** in the card’s MCP badge row to open **Expose ports and apps**. Each port shows **Sharing with:** followed by its current audience. A people icon inside the badge indicates a shared port. Its accessible label and tooltip distinguish **Specific people** from **Anyone with the link**.
 
 ## Verify a preview
 

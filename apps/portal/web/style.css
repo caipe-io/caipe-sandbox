@@ -150,7 +150,12 @@ h2 { font-size: 14px; margin: 0; font-weight: 600; letter-spacing: -.2px; }
 .capacity small { font: 9px var(--mono); color: var(--muted); }
 .helper-section { padding: 8px 10px 6px; }
 .machine-feature-row { display:flex; align-items:center; flex-wrap:wrap; gap:5px; padding:4px 10px; border-bottom:1px solid var(--line); background:var(--inset); }
-.mcp-enabled-badge { display:inline-flex; align-items:center; min-height:20px; padding:1px 6px; border:1px solid #9bc9ac; border-radius:4px; color:#176f40; background:#e7f4ec; font-size:9px; line-height:1.4; font-weight:550; }
+.machine-feature-row:empty { display:none; }
+.machine-feature-badge { display:inline-flex; align-items:center; justify-content:center; gap:4px; min-height:20px; padding:1px 6px; border:1px solid; border-radius:4px; font-size:9px; line-height:1.4; font-weight:550; white-space:nowrap; }
+.mcp-enabled-badge { border-color:#9bc9ac; color:#176f40; background:#e7f4ec; }
+.sandbox-shared-badge { color:#63408d; background:#f2ebfa; border-color:#cdb4e6; }
+.sandbox-shared-badge .icon { width:12px; height:12px; }
+@media(prefers-color-scheme:dark) { .sandbox-shared-badge { color:#e0c3ff; background:#342642; border-color:#725488; } }
 .mcp-enabled-badge:hover { border-color:#7dba8e; background:#dceddf; }
 @media(prefers-color-scheme:dark) { .mcp-enabled-badge { background:#234331; border-color:#467e59; color:#9bdfb2; } .mcp-enabled-badge:hover { background:#2c503b; border-color:#619571; } }
 .integration-heading { display: flex; align-items: center; gap: 6px; font-size: 10px; }

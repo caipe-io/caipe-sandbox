@@ -4,10 +4,13 @@ import "./panel.css";
 
 const accessLabels = {private: "Only me", people: "Specific people", link: "Anyone with the link"};
 
-export function portBadges(ports = []) {
+export function portBadges(ports = [], attributes = "") {
   return ports.filter(({port, mode}) => Number.isInteger(port) && Object.hasOwn(accessLabels, mode)).map(({port, mode}) => {
     const label = `Port ${port} · ${mode === "private" ? "Owner only" : accessLabels[mode]}`;
-    return `<span class="preview-port-badge" title="${label}" aria-label="${label}">:${port}${mode === "private" ? "" : icon("people")}</span>`;
+    const content = `:${port}${mode === "private" ? "" : icon("people")}`;
+    const badge = `class="machine-feature-badge preview-port-badge" title="${label}" aria-label="${label}"`;
+    if (!attributes) return `<span ${badge}>${content}</span>`;
+    return `<button type="button" ${badge} aria-haspopup="dialog" data-action="integration-panel" data-panel="exposedPorts" ${attributes}>${content}</button>`;
   }).join("");
 }
 
@@ -41,7 +44,7 @@ export async function openPanel(dialog, request, row, host=null) {
       <button type="button" class="secondary icon-button" data-refresh aria-label="Refresh port status" title="Refresh port status">${icon("refresh")}</button>
       <button type="button" data-add hidden>${icon("plus")} Add port</button>
     </header>
-    <div data-list aria-label="Exposed ports"></div>
+    <div data-list aria-label="Expose ports and apps"></div>
     <form class="ports-form" hidden>
       <label>Application port<span class="select-field"><select name="port" required></select></span><input type="number" name="customPort" min="1" max="65535" step="1" placeholder="5173" hidden disabled></label>
       <div class="ports-actions"><button type="button" class="secondary" data-cancel>Cancel</button>
@@ -66,12 +69,12 @@ export async function openPanel(dialog, request, row, host=null) {
   function rowFor(exposure) {
     const item = document.createElement("li");
     item.innerHTML = `<div class="port-number">${icon("server")}<strong></strong></div>
-      <div class="port-destination"><span class="port-state"></span><code></code><small data-access></small></div>
+      <div class="port-destination"><span class="port-state"></span><code></code><small>Sharing with: <strong data-access></strong></small></div>
       <div class="ports-actions"><button type="button" class="secondary button-compact" data-open>Open app ${icon("external")}</button>
       <button type="button" class="secondary button-compact icon-button" data-copy title="Copy link">${icon("copy")}</button>
       <button type="button" class="secondary button-compact" data-share>Sharing</button>
       <button type="button" class="secondary button-compact icon-button danger" data-remove>${icon("trash")}</button></div>`;
-    item.querySelector("strong").textContent = exposure.port;
+    item.querySelector(".port-number strong").textContent = exposure.port;
     const badge = item.querySelector(".port-state");
     badge.textContent = exposure.status;
     badge.classList.toggle("configured", exposure.ready === true);

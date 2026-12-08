@@ -3,6 +3,14 @@ import { attachRecipientPicker } from "./recipient-picker.js";
 
 export const namespaceSharingLabel = "Share sandbox";
 
+export function namespaceSharingBadge(row, attributes) {
+  if (!row.namespace_shared) return "";
+  const style = 'class="machine-feature-badge sandbox-shared-badge"';
+  const label = `${icon("people")}Sandbox shared`;
+  if (!row.can_share) return `<span ${style} title="This namespace has collaborators">${label}</span>`;
+  return `<button type="button" ${style} data-action="sharing" ${attributes} aria-haspopup="dialog" title="Manage namespace sharing">${label}</button>`;
+}
+
 export function openNamespaceSharing(sandbox, siblings, url, searchPeople, save) {
   const members = new Map(Object.entries(sandbox.sharing || {}));
   return openSharing({
