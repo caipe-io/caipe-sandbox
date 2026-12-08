@@ -607,6 +607,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
             row["namespace_locked"] = control_policy.namespaces.get(
                 row["namespace_key"], NamespaceControl()
             ).creation_disabled
+            grants = shares(item)
             mine = item.owner == actor
             row["can_manage"] = (
                 mine and principal.role in {"user", "admin"} and not row["disabled"]
@@ -616,7 +617,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
                 and (
                     mine
                     or item.record.scope_owner == actor
-                    or shares(item).get(actor) == "shell"
+                    or grants.get(actor) == "shell"
                 )
                 and not row["disabled"]
                 and item.reference is not None
@@ -627,7 +628,8 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
                 and principal.role in {"user", "admin"}
                 and not row["disabled"]
             )
-            row["sharing"] = shares(item) if row["can_share"] else {}
+            row["namespace_shared"] = bool(grants)
+            row["sharing"] = grants if row["can_share"] else {}
             rows.append(row)
         namespaces = sorted({row["namespace"] for row in rows})
         return JSONResponse(

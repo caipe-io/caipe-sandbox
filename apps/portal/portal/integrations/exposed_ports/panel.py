@@ -15,7 +15,7 @@ from .profile import (
 )
 from .kubernetes_ingress import KubernetesIngress
 
-descriptor = {"id": "exposedPorts", "title": "Exposed ports", "icon": "network"}
+descriptor = {"id": "exposedPorts", "title": "Expose ports and apps", "icon": "network"}
 requires_native = False
 
 

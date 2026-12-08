@@ -23,7 +23,7 @@ Set timeout_seconds=15 on the tool call. Report DNS/TLS success from the sandbox
 status separately. A verified 403 is expected for a private preview; it does not prove app health.
 If DNS, certificate validation or the connection fails, report the observed error. Sandbox egress
 may be restricted. Retry transient failures with bounded backoff; never bypass TLS verification.
-The owner verifies the actual page via Actions → Exposed ports → Open app in their browser.
+The owner verifies the actual page via Actions → Expose ports and apps → Open app in their browser.
 New ports start private. Report the sharing mode from list_exposed_ports.
 Only the owner can change sharing in the port panel. Use remove_exposed_port to revoke just that port."""
 

@@ -35,10 +35,16 @@ def test_namespace_grants_live_in_database_and_cover_all_sibling_sandboxes(setup
     first, second = store.create(OWNER).reference, store.create(OWNER).reference
     name = first["metadata"]["name"]
     path = BASE + f"/sandboxes/{name}/sharing"
+
+    def owner_rows():
+        return browser.get(BASE + "/sandboxes", headers=HEADERS).json()["sandboxes"]
+
+    assert all(not row["namespace_shared"] for row in owner_rows())
     result = browser.put(
         path, headers=HEADERS, json={"members": {OTHER.upper(): "shell"}}
     )
     assert result.status_code == 200 and result.json()["members"] == {OTHER: "shell"}
+    assert all(row["namespace_shared"] and row["can_share"] for row in owner_rows())
     cr = kube.items[(first["metadata"]["namespace"], name)]
     assert store.get(name, OWNER).record.grants == {OTHER: "shell"}
     assert PREFIX + "shares" not in cr["metadata"]["annotations"]
@@ -48,7 +54,11 @@ def test_namespace_grants_live_in_database_and_cover_all_sibling_sandboxes(setup
     assert {r["id"] for r in rows} == {name, second["metadata"]["name"]}
     assert all(r["can_shell"] and not r["can_manage"] for r in rows)
     assert rows[0]["can_shell"] and not rows[0]["can_manage"]
-    assert rows[0]["owner"] == OWNER and rows[0]["sharing"] == {}
+    assert rows[0]["owner"] == OWNER
+    assert all(
+        row["namespace_shared"] and not row["can_share"] and row["sharing"] == {}
+        for row in rows
+    )
     assert (
         store.shared_get(name, OTHER, OWNER, shell=True).reference["metadata"]["uid"]
         == cr["metadata"]["uid"]
@@ -57,6 +67,8 @@ def test_namespace_grants_live_in_database_and_cover_all_sibling_sandboxes(setup
     future = store.create(OWNER)
     assert store.shared_get(future.name, OTHER, OWNER, shell=True).uid == future.uid
     assert browser.get(BASE + "/sandboxes", headers=BOB).json()["sandboxes"] == []
+    assert browser.put(path, headers=HEADERS, json={"members": {}}).status_code == 200
+    assert all(not row["namespace_shared"] for row in owner_rows())
 
 
 @pytest.mark.parametrize(

@@ -75,15 +75,15 @@ ownership. Shell users generally share the workload's filesystem identity and
 can access credentials that identity can read. Prefer a namespace per sandbox
 unless the whole namespace is intentionally a shared trust group.
 
-To edit namespace access, open **Actions → Share sandbox**. The dialog lists the affected namespace and its current sandboxes. Select **Specific people**,
+Each sandbox in a namespace with collaborators shows a **Sandbox shared** badge. The namespace owner can select the badge to open sharing options. To add the first collaborator, open **Actions → Share sandbox**. The dialog lists the affected namespace and its current sandboxes. Select **Specific people**,
 enter an email or choose a directory suggestion, and choose **View status** or
 **View and shell**. Use **Add person** to add another collaborator. You can edit an
 existing role or remove a person before choosing **Save access**. **No collaborators**
 clears all collaborator grants when saved. Creators keep access to their own sandboxes.
 
-**Actions → Exposed ports → Sharing** uses the same recipient list and save controls.
+**Actions → Expose ports and apps → Sharing** uses the same recipient list and save controls.
 It grants access to the selected HTTP app. Its **Anyone with the link** option allows
-signed-out visitors. Namespace collaborators always sign in. See [Exposed ports](exposed-ports.md).
+signed-out visitors. Namespace collaborators always sign in. See [Expose ports and apps](exposed-ports.md).
 
 Terminals require authentication and an allowed origin, and access is rechecked
 while connected. A signed portal session has its own lifetime: do not assume an
