@@ -81,7 +81,7 @@ tool login or workload is healthy.
 | Creation remains pending              | Inspect the card's error details, native Sandbox/Pod events, image pulls, runtime/node compatibility and storage binding. For OpenShell, also inspect gateway and supervisor logs. |
 | A timeout leaves an unfinished action | Refresh native status and inspect the saved operation before retrying. A timeout is not proof that creation or deletion failed. Use the supported Retry/recovery path.             |
 | Terminal or helper fails              | Copy the diagnostic ID; check ingress WebSockets, portal logs, access/session validity and the selected backend's exec path.                                                       |
-| Configuration drift appears           | Review View/Sync Configuration and the native resource identity. Only supported fields/backends can be synced; do not blindly adopt a replaced object.                             |
+| Configuration drift appears           | Review View/Edit configuration and the native resource identity. Only supported fields/backends can be synced; do not blindly adopt a replaced object.                             |
 
 ## Logs and tracing
 

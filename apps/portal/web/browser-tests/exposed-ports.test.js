@@ -187,7 +187,7 @@ test("namespace sharing uses the common dialog and preserves per-person roles an
       "https://portal.example.test/?owner=owner", async () => [{email:"lee@example.test", name:"Lee"}], window.saveMembers);
   }, members);
   await open();
-  const dialog = page.getByRole("dialog", {name:"Share sandbox (& namespace)", exact:true});
+  const dialog = page.getByRole("dialog", {name:"Share sandbox", exact:true});
   const audience = dialog.getByLabel("Who can access this namespace?");
   assert.deepEqual(await audience.locator("option").allTextContents(), ["No collaborators","Specific people"]);
   assert.equal(await audience.inputValue(), "people");

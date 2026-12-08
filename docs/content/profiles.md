@@ -204,7 +204,7 @@ Existing sandboxes retain their profile snapshot and saved effective configurati
 Editing or removing a catalog entry does not silently change their image,
 startup commands or permissions. New allocations use the current catalog.
 
-**View/Sync Configuration** shows the sandbox's saved configuration and comparison
+**View/Edit configuration** shows the sandbox's saved configuration and comparison
 with its profile. Refresh reads current state; sync reapplies supported saved
 intent. It does not automatically adopt a newer catalog profile. Supported
 OpenShell policy edits are retained as overrides rather than being reset to the
@@ -249,7 +249,7 @@ override. Changing a terminal command takes effect on the next terminal session.
 OpenShell workload environment entries and supported Agent Sandbox application
 container fields are creation-only.
 
-**View/Sync Configuration** shows the applied profile and the latest revision.
+**View/Edit configuration** shows the applied profile and the latest revision.
 The **Edit configuration** dropdown includes **Edit Resources**, **Edit Network & Security**, and available integration panels. When the applied profile declares custom fields, the creation form groups them under **Other options** at the bottom. Expand that section to override a default, or select **Edit other options** on an existing sandbox.
 Suspend the VM to adopt compatible profile changes. Review the compact diff
 before selecting **Confirm Sync**. Sync retains the existing allocation and valid
