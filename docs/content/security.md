@@ -75,7 +75,7 @@ ownership. Shell users generally share the workload's filesystem identity and
 can access credentials that identity can read. Prefer a namespace per sandbox
 unless the whole namespace is intentionally a shared trust group.
 
-To edit namespace access, open **Actions → Share sandbox (& namespace)**. The dialog lists the affected namespace and its current sandboxes. Select **Specific people**,
+To edit namespace access, open **Actions → Share sandbox**. The dialog lists the affected namespace and its current sandboxes. Select **Specific people**,
 enter an email or choose a directory suggestion, and choose **View status** or
 **View and shell**. Use **Add person** to add another collaborator. You can edit an
 existing role or remove a person before choosing **Save access**. **No collaborators**

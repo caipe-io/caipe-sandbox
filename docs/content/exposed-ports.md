@@ -10,7 +10,7 @@ preview session. Applications can listen on loopback.
 | Who | Where | Example |
 | --- | --- | --- |
 | Platform engineer | Helm `settings.exposedPorts` | Select the IngressClass, DNS zone and TLS Secret. Allow ports 3000, 8000 and 8080. |
-| Profile author | `profiles[].integrations.exposedPorts.allowedPorts` | Offer 3000 and 8080 on the web-app profile. Omit the integration from profiles that do not offer previews. |
+| Profile author | `profiles[].admin.exposedPorts.allowedPorts` | Offer 3000 and 8080 on the web-app profile. Set `enabled: false` to disable previews for a profile. |
 | Sandbox owner | **Actions → Exposed ports** | Add either or both offered ports, open each app, change its sharing settings, or remove it independently. |
 
 ## Configure a deployment and profile
@@ -33,7 +33,7 @@ settings:
     allowedPorts: [3000, 8000, 8080]
 ```
 
-Add the following option beside `agentSandbox` in the same profile.
+Supported profiles allow any application port by default when the platform enables previews. An omitted or empty `allowedPorts` list adds no restriction. To restrict one profile, configure its administrator policy.
 
 ```yaml
 profiles:
@@ -42,6 +42,7 @@ profiles:
     integrations:
       agentSandbox:
         spec: # supply the native workload spec here
+    admin:
       exposedPorts:
         allowedPorts: [3000, 8080]
 ```
@@ -49,11 +50,10 @@ profiles:
 The [complete example values file](https://github.com/caipe-io/caipe-sandbox/blob/main/apps/portal/examples/exposed-ports.values.yaml)
 includes the workload specification. Merge its profile into your catalog to
 retain existing entries. Helm passes the deployment settings through
-`PORTAL_EXPOSED_PORTS`. Updating the profile affects newly created VMs. Changing
+`PORTAL_EXPOSED_PORTS`. New VMs and VMs explicitly synced to that profile revision use its policy. Changing
 the platform allowlist applies to existing previews when the portal rolls out.
 
-For an OpenShell profile, put the same `exposedPorts` block beside
-`integrations.openShell`. Keep the profile's existing native spec, policy
+For an OpenShell profile, use the same `admin.exposedPorts` block. Keep the profile's existing native spec, policy
 and gateway settings. The port manager and allowlist work the same way.
 
 Owners who enable [MCP access](mcp.md#tools) can also ask their agent to list, expose or remove these ports.
@@ -93,7 +93,7 @@ Every newly exposed port starts with **Only me**, including ports created throug
 
 Under **Specific people**, enter an email, paste a comma-separated list or search by name. With the CAIPE directory selected, two characters bring up up to ten matches. Choose a suggestion with the mouse or the arrow keys and Enter. Use **Add person** to enter another recipient or **Remove** to revoke one. **Save access** applies the list, including a valid email still in the input. **Cancel**, Escape or the header close button discards the draft. The portal also accepts manual email entry when directory search is unavailable. Operators can select an installed directory with `settings.recipientDirectory` or set it to `none` for manual entry.
 
-**Actions → Share sandbox (& namespace)** uses the same dialog for namespace collaborators. Its audience choices are **No collaborators** and **Specific people**. Each collaborator receives a namespace role. [Namespace sharing and roles](security.md#access-sharing-and-the-trusted-control-plane).
+**Actions → Share sandbox** uses the same dialog for namespace collaborators. Its audience choices are **No collaborators** and **Specific people**. Each collaborator receives a namespace role. [Namespace sharing and roles](security.md#access-sharing-and-the-trusted-control-plane).
 
 Choose **Copy link** on the port row. Opening a private or named-person link in a browser takes the visitor through the portal’s sign-in and back to the requested app path. A signed-in visitor outside the list receives an access-denied response. Granting access to a port gives no inventory, shell, MCP, or port-management permissions. Changing sharing or removing the port revokes the previous authorization. Other ports keep their own settings.
 

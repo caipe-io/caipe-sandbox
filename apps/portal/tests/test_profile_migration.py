@@ -80,7 +80,12 @@ def test_catalog_conversion_preserves_api_and_creation_intent(provider, monkeypa
         profile
     )
     configuration = store.configuration(saved)
-    assert configuration["creation"] == nested
+    assert configuration["creation"]["revision"] == nested["revision"]
+    assert (
+        configuration["creation"]["definition"]["integrations"][provider]
+        == nested["definition"]["integrations"][provider]
+    )
+    assert store.metadata.get_sandbox(saved.record.id).profile_snapshot == nested
     assert configuration["profile_spec"] == before_configuration["profile_spec"]
     if provider == "openShell":
         backend = store.integrations.for_sandbox(saved)

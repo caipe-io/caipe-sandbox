@@ -38,7 +38,9 @@ reject unknown profile fields and provider keys.
 | `integrations.openShell.spec`    | Native OpenShell `SandboxSpec`, including image, command and starting policy. | OpenShell integration, gateway and sandbox runtime.            |
 | `terminal.command`               | Command to execute when opening a terminal.                                   | Portal terminal connection.                                    |
 | `helpers`                        | Buttons with a title, icon, shell script and optional status probe.           | Portal helper execution and status checks.                     |
-| `ui.resources`                   | Default, minimum and maximum CPU, memory and storage choices.                 | Portal forms **and API validation**.                           |
+| `admin.resources`                | Default, minimum and maximum CPU, memory and storage choices.                 | Portal forms **and API validation**.                           |
+| `admin.custom_editable_fields` | Allowlisted JSON Pointer paths and their JSON Schema constraints. | Create and edit forms, API validation and the profile sync planner. |
+| `admin.exposedPorts` | Enables or narrows port exposure within deployment limits. | Port API, MCP tools and route reconciliation. |
 
 Gateway addresses, gateway credentials, namespace rules, storage class and
 approved runtime classes belong to **deployment values**, not individual
@@ -53,6 +55,9 @@ The chart and portal also accept legacy profiles with `agentSandbox` or
 Each profile declares its provider once. Move the entire provider block,
 including its `spec`, underneath `integrations` at the profile level. For an
 OpenShell profile, the corresponding key is `integrations.openShell`.
+The same converter moves `ui.resources` to `admin.resources` and
+`integrations.exposedPorts` to `admin.exposedPorts`. Declare each setting
+once. An equivalent layout change preserves the applied revision.
 
 ```yaml
 profiles:
@@ -84,8 +89,7 @@ uv run --locked python -m portal.profile_migration /path/to/values.yaml > /path/
 diff -u /path/to/values.yaml /path/to/values.converted.yaml
 ```
 
-The converter is idempotent and only relocates the provider block inside each
-profile. It writes converted YAML to stdout. A conversion can reformat YAML
+The converter is idempotent and relocates legacy provider blocks, renames `ui` to `admin`, and moves preview port limits to `admin.exposedPorts`. It writes converted YAML to stdout. A conversion can reformat YAML
 and remove comments, so review any operator notes in the diff. Define the
 `profiles` list explicitly and expand YAML merge keys that supply its provider
 blocks before conversion.
@@ -114,21 +118,21 @@ the API.
 
 ## Resource defaults and bounds
 
-`ui.resources` uses Kubernetes quantities: for example `500m` CPU, `1Gi` memory
+`admin.resources` uses Kubernetes quantities: for example `500m` CPU, `1Gi` memory
 and `20Gi` storage. When supplied, it must contain all three sections:
 `default`, `minimum` and `maximum`. Each section contains `requests`, `limits`
 and `storage`; requests and limits each contain `cpu` and `memory`.
 
 The default must fit the profile bounds, and the bounds must fit the deployment's
 `resourcePolicy` envelope. The portal checks these when loading the catalog and
-validates engineers' choices again on the API. If `ui.resources` is omitted,
+validates engineers' choices again on the API. If `admin.resources` is omitted,
 supported native resource values and platform defaults supply the starting size;
 platform validation still applies.
 
 For direct Agent Sandbox, the current renderer requires one workload container
 named `host` and one persistent claim named `home`. Initialization containers are
 supported within the selected allocation; additional workload containers and
-sidecar-style init containers are not supported. When using `ui.resources`, do
+sidecar-style init containers are not supported. When using `admin.resources`, do
 not also put CPU/memory defaults or claim storage sizing in `integrations.agentSandbox.spec`:
 the renderer rejects that duplication and writes the selected values itself.
 
@@ -154,7 +158,7 @@ openShell:
 ```
 
 For an external gateway, configure the equivalent native settings there. Set
-`ui.resources.default.storage`, `minimum.storage` and `maximum.storage` on each
+`admin.resources.default.storage`, `minimum.storage` and `maximum.storage` on each
 profile, for example **20Gi**, **5Gi** and **100Gi**. CPU and memory sections
 remain required. Platform resource bounds and quotas also apply; changing only
 the form does not grant extra capacity.
@@ -180,10 +184,8 @@ workspace size. Changing mode or profile defaults affects new creations only:
 existing sandboxes keep their disk attachment and size. Neither mode currently
 offers disk expansion through the portal.
 
-The selected amount appears as **Storage requested** in **View/Sync
-Configuration**. It is the configured disk request, not current filesystem usage.
-
-![Requested disk size in the configuration summary](../static/img/openshell-storage-summary.jpg)
+To see the requested disk size, open **View/Edit configuration → More details**
+and read **Storage (GiB)**.
 
 ## What actually enforces the configuration?
 
@@ -205,11 +207,23 @@ Existing sandboxes retain their profile snapshot and saved effective configurati
 Editing or removing a catalog entry does not silently change their image,
 startup commands or permissions. New allocations use the current catalog.
 
-**View/Sync Configuration** shows the sandbox's saved configuration and comparison
-with its profile. Refresh reads current state; sync reapplies supported saved
-intent. It does not automatically adopt a newer catalog profile. Supported
-OpenShell policy edits are retained as overrides rather than being reset to the
-profile's starting policy.
+Open **Actions → View/Edit configuration → Compare with profile** to review
+the latest revision. Suspend the microVM, choose **Sync**, review the compact
+diff, then choose **Confirm Sync**. The revision is adopted only if the
+sandbox’s current allocation and editable values satisfy the new rules.
+
+| If the latest profile changes… | What the owner sees and keeps |
+| --- | --- |
+| A helper title | Both comparison modes show the text change. Confirming sync updates the helper. |
+| The default CPU limit from 2 cores to 1 | A sandbox using 2 cores keeps 2. CPU, memory and disk allocations are omitted from both comparison modes. |
+| A terminal command declared editable under `admin.custom_editable_fields` | The current command is omitted from the diff and retained, even if the owner originally accepted the default. If it differs from the new default, **Edit other options** shows it as overridden. |
+| A new maximum of 1 core for a sandbox using 2 | Sync is blocked. The applied revision and the 2-core allocation stay in place. |
+
+![Confirm Sync comparing a changed helper title on a suspended sandbox](../../.github/screenshots/profile-admin-compare.png)
+
+**Refresh status** reads current state. **Reapply saved configuration** repairs
+supported provider drift using the already-saved intent. For field-specific
+behavior, select a field in the [profile explorer](profile-fields.mdx).
 
 ## Images, helpers and credentials
 
@@ -224,3 +238,41 @@ configuration are readable. Use tool-native login flows or platform-managed
 Secret references. Mount persistent storage at the paths where tools actually
 write their files and login state; setting a working directory alone does not
 make that path persistent.
+
+## Owner-editable profile fields
+
+Use `admin.resources` for resource defaults and bounds. Port policy lives under
+`admin.exposedPorts`. To offer simple owner inputs, put JSON Schema fragments
+under `admin.custom_editable_fields`, keyed by JSON Pointer into the profile.
+The default comes from the field's value. For example:
+
+```yaml
+terminal:
+  command: ["/bin/sh", "-i"]
+admin:
+  custom_editable_fields:
+    /terminal/command:
+      title: Terminal command
+      type: array
+      items: {type: string}
+      minItems: 1
+```
+
+The form supports strings, integers, numbers, booleans, scalar enums and lists of
+strings. The server validates the values. **Use profile value** removes a saved
+override. Changing a terminal command takes effect on the next terminal session.
+OpenShell workload environment entries and supported Agent Sandbox application
+container fields are creation-only.
+
+**View/Edit configuration** shows the applied profile and the latest revision.
+The **Edit configuration** dropdown includes **Edit Resources**, **Edit Network & Security**, and available integration panels. When the applied profile declares custom fields, the creation form groups them under **Other options** at the bottom. Expand that section to override a default, or select **Edit other options** on an existing sandbox.
+Suspend the VM to adopt compatible profile changes. Review the compact diff
+before selecting **Confirm Sync**. It shows changes to profile-managed settings.
+CPU, memory, disk, and editable options retain their current values, including options
+that inherited an earlier default. If a retained option differs from its new default,
+it appears as an override in the editor. Incompatible bounds, a newly locked field
+with a conflicting value, or a change requiring a different workload blocks adoption. **Reapply saved configuration** repairs provider drift separately.
+
+Legacy `ui.resources` inputs are supported through the 0.x series, with removal
+targeted for 1.0. Convert profiles before upgrading to 1.0. Existing sandboxes
+continue using their saved revision until their owner syncs.

@@ -8,10 +8,19 @@ const spec = {podTemplate:{spec:{containers:[{name:"host", image:"tools:v1"}]}}}
 const profile = {id:"engineering",title:"Engineering",revision:"sha256:abc",description:"Tools for engineers",definition:{agentSandbox:{spec}}};
 const data = {profile:{title:profile.title,agentSandbox:{spec}},profile_spec:spec,creation:{revision:profile.revision},desired:{apiVersion:"agents.x-k8s.io/v1beta1",kind:"Sandbox",metadata:{name:"workspace"},spec}};
 
-test("creation profile help has an accessible tooltip and cannot submit the form", () => {
+test("creation form explains profiles inline", () => {
   const html = readFileSync(new URL("../../portal/static/index.html", import.meta.url), "utf8");
-  assert.match(html, /<button id="profile-info"[^>]*type="button"[^>]*aria-describedby="profile-info-tooltip"/);
-  assert.match(html, /id="profile-info-tooltip"[^>]*role="tooltip">This sets the initial scripts and configuration for your sandbox\.<\/span>/);
+  assert.match(html,/Profiles are recommended and enforced configuration set by your admin/);
+  assert.doesNotMatch(html,/profile-info-tooltip/);
+});
+
+test("custom creation fields are collapsed after the integration panels", () => {
+  const html = readFileSync(new URL("../../portal/static/index.html", import.meta.url), "utf8");
+  const form = html.match(/<form id="create-form"[\s\S]*?<\/form>/)[0];
+  const options = form.match(/<details[^>]+id="create-options"[^>]*>\s*<summary>Other options<\/summary>/)[0];
+  assert.doesNotMatch(options, /\bopen\b/);
+  assert.ok(form.indexOf('id="create-integrations"') < form.indexOf(options));
+  assert.ok(form.indexOf(options) < form.indexOf('type="submit"'));
 });
 
 test("platform messages have a visible label, preview and dialog action", () => {
@@ -22,50 +31,41 @@ test("platform messages have a visible label, preview and dialog action", () => 
   assert.match(html, /class="board-expand">Read message /);
 });
 
-test("sandbox configuration shows one profile field, full configuration and a comparison action", () => {
-  const markup = sandboxConfiguration(data);
-  assert.match(markup, /configuration-profile-label">Profile/);
-  assert.match(markup, /<strong[^>]*>Engineering<\/strong>/);
-  assert.ok(markup.indexOf('class="configuration-actions"') < markup.indexOf('class="configuration-profile"'));
-  assert.ok(markup.indexOf('data-compare-profile') < markup.indexOf('class="configuration-heading"'));
-  assert.match(markup, /aria-describedby="configuration-profile-tooltip"/);
-  assert.match(markup, /id="configuration-profile-tooltip"[^>]*role="tooltip">A profile provides the initial tools, startup scripts and configuration/);
-  assert.match(markup, /Effective configuration/);
-  assert.match(markup, /apiVersion/);
-  assert.match(markup, /metadata/);
-  assert.match(markup, /data-compare-profile aria-expanded="false"/);
-  assert.match(markup, /data-profile-comparison hidden/);
-  assert.doesNotMatch(markup, /<summary>|Legacy|\blegacy\b|>creation<|>desired<|>observed</);
+test("configuration shows identity, a collapsible tree and an optional latest-profile comparison", () => {
+  const html=sandboxConfiguration({...data,profile_changes:{latest:{},updated:true,overrides:{}}},{title:"Dev <host>",state:"Running"});
+  assert.match(html,/Dev &lt;host&gt;/);
+  assert.match(html,/More details/);
+  assert.match(html,/data-compact checked/);
+  assert.match(html,/data-compare-profile/);
+  assert.match(html,/data-adopt-profile disabled/);
+  assert.match(html,/Please turn off microVM to sync/);
+  assert.match(html,/Current sandbox configuration/);
+  assert.doesNotMatch(html,/Other options|data-edit-panels|configuration-profile-tooltip/);
 });
 
-test("sandboxes without a recorded profile still show their configuration", () => {
-  const markup = sandboxConfiguration({...data, profile:null, creation:null});
-  assert.match(markup, /Not assigned/);
-  assert.match(markup, /disabled title="No profile was recorded/);
-  assert.match(markup, /apiVersion/);
-  assert.doesNotMatch(markup, /Legacy|\blegacy\b/);
+test("reading configuration keeps editor fields in the section picker", () => {
+  const panel = sandboxConfiguration({...data, profile_changes:{
+    fields: {"/terminal/command": {schema: {title: "Terminal command"}, inherited: ["bash"]}},
+    overrides: {"/terminal/command": ["sh"]},
+  }}, {state: "Suspended"});
+  assert.match(panel, /1 override/);
+  assert.doesNotMatch(panel, /Terminal command|Other options/i);
+  const template = readFileSync(new URL("../../portal/static/index.html", import.meta.url), "utf8");
+  assert.match(template, /class="select-field" id="configuration-picker"[^>]*><select aria-label="Edit configuration"/);
 });
 
-test("configuration includes the details removed from the card footer", () => {
-  const markup=sandboxConfiguration(data,{id:"bright-otter",title:'Tools <script>bad()</script>',owner:"engineer@example.com",namespace_owner:"owner@example.com",namespace:"sandbox-bright-otter",namespace_strategy:"perSandbox",created_at:"2026-10-01T12:00:00Z",updated_at:"2026-11-04T14:00:00Z",profile:{id:"engineering",revision:"sha256:abc"},allocation:{cpu_request_millicores:500,memory_request_mib:512,workspace_gib:32}});
-  assert.match(markup,/configuration-metadata/);
-  assert.match(markup,/datetime="2026-10-01T12:00:00.000Z"/);
-  assert.match(markup,/datetime="2026-11-04T14:00:00.000Z"/);
-  for(const value of ["bright-otter","engineer@example.com","sandbox-bright-otter","owner@example.com","0.5 cores","0.5 GiB memory","Storage requested","32 GiB","sha256:abc"]) assert.ok(markup.includes(value));
-  assert.match(markup,/Tools &lt;script&gt;bad\(\)&lt;\/script&gt;/);
-  assert.doesNotMatch(markup,/<script>/);
+test("sandboxes without profiles retain their native configuration",()=>{
+  const html=sandboxConfiguration({...data,profile:null,creation:null});
+  assert.match(html,/apiVersion/);
+  assert.match(html,/data-compare-profile disabled/);
+  assert.doesNotMatch(html,/data-adopt-profile/);
 });
 
-test("configuration offers refresh to everyone and sync only when authorized and supported", () => {
-  const readonly = sandboxConfiguration(data);
-  assert.match(readonly, /data-refresh-configuration><svg[^>]*aria-hidden="true"/);
-  assert.match(readonly, /<span>Refresh status<\/span>/);
-  assert.doesNotMatch(readonly, /data-sync-configuration/);
-  const managed = sandboxConfiguration({...data,can_sync:true});
-  assert.match(managed, /class="configuration-sync warning"/);
-  assert.match(managed, /data-sync-configuration[^>]*><svg[^>]*aria-hidden="true"/);
-  assert.match(managed, /<span>Sync configuration<\/span>/);
-  assert.doesNotMatch(managed, /configuration-sync-confirmation|data-apply-sync|data-cancel-sync/);
+test("profile adoption is distinct from native drift repair",()=>{
+  const html=sandboxConfiguration({...data,profile_changes:{updated:true,latest:{},overrides:{}},configuration_drift:true,can_sync:true,can_edit_profile:true},{state:"Suspended"});
+  assert.match(html,/data-adopt-profile >/);
+  assert.match(html,/data-confirm-adopt hidden/);
+  assert.match(html,/data-sync-configuration/);
 });
 
 test("metadata drift is visible even when the native spec is unchanged", () => {
@@ -107,7 +107,7 @@ test("selected profile details include only its description, metadata and JSON",
 test("profile details explicitly identify resource controls and lifecycle restrictions", () => {
   const markup = profileDetails({...profile, definition:{...profile.definition, ui:{resources:{default:{storage:"1Gi"}}}}});
   assert.match(markup, /Editable resources/);
-  assert.match(markup, /ui.resources/);
+  assert.match(markup, /admin.resources/);
   assert.match(markup, /Disk: at creation only/);
   assert.match(markup, /API validates profile bounds/);
 });

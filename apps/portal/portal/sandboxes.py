@@ -30,7 +30,10 @@ from .integrations.errors import CreationRejected
 from .inventory import Sandbox
 from .namespace_access import NamespaceAccess
 from .namespaces import namespace_config
+from .integrations import profile_backend
+from . import profile_fields
 from .profiles import MAX_SNAPSHOT_BYTES, Profile, Profiles, applied, encoded, helper
+from .resources import Allocation
 from .storage import Conflict, PendingOperation, SandboxIntent, StorageError, open_store
 from .storage.database import DatabaseSettings
 
@@ -291,6 +294,14 @@ class Store:
         ]
         snapshot = applied(sandbox)
         profile = Profile.model_validate(snapshot["definition"]) if snapshot else None
+        latest = self.profiles.items.get(snapshot["id"]) if snapshot else None
+        row["profile_update"] = bool(latest and latest.revision != snapshot["revision"])
+        row["control_panels"] = [
+            panel
+            for panel in row["control_panels"]
+            if panel["id"] != "exposedPorts" or self.port_policy_enabled()
+        ]
+        row["profile_options"] = bool(profile and profile.admin and profile.admin.custom_editable_fields)
         row["resource_bounds"] = self.profiles.bounds(profile)
         if sandbox.reference is None:
             try:
@@ -313,10 +324,156 @@ class Store:
     def status_views(self, sandboxes):
         return list(self.observers.map(self.status_view, sandboxes))
 
+    def port_policy_enabled(self):
+        from .integrations.exposed_ports.profile import policy
+
+        return policy(self).enabled
+
+    def _profile_sync_plan(self, sandbox):
+        snapshot = applied(sandbox)
+        if not snapshot:
+            return {}, {}
+        base = Profile.model_validate(snapshot["definition"])
+        latest = self.profiles.items.get(snapshot["id"])
+        values = snapshot.get("overrides", {})
+        fields = profile_fields.descriptors(base)
+        effective = profile_fields.resolve_fields(base, values) if values else base
+        current = profile_fields.profile_document(effective)
+        latest_fields = profile_fields.descriptors(latest) if latest else {}
+        backend = profile_backend(base)
+        excluded = (
+            fields.keys()
+            | latest_fields.keys()
+            | {
+                f"/integrations/{backend.key}/spec{pointer}"
+                for pointer in getattr(backend.profile, "allocation_pointers", ())
+            }
+        )
+        result = {
+            "fields": fields,
+            "overrides": values,
+            "current": profile_fields.comparison_document(current, excluded),
+            "latest": None,
+            "latest_revision": latest.revision if latest else None,
+            "updated": bool(latest and latest.revision != snapshot["revision"]),
+            "blocked": None,
+        }
+        if sandbox.allocation and base.admin and base.admin.resources:
+            defaults = base.admin.resources.default.allocation().model_dump()
+            result["resource_override_count"] = sum(
+                value != defaults[field] for field, value in sandbox.allocation.items()
+            )
+        if not latest:
+            return result, values
+        if not result["updated"]:
+            result["latest"] = result["current"]
+            return result, values
+        result["policy_changed"] = profile_fields.sync_policy(
+            base
+        ) != profile_fields.sync_policy(latest)
+        try:
+            provider = backend.key
+            if provider != profile_backend(latest).key:
+                raise ValueError("Changing sandbox provider requires a new sandbox")
+            retained = profile_fields.sync_overrides(
+                current,
+                profile_fields.profile_document(latest),
+                fields,
+                latest_fields,
+                values,
+            )
+            candidate = profile_fields.resolve_fields(latest, retained)
+            size = self.profiles.validate_size(
+                candidate, Allocation.model_validate(sandbox.allocation)
+            )
+            # Compare both native workloads with the sandbox's actual allocation.
+            old_spec = self.profiles.render(effective, size)
+            new_spec = self.profiles.render(candidate, size)
+            after = profile_fields.profile_document(candidate)
+            current["integrations"][provider]["spec"] = old_spec
+            after["integrations"][provider]["spec"] = new_spec
+            result["current"] = profile_fields.comparison_document(current, excluded)
+            result["latest"] = profile_fields.comparison_document(after, excluded)
+            if old_spec != new_spec:
+                raise ValueError(
+                    "This profile changes the native workload. Create a sandbox with the new profile."
+                )
+        except (ValueError, HTTPException) as exc:
+            result["blocked"] = str(getattr(exc, "detail", exc))
+            return result, {}
+        return result, retained
+
+    def save_profile(self, sandbox, request, *, sync=False):
+        self.check_access(sandbox)
+        record = sandbox.record
+        if (
+            record.requested_mode != "suspended"
+            or record.operation
+            or not sandbox.reference
+        ):
+            raise HTTPException(409, "Please turn off microVM to edit or sync")
+        if request.uid != sandbox.uid or request.revision != record.revision:
+            raise HTTPException(409, "Sandbox changed; refresh the configuration")
+        verify = getattr(self._backend(record), "require_stopped", None)
+        if not verify:
+            raise HTTPException(
+                409, "The provider cannot confirm that this sandbox is stopped"
+            )
+        verify(sandbox.reference)
+        snapshot = deepcopy(applied(sandbox))
+        if not snapshot:
+            raise HTTPException(409, "This sandbox has no applied profile")
+        base = Profile.model_validate(snapshot["definition"])
+        if sync:
+            if request.overrides:
+                raise HTTPException(
+                    422, "Save profile options separately before syncing"
+                )
+            changes, retained = self._profile_sync_plan(sandbox)
+            if (
+                not changes["updated"]
+                or changes["latest_revision"] != request.profile_revision
+                or changes["blocked"]
+            ):
+                raise HTTPException(
+                    409, changes["blocked"] or "Profile changed; review again"
+                )
+            latest = self.profiles.get(snapshot["id"], request.profile_revision)
+            snapshot.setdefault("creation_revision", snapshot["revision"])
+            snapshot.update(
+                definition=latest.snapshot_definition(), revision=latest.revision, overrides=retained
+            )
+        else:
+            fields = profile_fields.descriptors(base)
+            values = dict(snapshot.get("overrides", {}))
+            if request.profile_revision != snapshot["revision"]:
+                raise HTTPException(409, "Applied profile changed")
+            for path, value in request.overrides.items():
+                if fields.get(path, {}).get("phase") != "suspended":
+                    raise HTTPException(
+                        422, "Field cannot be edited on an existing sandbox"
+                    )
+                if value is None:
+                    values.pop(path, None)
+                else:
+                    values[path] = value
+            try:
+                profile_fields.resolve_fields(base, values)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
+            snapshot["overrides"] = values
+        if len(encoded(snapshot).encode()) > MAX_SNAPSHOT_BYTES:
+            raise HTTPException(422, "Profile settings exceed the snapshot limit")
+        return self.metadata.save_profile_snapshot(
+            record.id, snapshot, expected_revision=request.revision
+        ).revision
+
     def configuration(self, sandbox):
         record = sandbox.record
         snapshot = applied(sandbox)
+        changes, _ = self._profile_sync_plan(sandbox)
         result = {
+            "profile_changes": changes,
             "creation": snapshot,
             "profile": snapshot["definition"] if snapshot else None,
             "namespace": sandbox.scope,
@@ -340,10 +497,16 @@ class Store:
             ),
         }
         try:
-            return self._backend(record).configuration(sandbox.reference, result)
+            result = self._backend(record).configuration(sandbox.reference, result)
         except (HTTPException, OSError):
-            pass
-        return {**result, "observation_error": sandbox.message}
+            result["observation_error"] = sandbox.message
+        if snapshot:
+            public = profile_fields.profile_document(
+                Profile.model_validate(snapshot["definition"])
+            )
+            result["profile"] = public
+            result["creation"] = {**snapshot, "definition": public}
+        return result
 
     def check_access(self, sandbox):
         sandbox.require_metadata()
@@ -427,7 +590,9 @@ class Store:
         namespace_strategy=None,
         namespace=None,
         integration_configuration=None,
+        profile_overrides=None,
     ):
+        profile_overrides = profile_overrides or {}
         integration_configuration = integration_configuration or {}
         reason = creation_blocked(owner, self.controls.read()[0])
         if reason:
@@ -438,6 +603,7 @@ class Store:
             snapshot = applied(existing) or {}
             if (
                 existing.title != title
+                or profile_overrides != snapshot.get("creation_overrides", {})
                 or integration_configuration
                 != snapshot.get("integration_configuration", {})
                 or (size is not None and size.model_dump() != snapshot["resources"])
@@ -449,7 +615,7 @@ class Store:
                 )
                 or (
                     profile_revision is not None
-                    and profile_revision != snapshot["revision"]
+                    and profile_revision != snapshot.get("creation_revision", snapshot["revision"])
                 )
             ):
                 raise HTTPException(
@@ -476,12 +642,20 @@ class Store:
                 owner, backend, namespace
             )
         placement = namespace_config(self.settings).select(namespace_strategy)
+        try:
+            effective = (
+                profile_fields.resolve_fields(profile, profile_overrides)
+                if profile_overrides
+                else profile
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
         draft = backend.prepare(
             owner,
             title,
             request_id,
             size,
-            profile,
+            effective,
             namespace_strategy=placement.strategy,
             namespace=namespace,
             namespace_owner=scope_owner if namespace is not None else None,
@@ -490,12 +664,17 @@ class Store:
         manifest = backend.manifest(draft.reference)
         manifest = prepare_creation(profile, manifest, integration_configuration)
         snapshot = deepcopy(draft.profile_snapshot)
+        if profile_overrides:
+            snapshot.update(
+                definition=profile.snapshot_definition(),
+                revision=profile.revision,
+                overrides=profile_overrides,
+                creation_overrides=profile_overrides,
+            )
         if integration_configuration:
             snapshot["integration_configuration"] = deepcopy(integration_configuration)
-            if len(encoded(snapshot).encode()) > MAX_SNAPSHOT_BYTES:
-                raise HTTPException(
-                    422, "Resolved creation settings exceed the 128 KiB snapshot limit"
-                )
+        if len(encoded(snapshot).encode()) > MAX_SNAPSHOT_BYTES:
+            raise HTTPException(422, "Resolved creation settings exceed the 128 KiB snapshot limit")
         if not self.namespace_access.allowed(
             owner,
             draft.provider,

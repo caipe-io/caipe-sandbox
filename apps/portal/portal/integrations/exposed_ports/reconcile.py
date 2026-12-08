@@ -53,7 +53,7 @@ def sync(routing, store, sandbox_id, slot):
 def reconcile(store, stopping):
     routing = kubernetes_ingress.KubernetesIngress()
     platform = profile.policy(store)
-    allowed_ports = platform.allowedPorts if platform.enabled else []
+    allowed_ports = (platform.allowedPorts or None) if platform.enabled else []
     after = None
     while not stopping():
         ids = store.metadata.exposed_port_ids(allowed_ports, after=after)

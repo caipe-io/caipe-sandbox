@@ -13,6 +13,7 @@ from pydantic import (
     model_validator,
 )
 
+from .integrations.exposed_ports.profile import ExposedPortsProfile
 from .resources import Allocation
 
 Quantity = Annotated[str, Field(min_length=1, max_length=64)] | StrictInt | StrictFloat
@@ -86,6 +87,8 @@ class ResourceControls(BaseModel):
         return size
 
 
-class ProfileUI(BaseModel):
+class ProfileAdmin(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     resources: ResourceControls | None = None
+    exposedPorts: ExposedPortsProfile | None = None
+    custom_editable_fields: dict[str, dict] = Field(default_factory=dict, max_length=32)

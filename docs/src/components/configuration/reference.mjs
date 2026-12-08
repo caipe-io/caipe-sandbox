@@ -77,12 +77,34 @@ export const groups = [
     "profile-resources",
     "profile",
     "Resource defaults & bounds",
-    /^ui\./,
+    /^admin\.resources/,
     "Profile administrator",
     ["portal", "kubernetes", "openshell"],
-    "The API checks profile bounds and platform resourcePolicy. Selected resources are written to native fields; ui.resources itself is not interpreted by Kubernetes.",
+    "The API checks profile bounds and platform resourcePolicy. Selected resources are written to native fields; admin.resources itself is not interpreted by Kubernetes.",
     "Engineers choose permitted sizes. Direct Agent Sandbox can resize CPU/memory only after complete suspension. OpenShell cannot resize an existing sandbox.",
     "Disk is creation-time for direct Agent Sandbox; OpenShell disk is fixed by gateway configuration.",
+  ),
+  group(
+    "profile-ports",
+    "profile",
+    "Exposed port policy",
+    /^admin\.exposedPorts/,
+    "Profile administrator",
+    ["portal", "kubernetes"],
+    "The portal enforces both platform and applied profile limits when exposing a port.",
+    "Owners choose a port and its sharing settings.",
+    "Omitted or empty allowedPorts permits all application ports within the platform policy.",
+  ),
+  group(
+    "profile-options",
+    "profile",
+    "Custom editable fields",
+    /^admin\.custom_editable_fields/,
+    "Profile administrator",
+    ["portal", "database"],
+    "The portal validates JSON Pointer ownership, the field schema and the provider lifecycle.",
+    "Owners see declared fields under Other options at creation and Edit other options on an existing sandbox. Supported fields can be edited while suspended.",
+    "The saved profile retains its definitions and explicit overrides until a compatible profile sync.",
   ),
   group(
     "platform-mcp",
@@ -371,13 +393,17 @@ const notes = {
   description: "Optional explanatory text shown with the profile definition.",
   integrations:
     "Provider map for exactly one of agentSandbox or openShell. Legacy profiles can declare the same provider block at the profile root. Use one layout per profile.",
-  "integrations.exposedPorts.allowedPorts": "Application ports offered by the saved sandbox profile. A port must also appear in settings.exposedPorts.allowedPorts.",
-  "settings.exposedPorts.enabled": "Enable HTTPS previews for opted-in profiles. Each port starts private and the owner chooses who can use it.",
+  "admin.custom_editable_fields": "JSON Pointer keys with JSON Schema definitions for owner-editable profile fields.",
+  "admin.exposedPorts.enabled": "Defaults to true. Disable previews for this profile.",
+  "admin.exposedPorts.allowedPorts": "Optional limits on owner-selected ports. Empty allows all platform-supported ports.",
+  "integrations.exposedPorts.enabled": "Use admin.exposedPorts.enabled in Helm values. The portal model also recognizes this path, but the legacy Helm block accepts only allowedPorts.",
+  "integrations.exposedPorts.allowedPorts": "Legacy input for admin.exposedPorts.allowedPorts. A nonempty platform allowlist also limits the available ports.",
+  "settings.exposedPorts.enabled": "Enable HTTPS previews for supported providers. Profiles can disable or narrow access. Each port starts private and the owner chooses who can use it.",
   "settings.exposedPorts.sessionSeconds": "Maximum authenticated browser session lifetime in seconds (60–86400, default 3600). The portal authorization can expire sooner. Sharing settings persist independently.",
-  "settings.exposedPorts.domain": "Dedicated preview DNS zone. Each sandbox uses an exact hostname under this zone.",
+  "settings.exposedPorts.domain": "Dedicated preview DNS zone. Each exposed port has its own hostname under this zone.",
   "settings.exposedPorts.ingress.className": "The installed Kubernetes IngressClass responsible for preview routes.",
   "settings.exposedPorts.ingress.tlsSecret": "Name of the operator-managed TLS Secret in the portal namespace.",
-  "settings.exposedPorts.allowedPorts": "Deployment-wide allowlist. Each profile can offer a subset.",
+  "settings.exposedPorts.allowedPorts": "Optional deployment port limit. Empty allows all application ports.",
   "integrations.agentSandbox.spec":
     "Native Agent Sandbox specification. Currently one workload container named host and one claim named home are required. Init containers are supported within the allocation; additional workload/sidecar containers are not. The portal injects protected Pod fields, resources and claim sizing.",
   "integrations.openShell.spec":
@@ -531,7 +557,7 @@ const notes = {
   "settings.openShell.clientSecret":
     "Name of the existing gateway mTLS Secret: ca.crt, tls.crt and tls.key are mounted read-only at /etc/portal-openshell.",
   "settings.openShell.storageGiB":
-    "Fixed disk size in gateway mode, matching gateway-native configuration. In persistentVolumeClaim mode this is only a fallback for profiles without ui.resources; it never resizes existing disks.",
+    "Fixed disk size in gateway mode, matching gateway-native configuration. In persistentVolumeClaim mode this is only a fallback for profiles without admin.resources; it never resizes existing disks.",
   "settings.openShell.storageMode":
     "gateway uses the native fixed-size workspace. persistentVolumeClaim lets the portal provision a profile-bounded PVC and attach it through OpenShell; enable native allowDriverConfig and resource admission. Existing disks retain their attachment.",
   "settings.openShell.namespaceLabel":
@@ -779,12 +805,15 @@ export function describe(entry, scope) {
     if (path.startsWith("record.profile_snapshot.")) {
       const snapshotNotes = {
         schemaVersion:
-          "Version of the portal's allocation snapshot shape. Current writes use version 1 for rolling-upgrade compatibility.",
+          "Version 1 stores the provider at the profile root. Version 2 stores it under integrations when the definition uses an integration option or a provider without a legacy layout.",
         id: "Applied catalog profile ID, not the portal's sandbox UUID.",
         revision:
           "Content hash of the applied profile definition. Equivalent legacy and nested catalog entries produce the same revision.",
         definition:
-          "Retained profile, including helpers and starting native spec. Current snapshots write the provider at the profile root so older portal replicas can read it.",
+          "Retained profile, including helpers and the starting native spec. The provider location depends on the snapshot schema version.",
+        overrides: "Current values retained for editable JSON Pointer paths. Sync also stores an earlier default here when preserving it across a default change.",
+        creation_overrides: "Editable values submitted with the original create request. Kept for idempotent retries after editing or syncing.",
+        creation_revision: "Original profile revision retained at the first adoption so a retry of the original create request still matches.",
         namespace: "Namespace chosen when this allocation was resolved.",
         namespaceStrategy:
           "perSandbox/perUser placement selected for this allocation.",
@@ -823,7 +852,7 @@ export function describe(entry, scope) {
   if (notes[path]) return notes[path];
   if (path.startsWith("mcp.identity."))
     return "Verified JWT email/group mapping and admission policy, using the same identity rules as browser OIDC. Match browser ownership identities; this does not grant access to another user's sandbox.";
-  if (scope === "profile" && path.startsWith("ui.resources.")) {
+  if (scope === "profile" && path.startsWith("admin.resources.")) {
     const [, , bound, kind, field] = path.split(".");
     return `${bound === "default" ? "Starting" : bound === "minimum" ? "Smallest permitted" : "Largest permitted"} ${kind === "storage" ? "persistent disk size" : `${kind === "requests" ? "reserved" : "limit for"} ${field}`} in Kubernetes quantities. ${kind === "storage" ? "OpenShell allows disk choices with persistentVolumeClaim storage mode; gateway mode requires the fixed storageGiB." : "Requests must not exceed limits; all sizes must fit the platform envelope."}`;
   }
@@ -838,6 +867,29 @@ export function describe(entry, scope) {
   if (path.startsWith("resources."))
     return "Native CPU/memory request or limit for the portal Pod and schema init container, not a sandbox allocation.";
   return undefined;
+}
+
+function profileSync(path) {
+  if (path.startsWith("admin.resources.default."))
+    return "A new default applies at creation. Sync keeps the sandbox’s current CPU, memory and disk. Both comparison modes omit the allocation.";
+  if (path.startsWith("admin.resources."))
+    return "Sync validates the current allocation against the new bounds. If it falls outside them, the portal blocks sync and keeps the applied revision.";
+  if (path === "admin.custom_editable_fields")
+    return "Both comparison modes omit editable fields. Sync preserves each current value, including an inherited default. A value that differs from the new default becomes an override. A conflicting lock or validation rule blocks sync.";
+  if (path === "terminal.command")
+    return "An administrator-managed terminal command can change on sync. If /terminal/command is declared editable, the sandbox keeps its current command and the comparison omits it.";
+  if (path.startsWith("helpers"))
+    return "Changes to helper definitions appear in the comparison. Confirming sync adopts the updated helper for this sandbox.";
+  if (path.includes(".exposedPorts."))
+    return "Confirming sync adopts the profile’s new port policy. Deployment limits still apply. Owners manage individual exposures and sharing separately.";
+  if (path === "integrations" || path.endsWith(".spec"))
+    return "Sync evaluates the workload with the existing allocation and retained editable values. Changing provider or requiring a different native workload blocks adoption.";
+  if (path === "id")
+    return "The portal looks up the latest revision by this ID. Renaming or removing the catalog entry leaves the saved sandbox on its applied profile.";
+  if (path === "envoyEgress")
+    return "A non-null value fails profile validation before it can enter the catalog.";
+  if (path === "title" || path === "description")
+    return "The comparison shows the catalog text change. Confirming sync adopts the new text in the applied profile.";
 }
 
 export function catalog(scope) {
@@ -863,7 +915,13 @@ export function catalog(scope) {
         readers: ["portal", "database", ...(executes ? ["guest"] : [])],
       };
     }
-    return { ...entry, scope, section, summary: describe(entry, scope) };
+    return {
+      ...entry,
+      scope,
+      section,
+      summary: describe(entry, scope),
+      ...(scope === "profile" ? { sync: profileSync(entry.path) } : {}),
+    };
   });
 }
 
@@ -871,7 +929,7 @@ export function searchEntries(scope, query = "") {
   const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
   const matching = catalog(scope).filter((entry) =>
     words.every((word) =>
-      `${entry.path} ${entry.legacyPath ?? ""} ${entry.summary} ${entry.section?.label}`
+      `${entry.path} ${entry.legacyPath ?? ""} ${entry.summary} ${entry.section?.label} ${entry.sync ? "profile sync " + entry.sync : ""}`
         .toLowerCase()
         .includes(word),
     ),

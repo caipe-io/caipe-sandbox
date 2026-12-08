@@ -15,6 +15,20 @@ def normalize_definition(value):
 
     if not isinstance(value, dict):
         return value
+    if "ui" in value:  # Deprecated input alias; remove in 1.0.
+        if "admin" in value:
+            raise ValueError("Declare only one of admin or ui")
+        value = {**value, "admin": value["ui"]}
+        del value["ui"]
+    admin = value.get("admin")
+    integrations = value.get("integrations")
+    if (
+        isinstance(admin, dict)
+        and isinstance(integrations, dict)
+        and "exposedPorts" in admin
+        and "exposedPorts" in integrations
+    ):
+        raise ValueError("Declare exposedPorts only once")
     options = {item.key for item in PROFILE_OPTIONS}
     if options.intersection(value):
         raise ValueError("Declare optional integration keys only under integrations")

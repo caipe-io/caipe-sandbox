@@ -109,6 +109,19 @@ protected["ui"]["resources"]["default"].update(
 protected["ui"]["resources"]["minimum"]["storage"] = "5Gi"
 protected["ui"]["resources"]["maximum"]["storage"] = "100Gi"
 protected["openShell"]["spec"]["environment"]["HOME"] = "/sandbox/home"
+for definition in (definitions[0], protected):
+    definition["admin"] = definition.pop("ui", {})
+    definition["admin"]["custom_editable_fields"] = {
+        "/terminal/command": {
+            "type": "array",
+            "items": {"type": "string"},
+            "title": "Terminal command",
+        }
+    }
+protected["openShell"]["spec"]["environment"]["LOG_LEVEL"] = "info"
+protected["admin"]["custom_editable_fields"][
+    "/integrations/openShell/spec/environment/LOG_LEVEL"
+] = {"type": "string", "enum": ["info", "debug", "warn"], "title": "Log level"}
 definitions.append(protected)
 
 settings = replace(
@@ -368,6 +381,14 @@ store.update_integration(
     OWNER,
     admin=True,
 )
+
+if os.environ.get("PORTAL_PREVIEW_PROFILE_UPDATE") == "1":
+    from portal.profiles import Profiles
+
+    definitions[0]["terminal"] = {"command": ["/bin/sh", "-l"]}
+    definitions[0]["helpers"][0]["title"] = "Sign in to Codex CLI"
+    settings = replace(settings, profiles=json.dumps(definitions))
+    store.profiles = Profiles(settings)
 
 app = create_app(settings, store, upstream, PreviewWorkspace())
 

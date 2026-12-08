@@ -461,6 +461,10 @@ class Integration:
             raise HTTPException(409, "Sandbox terminal is not ready")
         return pod
 
+    def require_stopped(self, cr):
+        if self.native(cr).status.phase != pb.SANDBOX_PHASE_STOPPED:
+            raise HTTPException(409, "Wait for OpenShell to stop the sandbox")
+
     def preview_target(self, sandbox):
         from .preview import target
 

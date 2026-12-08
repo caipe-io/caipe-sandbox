@@ -91,7 +91,45 @@ def convert_values(source: str) -> tuple[str, int]:
             if key.value in fields:
                 raise ValueError(f"{location} contains a duplicate field")
             fields[key.value] = (key, entry)
+        if "ui" in fields:
+            node = MappingNode(node.tag, [(ScalarNode(YAML_STRING, "admin"), entry) if key.value == "ui" else (key, entry) for key, entry in node.value], flow_style=node.flow_style)
         if "integrations" in definition:
+            ports = definition["integrations"].get("exposedPorts")
+            if ports is not None:
+                integrations = fields.get("integrations")
+                if not integrations or not isinstance(integrations[1], MappingNode):
+                    raise ValueError(
+                        f"{location}: expand merged integrations before conversion"
+                    )
+                items = integrations[1].value
+                entry = next((v for k, v in items if k.value == "exposedPorts"), None)
+                if entry is None:
+                    raise ValueError(
+                        f"{location}: expand merged exposedPorts before conversion"
+                    )
+                block = MappingNode(
+                    YAML_MAP, [(k, v) for k, v in items if k.value != "exposedPorts"]
+                )
+                new_fields = [
+                    (k, block if k.value == "integrations" else v)
+                    for k, v in node.value
+                ]
+                admin_node = next(
+                    (v for k, v in new_fields if k.value == "admin"), None
+                )
+                if admin_node is not None and not isinstance(admin_node, MappingNode):
+                    raise ValueError(f"{location}: admin must be a mapping")
+                admin_items = list(admin_node.value) if admin_node else []
+                admin_items.append((ScalarNode(YAML_STRING, "exposedPorts"), entry))
+                new_fields = [(k, v) for k, v in new_fields if k.value != "admin"]
+                new_fields.append(
+                    (
+                        ScalarNode(YAML_STRING, "admin"),
+                        MappingNode(YAML_MAP, admin_items),
+                    )
+                )
+                node = MappingNode(node.tag, new_fields, flow_style=node.flow_style)
+            converted += int("ui" in fields or ports is not None)
             profiles.append(node)
             continue
         if provider not in fields:

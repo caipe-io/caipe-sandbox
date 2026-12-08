@@ -64,9 +64,11 @@ def capability(platform, sandbox, actor):
         or not profile.supports_sandbox(sandbox.record)
     ):
         return {}
+    allowed = platform.ports(profile.options(sandbox.record))
     return {
         "exposed_ports": {
-            "allowed_ports": platform.ports(profile.options(sandbox.record)),
+            "allowed_ports": [] if isinstance(allowed, range) else allowed,
+            **({"any_port": True} if isinstance(allowed, range) else {}),
             "can_manage": actor.role in {"user", "admin"},
         }
     }
@@ -82,6 +84,7 @@ def port_panel(store, sandbox, actor):
 
 def summary(state):
     return {
+        **({"any_port": True} if state.get("any_port") else {}),
         "available_ports": [entry["port"] for entry in state["available"]],
         "exposures": [
             {
@@ -112,6 +115,8 @@ def set_port(store, sandbox, actor, port, *, enabled):
     entry = active or next(
         (entry for entry in state["available"] if entry["port"] == port), None
     )
+    if entry is None and enabled and state.get("any_port"):
+        entry = {"revision": "none"}
     if entry is None:
         raise HTTPException(422, "Port is outside the profile or platform policy")
     update = IntegrationUpdate(

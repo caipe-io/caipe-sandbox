@@ -31,15 +31,19 @@ API = CAIPE.base_path + "/api"
 
 
 @pytest.fixture
-def setup(monkeypatch):
+def setup(monkeypatch, request):
     profiles = json.loads(CAIPE.profiles)
     offered = next(p for p in profiles if p["id"] == CAIPE.default_profile)
     offered["integrations"] = {
         "agentSandbox": offered.pop("agentSandbox"),
         "exposedPorts": {"allowedPorts": [3000, 8080, 9999]},
     }
+    platform = PLATFORM.copy()
+    if getattr(request, "param", None) == "unrestricted":
+        del offered["integrations"]["exposedPorts"]
+        platform["allowedPorts"] = []
     settings = replace(
-        CAIPE, profiles=json.dumps(profiles), exposed_ports=json.dumps(PLATFORM)
+        CAIPE, profiles=json.dumps(profiles), exposed_ports=json.dumps(platform)
     )
     store, kube = store_for(settings)
     sandbox = store.create(OWNER)
@@ -101,6 +105,25 @@ def edit(browser, path, port, *, revision=None, action="add", sharing=None):
                 **({"sharing": sharing} if sharing is not None else {}),
             },
         },
+    )
+
+
+@pytest.mark.parametrize("setup", ["unrestricted"], indirect=True)
+def test_unrestricted_ports_are_private_and_can_be_reopened(setup):
+    browser, _, _, _, sandbox = setup
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
+    panel = browser.get(path, headers=headers()).json()
+    assert panel["any_port"] and panel["available"] == []
+    assert edit(browser, path, 5173).status_code == 200
+    assert edit(browser, path, 8080).status_code == 200
+    assert edit(browser, path, 5173, action="remove").status_code == 200
+    panel = browser.get(path, headers=headers()).json()
+    assert [entry["port"] for entry in panel["exposures"]] == [8080]
+    assert panel["available"][0]["revision"] != "none"
+    assert edit(browser, path, 5173).status_code == 200
+    assert all(
+        entry["sharing"]["mode"] == "private"
+        for entry in browser.get(path, headers=headers()).json()["exposures"]
     )
 
 
@@ -258,7 +281,7 @@ def test_platform_policy_and_workload_eligibility():
             },
         )
     )
-    assert not panel.supports_sandbox(
+    assert panel.supports_sandbox(
         SimpleNamespace(
             provider="agentSandbox",
             profile_snapshot={"definition": {"agentSandbox": {}}},

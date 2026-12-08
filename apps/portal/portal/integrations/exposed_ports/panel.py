@@ -44,13 +44,15 @@ def read(backend, native, record):
         if eligible
         else {}
     )
+    unrestricted = isinstance(allowed, range)
     return {
+        "any_port": unrestricted,
         "available": [
             {
                 "port": port,
                 "revision": entries.get(str(port), {}).get("revision", "none"),
             }
-            for port in allowed
+            for port in (sorted(map(int, entries)) if unrestricted else allowed)
             if str(port) not in active
         ],
         "exposures": [
@@ -128,7 +130,7 @@ def badges(store, sandboxes, actor):
     eligible = {
         str(s.record.id): (s.owner, platform.ports(options(s.record)))
         for s in sandboxes
-        if options(s.record)
+        if supports_sandbox(s.record)
     }
     result = {}
     if eligible:

@@ -54,17 +54,29 @@ def check_gateway(stub):
         raise TimeoutError("OpenShell workload did not become ready")
 
     for port in (3000, 8080):
-        with forward(stub, WORKSPACE, NAME, port) as sock:
-            sock.settimeout(8)
-            conn = http.client.HTTPConnection("localhost", port)
-            conn.auto_open = False
-            conn.sock = sock
-            conn.request("GET", "/")
-            response = conn.getresponse()
-            body = response.read()
-            assert response.status == 200 and b"Directory listing" in body
-            assert (b'href="bin/"' in body) == (port == 3000)
-            print(f"Verified the distinct application on port {port}", flush=True)
+        status, body = wait_for_http(stub, port)
+        assert status == 200 and b"Directory listing" in body
+        assert (b'href="bin/"' in body) == (port == 3000)
+        print(f"Verified the distinct application on port {port}", flush=True)
+
+
+def wait_for_http(stub, port):
+    # The supervisor can become ready before the application starts listening.
+    deadline = time.monotonic() + 30
+    while True:
+        try:
+            with forward(stub, WORKSPACE, NAME, port) as sock:
+                sock.settimeout(8)
+                conn = http.client.HTTPConnection("localhost", port)
+                conn.auto_open = False
+                conn.sock = sock
+                conn.request("GET", "/")
+                with conn.getresponse() as response:
+                    return response.status, response.read()
+        except (ConnectionError, TimeoutError) as exc:
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Application on port {port} did not serve HTTP") from exc
+            time.sleep(1)
 
 
 if __name__ == "__main__":

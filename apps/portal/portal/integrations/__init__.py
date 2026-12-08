@@ -7,22 +7,50 @@ from . import agent_sandbox, exposed_ports, kata, kubernetes, omnigent, openshel
 PROVIDERS = (agent_sandbox, openshell)
 PROFILE_OPTIONS = (exposed_ports,)
 SCOPE_RECONCILERS = {"kubernetes": kubernetes.policy}
-UI_INTEGRATIONS = (openshell.policy, kubernetes.policy, exposed_ports.panel)
+UI_INTEGRATIONS = (kubernetes.policy, exposed_ports.panel)
+
+
+def registered_panels():
+    """Integrations may contribute panels under their own profile key."""
+    items = []
+    for owner in (*PROVIDERS, *PROFILE_OPTIONS):
+        for panel in getattr(owner, "panels", ()):
+            if panel.descriptor.get("profileKey") != owner.key:
+                raise ValueError(
+                    f"{owner.key} panel must declare its owning profileKey"
+                )
+            items.append(panel)
+    items.extend(UI_INTEGRATIONS)
+    ids = [panel.descriptor["id"] for panel in items]
+    if {"resources", "profile-options", "network-security"}.intersection(ids):
+        raise ValueError(
+            "Integration panel ID conflicts with a built-in configuration section"
+        )
+    if len(set(ids)) != len(ids):
+        raise ValueError("Integration panel IDs must be unique")
+    return items
 
 
 def profile_ui(profile):
     return {
         item.descriptor["id"]: item
-        for item in UI_INTEGRATIONS
-        if item.supports_profile(profile)
+        for item in registered_panels()
+        if (
+            not (key := item.descriptor.get("profileKey"))
+            or getattr(profile, key, None) is not None
+        )
+        and item.supports_profile(profile)
     }
 
 
 def sandbox_ui(record):
+    definition = (record.profile_snapshot or {}).get("definition", {})
+    keys = {record.provider, *definition.get("integrations", {})}
     return {
         item.descriptor["id"]: item
-        for item in UI_INTEGRATIONS
-        if item.supports_sandbox(record)
+        for item in registered_panels()
+        if (not (key := item.descriptor.get("profileKey")) or key in keys)
+        and item.supports_sandbox(record)
     }
 
 
@@ -90,7 +118,9 @@ class Integrations:
         from .kubernetes.inventory import Inventory
 
         self.catalog = Inventory(store, custom, core, namespaces)
-        self.items = {p.key: p.Integration(store, catalog=self.catalog) for p in PROVIDERS}
+        self.items = {
+            p.key: p.Integration(store, catalog=self.catalog) for p in PROVIDERS
+        }
         self.status_sources = (kata.Status(self.catalog), omnigent.Status())
 
     def status(self, sandbox, row):

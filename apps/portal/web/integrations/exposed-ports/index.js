@@ -24,10 +24,10 @@ function launchForm(page, grant) {
   form.submit();
 }
 
-export async function openPanel(dialog, request, row) {
-  const root = dialog.querySelector("[data-integration-content]");
+export async function openPanel(dialog, request, row, host=null) {
+  const root = host?.root || dialog.querySelector("[data-integration-content]");
   const close = dialog.querySelector("[data-integration-close]");
-  const session = Symbol();
+  const session = host ? dialog.panelSession : Symbol();
   dialog.panelSession = session;
   const current = () => dialog.open && dialog.panelSession === session;
   let state;
@@ -43,7 +43,7 @@ export async function openPanel(dialog, request, row) {
     </header>
     <div data-list aria-label="Exposed ports"></div>
     <form class="ports-form" hidden>
-      <label>Application port<span class="select-field"><select name="port" required></select></span></label>
+      <label>Application port<span class="select-field"><select name="port" required></select></span><input type="number" name="customPort" min="1" max="65535" step="1" placeholder="5173" hidden disabled></label>
       <div class="ports-actions"><button type="button" class="secondary" data-cancel>Cancel</button>
       <button type="submit">Expose port</button></div>
     </form>
@@ -52,14 +52,16 @@ export async function openPanel(dialog, request, row) {
   const list = root.querySelector("[data-list]");
   const form = root.querySelector("form");
   const select = form.elements.port;
+  const custom = form.elements.customPort;
+  const portControl = () => state.any_port ? custom : select;
   const add = root.querySelector("[data-add]");
   const refresh = root.querySelector("[data-refresh]");
   const feedback = root.querySelector("[role=status]");
   const report = message => { if (current()) feedback.textContent = message; };
-  close.onclick = () => dialog.close();
-  dialog.oncancel = null;
+  if (!host) close.onclick = () => dialog.close();
+  if (!host) dialog.oncancel = null;
   dialog.addEventListener("close", () => clearTimeout(timer), {once:true});
-  dialog.showModal();
+  if (!host) dialog.showModal();
 
   function rowFor(exposure) {
     const item = document.createElement("li");
@@ -119,7 +121,10 @@ export async function openPanel(dialog, request, row) {
 
   function display() {
     add.hidden = !state.can_edit;
-    add.disabled = !state.editable || !state.available.length || row.state !== "Running" || working;
+    add.disabled = !state.editable || (!state.any_port && !state.available.length) || row.state !== "Running" || working;
+    select.parentElement.hidden = select.disabled = !!state.any_port;
+    custom.hidden = custom.disabled = !state.any_port;
+    custom.required = !!state.any_port;
     const previous = select.value;
     select.replaceChildren(...state.available.map(({port}) => new Option(String(port), String(port))));
     if (state.available.some(({port}) => String(port) === previous)) select.value = previous;
@@ -171,22 +176,23 @@ export async function openPanel(dialog, request, row) {
         root.querySelectorAll("form button").forEach(button => { button.disabled = false; });
         await load();
         report(message);
-        if (!form.hidden) select.focus();
+        if (!form.hidden) portControl().focus();
         else if (!add.disabled) add.focus();
         else refresh.focus();
       }
     }
   }
 
-  add.onclick = () => { form.hidden = false; select.focus(); };
+  add.onclick = () => { form.hidden = false; portControl().focus(); };
   root.querySelector("[data-cancel]").onclick = () => { form.hidden = true; add.focus(); };
   refresh.onclick = () => load();
   form.onsubmit = event => {
     event.preventDefault();
-    const exposure = state.available.find(item => item.port === Number(select.value));
+    const port = Number(portControl().value);
+    const exposure = state.available.find(item => item.port === port) || (state.any_port && {port, revision:"none"});
     if (exposure) apply("add", exposure);
   };
   await load();
 }
 
-export default {id:"exposedPorts", openPanel};
+export default {id:"exposedPorts", openPanel, mountPanel:(ctx,request)=>openPanel(ctx.dialog,request,ctx.row,ctx)};

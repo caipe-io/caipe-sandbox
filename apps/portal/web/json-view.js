@@ -34,14 +34,29 @@ export async function copyJson(button) {
   setTimeout(() => { button.textContent = "Copy JSON"; }, 2000);
 }
 
-export function jsonDiffBlock(before, after, {beforeLabel = "Profile", afterLabel = "Effective configuration"} = {}) {
+export function jsonDiffBlock(before, after, {beforeLabel = "Profile", afterLabel = "Effective configuration", compact = false, emptyMessage = "No differences."} = {}) {
   const changes = diffJson(before, after, {timeout: 500, maxEditLength: 5000});
-  if (!changes) return '<p class="hint">This comparison is too large to display here. Use Show full JSON to inspect the effective configuration.</p>';
-  if (!changes.some(change => change.added || change.removed)) return '<p class="hint">No differences.</p>';
+  if (!changes) return '<p class="hint">This comparison is too large to display here. Turn off Compare with profile to inspect the current configuration.</p>';
+  if (!changes.some(change => change.added || change.removed)) return `<p class="hint">${escapeHtml(emptyMessage)}</p>`;
   const lines = changes.flatMap(change => {
+    if(compact && !change.added && !change.removed) return [];
     const kind = change.added ? "added" : change.removed ? "removed" : "unchanged";
     const prefix = change.added ? "+" : change.removed ? "−" : " ";
     return change.value.replace(/\n$/, "").split("\n").map(line => `<span class="json-diff-line json-diff-${kind}"><span class="json-diff-prefix">${prefix}</span>${highlightJsonSource(line)}</span>`);
   }).join("");
   return `<div class="json-view"><div class="json-view-header json-diff-legend"><span>JSON comparison</span><span><b class="diff-removed-label">− ${escapeHtml(beforeLabel)}</b><b class="diff-added-label">+ ${escapeHtml(afterLabel)}</b></span></div><pre class="json-code json-diff" tabindex="0" aria-label="Changes from ${escapeHtml(beforeLabel)} to ${escapeHtml(afterLabel)}"><code>${lines}</code></pre></div>`;
+}
+
+export function jsonTree(value) {
+  function branch(key, item, depth) {
+    const label =
+      key === null ? "" : highlightJsonSource(JSON.stringify(key) + ": ");
+    if (!item || typeof item !== "object")
+      return `<div>${label}${highlightJson(item)}</div>`;
+    const entries = Object.entries(item),
+      array = Array.isArray(item);
+    const summary = array ? `[${entries.length}]` : `{${entries.length}}`;
+    return `<details ${depth === 0 ? "open" : ""}><summary>${label}${summary}</summary>${entries.map(([k, v]) => branch(array ? null : k, v, depth + 1)).join("")}</details>`;
+  }
+  return `<div class="json-view json-tree">${branch(null, value, 0)}</div>`;
 }

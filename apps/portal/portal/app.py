@@ -44,6 +44,7 @@ from .execution import connect as connect_execution
 from .integrations import creation_ui, profile_backend, registered
 from .integrations.panels import IntegrationUpdate, SyncConfiguration
 from .namespaces import namespace_config
+from . import profile_fields
 from .profiles import Helper, Identifier, Profiles, applied
 from .profiles import helper as applied_helper
 from .resources import Allocation, policy
@@ -61,6 +62,11 @@ AUTH_RECHECK_SECONDS = 30
 TERMINAL_CONNECT_SECONDS = 10
 
 
+class ProfileChange(SyncConfiguration):
+    profile_revision: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
+    overrides: dict[str, JsonValue] = Field(default_factory=dict, max_length=32)
+
+
 class CreateSandbox(BaseModel):
     model_config = ConfigDict(extra="forbid")
     profile: Identifier | None = None
@@ -70,6 +76,7 @@ class CreateSandbox(BaseModel):
     resources: Allocation | None = None
     namespace_strategy: Literal["perUser", "perSandbox"] | None = None
     namespace: str | None = Field(default=None, min_length=1, max_length=512)
+    profile_overrides: dict[str, JsonValue] = Field(default_factory=dict, max_length=32)
     integrations: dict[Identifier, dict[str, JsonValue]] = Field(
         default_factory=dict, max_length=16
     )
@@ -147,6 +154,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
         return {
             **profile.public(settings),
             "integrations": creation_ui(profile),
+            "custom_fields": profile_fields.descriptors(profile),
             "resources": profiles.size(profile).model_dump(),
             "resource_bounds": profiles.bounds(profile),
             "provider": profile_backend(profile).key,
@@ -879,6 +887,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
                 body.namespace_strategy,
                 body.namespace,
                 body.integrations,
+                body.profile_overrides,
             )
         )
 
@@ -906,7 +915,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
                 "profiles": [
                     {
                         **public_profile(p),
-                        "definition": p.snapshot_definition(),
+                        "definition": profile_fields.profile_document(p, include_admin=True),
                         "sandboxes": [
                             {
                                 "id": sandbox.name,
@@ -923,6 +932,20 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
             headers={"Cache-Control": "no-store"},
         )
 
+    async def change_profile(name, request, body, *, sync=False):
+        owner = await mutate(request)
+        sandbox = await asyncio.to_thread(app.state.store.get, name, owner)
+        revision = await asyncio.to_thread(app.state.store.save_profile, sandbox, body, sync=sync)
+        return {"revision": revision}
+
+    @app.put(prefix + "/api/sandboxes/{name}/profile-options")
+    async def save_profile_options(name: str, request: Request, body: ProfileChange):
+        return await change_profile(name, request, body)
+
+    @app.post(prefix + "/api/sandboxes/{name}/profile-sync")
+    async def sync_profile(name: str, request: Request, body: ProfileChange):
+        return await change_profile(name, request, body, sync=True)
+
     @app.get(prefix + "/api/sandboxes/{name}/configuration")
     async def sandbox_configuration(
         name: str, request: Request, owner: str | None = None
@@ -933,6 +956,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
             app.state.store.shared_get, name, actor, owner or actor
         )
         data = await asyncio.to_thread(app.state.store.configuration, sandbox)
+        data["can_edit_profile"] = actor == sandbox.owner and principal.role in {"user","admin"} and not sandbox.record.operation
         data["can_sync"] = (
             data["can_sync"]
             and actor == sandbox.owner
@@ -1317,15 +1341,13 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
             elif target.default_command and not snapshot:
                 command = list(target.default_command)
             else:
-                terminal = (
-                    snapshot["definition"].get("terminal", {}) if snapshot else {}
-                )
-                command = [
-                    "env",
-                    "TERM=xterm-256color",
-                    "COLORTERM=truecolor",
-                    *terminal.get("command", ["/bin/sh", "-i"]),
-                ]
+                default_shell = ["/bin/sh", "-i"]
+                if snapshot:
+                    terminal = snapshot["definition"].get("terminal", {})
+                    default_shell = snapshot.get("overrides", {}).get(
+                        "/terminal/command", terminal.get("command", default_shell)
+                    )
+                command = ["env", "TERM=xterm-256color", "COLORTERM=truecolor", *default_shell]
 
             def attach():
                 drain.require_accepting()

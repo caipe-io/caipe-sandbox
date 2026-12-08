@@ -349,7 +349,7 @@ class SQLMetadataStore:
         columns = attachments.c
         # A policy change can restore a desired port before its deferred check is due.
         restored = sa.and_(
-            columns.slot.in_([str(port) for port in allowed_ports]),
+            True if allowed_ports is None else columns.slot.in_([str(port) for port in allowed_ports]),
             columns.desired["enabled"].as_boolean().is_(True),
             sa.exists().where(
                 sandboxes.c.id == columns.sandbox_id, sandboxes.c.deleted_at.is_(None)
@@ -821,6 +821,13 @@ class SQLMetadataStore:
     def save_sandbox_control(self, sandbox_id, control, *, expected_revision):
         with self._transaction(write=True) as connection:
             self._revise(connection, sandbox_id, expected_revision, control=control)
+            return self._record(connection, sandbox_id)
+
+    def save_profile_snapshot(self, sandbox_id, snapshot, *, expected_revision):
+        with self._transaction(write=True) as connection:
+            self._revise(
+                connection, sandbox_id, expected_revision, profile_snapshot=snapshot
+            )
             return self._record(connection, sandbox_id)
 
     def save_mcp(self, sandbox_id, configuration, *, expected_revision):

@@ -75,7 +75,7 @@ test("unsupported features and environment-specific overrides remain explicit", 
     false,
   );
   assert.deepEqual(
-    profile.find((entry) => entry.path === "ui.resources.default.requests.cpu")
+    profile.find((entry) => entry.path === "admin.resources.default.requests.cpu")
       .type,
     ["string", "integer", "number"],
   );
@@ -121,4 +121,15 @@ test("the profile reference shows nested provider paths and compatible examples"
     assert.ok(!Object.hasOwn(example, provider));
     assert.ok(sources.examples.native[provider].small.spec);
   }
+});
+
+test("profile sync guidance covers every field and legacy resource searches", () => {
+  const profile = catalog("profile");
+  for (const field of profile) assert.ok(field.sync, field.path);
+  const [cpu] = searchEntries("profile", "ui.resources.default.limits.cpu");
+  assert.equal(cpu.path, "admin.resources.default.limits.cpu");
+  assert.match(cpu.sync, /omit the allocation/);
+  assert.match(profile.find(field => field.path === "helpers[].title").sync, /adopts/);
+  assert.match(profile.find(field => field.path === "admin.custom_editable_fields").sync, /inherited default/);
+  assert.ok(searchEntries("profile", "blocks sync").some(field => field.path === "admin.resources.maximum.storage"));
 });

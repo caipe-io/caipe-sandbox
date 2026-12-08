@@ -158,7 +158,7 @@ def test_saved_override_survives_lifecycle_refresh_and_profile_catalog_change():
     assert native.calls[-1][0] == "get"
     store.mode(sandbox.name, OWNER, "Suspended")
     store.mode(sandbox.name, OWNER, "Running")
-    store.profiles = Mock()
+    store.profiles.items.clear()
     assert (
         panel(store, sandbox)["saved_policy"]
         == result.record.manifest["spec"]["policy"]

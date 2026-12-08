@@ -1,7 +1,7 @@
 import { icon } from "./icons.js";
 import { attachRecipientPicker } from "./recipient-picker.js";
 
-export const namespaceSharingLabel = "Share sandbox (& namespace)";
+export const namespaceSharingLabel = "Share sandbox";
 
 export function openNamespaceSharing(sandbox, siblings, url, searchPeople, save) {
   const members = new Map(Object.entries(sandbox.sharing || {}));

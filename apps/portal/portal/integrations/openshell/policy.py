@@ -20,6 +20,7 @@ BASELINE_PATHS = {
 }
 descriptor = {
     "id": "openshell",
+    "profileKey": "openShell",
     "title": "OpenShell",
     "icon": "openshell",
     "category": "security",

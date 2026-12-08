@@ -251,9 +251,13 @@ def reference():
         {"path": "record.profile_snapshot." + key, "type": type(value).__name__}
         for key, value in snapshot.items()
     ]
-    generated.append(
-        {"path": "record.profile_snapshot.integration_configuration", "type": "object"}
-    )
+    for key, value_type in (
+        ("integration_configuration", "object"),
+        ("overrides", "object"),
+        ("creation_overrides", "object"),
+        ("creation_revision", "string"),
+    ):
+        generated.append({"path": f"record.profile_snapshot.{key}", "type": value_type, "required": False})
     generated += [
         {"path": path, "type": "observed", "required": False}
         for path in (
@@ -276,6 +280,8 @@ def reference():
     assert set(profile_models()) == set(integrations["properties"])
     assert {tuple(rule["required"]) for rule in integrations["oneOf"]} == {(k,) for k in providers}
     for entry in profile:
+        if entry["path"].startswith("admin.resources."):
+            entry["legacyPath"] = entry["path"].replace("admin.", "ui.", 1)
         key = entry["path"].split(".")[0]
         if key in integrations["properties"]:
             if key in LEGACY_PROVIDERS:
