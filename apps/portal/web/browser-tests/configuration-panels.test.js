@@ -51,7 +51,7 @@ test("custom values retain their types and drafts in both panel placements", asy
     const panels = [
       {
         id: "options",
-        title: "Profile options",
+        title: "Edit other options",
         icon: "settings",
         mount: ({ root }) => {
           const slot = document.createElement("div");

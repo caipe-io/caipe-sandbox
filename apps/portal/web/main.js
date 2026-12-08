@@ -453,7 +453,7 @@ function sandboxCard(s) {
   const powerText = cancel ? "Cancel creation" : retry ? (s.operation.kind === "create" ? "Retry creation" : "Retry action") : s.state === "Suspended" ? "Resume" : "Suspend";
   const powerContent = `<span class="power-label"><strong>${esc(retry && !running ? "Needs attention" : s.state)}</strong><small>${s.disabled ? "Access locked" : !s.can_manage ? "Owner only" : retry || ["Running","Suspended","Error"].includes(s.state) ? powerText : "Please wait"}</small></span>`;
   const stateButton = button(powerAction,`${s.state} — ${powerText}`,cancel ? "trash" : retry ? "refresh" : "power",!retry && (!!s.operation || !["Running","Suspended","Error"].includes(s.state) || (s.state !== "Suspended" && s.capabilities?.suspend === false)),"power-button " + stateClass,powerContent);
-  const overflow = `<details class="card-menu"><summary aria-label="Sandbox actions" title="Sandbox actions">Actions${icon("chevron")}</summary><div class="overflow-actions">${s.operation && s.can_manage && !cancel ? button("retry","Retry operation","refresh") : ""}${button("configuration","View/Sync Configuration","file",false,"secondary",`<span>View/Sync Configuration</span>${s.profile_update ? '<small class="badge">Profile update</small>' : ""}`)}${s.profile_options ? button("profile-options","Profile options","settings") : ""}${mcpAction(s,mcpConfiguration,currentRole === "admin" || (s.owner === currentUser && currentRole === "user"))}${integrationActions(s,`data-id="${esc(s.id)}"`)}${s.can_shell ? button("workspace","Startup & services","code",s.state!=="Running") : ""}${s.can_share ? button("sharing",namespaceSharingLabel,"share") : ""}${s.can_manage ? `${button("resources","Edit CPU / memory","settings",!a || s.state!=="Suspended" || !!s.operation || s.capabilities?.resize === false)}${button("delete",failedCreation(s) ? "Cancel creation" : "Delete sandbox","trash",s.state==="Deleting","secondary danger")}<small>${s.capabilities?.resize === false ? "Resources are set at creation" : "Suspend to edit resources"}</small>` : ""}</div></details>`;
+  const overflow = `<details class="card-menu"><summary aria-label="Sandbox actions" title="Sandbox actions">Actions${icon("chevron")}</summary><div class="overflow-actions">${s.operation && s.can_manage && !cancel ? button("retry","Retry operation","refresh") : ""}${button("configuration","View/Sync Configuration","file",false,"secondary",`<span>View/Sync Configuration</span>${s.profile_update ? '<small class="badge">Profile update</small>' : ""}`)}${s.profile_options ? button("profile-options","Edit other options","settings") : ""}${mcpAction(s,mcpConfiguration,currentRole === "admin" || (s.owner === currentUser && currentRole === "user"))}${integrationActions(s,`data-id="${esc(s.id)}"`)}${s.can_shell ? button("workspace","Startup & services","code",s.state!=="Running") : ""}${s.can_share ? button("sharing",namespaceSharingLabel,"share") : ""}${s.can_manage ? `${button("resources","Edit CPU / memory","settings",!a || s.state!=="Suspended" || !!s.operation || s.capabilities?.resize === false)}${button("delete",failedCreation(s) ? "Cancel creation" : "Delete sandbox","trash",s.state==="Deleting","secondary danger")}<small>${s.capabilities?.resize === false ? "Resources are set at creation" : "Suspend to edit resources"}</small>` : ""}</div></details>`;
 
   const note = s.admin_control?.notice;
   const helpers = cardHelpers(s);
@@ -1053,7 +1053,7 @@ function configurationPanels(row, id, namespace) {
   const panels = [
     {
       id: "profile-options",
-      title: "Profile options",
+      title: "Edit other options",
       icon: "settings",
       mount: async ({ root, current }) => {
         const data = await api(path + "/configuration" + query);
@@ -1078,7 +1078,7 @@ function configurationPanels(row, id, namespace) {
           !editable ||
           !Object.values(fields).some((field) => field.phase === "suspended");
         if (owner && row.state !== "Suspended")
-          status.textContent = "Turn off the microVM to edit profile options.";
+          status.textContent = "Turn off the microVM to change these options.";
         form.onsubmit = async (event) => {
           event.preventDefault();
           const delta = inputs.read();
@@ -1109,7 +1109,7 @@ function configurationPanels(row, id, namespace) {
     },
     {
       id: "resources",
-      title: "Resources",
+      title: "Edit Resources",
       icon: "cpu",
       mount: ({ root }) => {
         if (

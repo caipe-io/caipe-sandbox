@@ -21,7 +21,7 @@
 <dialog id="create-dialog" aria-labelledby="create-title"><div class="dialog-top"><div><span class="section-kicker">NEW ENVIRONMENT</span><h2 id="create-title">Create sandbox</h2></div><button id="cancel-create" type="button" class="icon-button close-button" aria-label="Close creation dialog"><span data-icon="close"></span></button></div>
 <form id="create-form" class="create-panel"><p class="dialog-description">A dedicated micro VM with its own tools, credentials, and persistent disk.</p><label for="sandbox-name">Sandbox name</label><input id="sandbox-name" name="title" placeholder="e.g. Frontend micro VM" maxlength="80" required>
 <label for="sandbox-profile">Profile</label><select id="sandbox-profile" required></select><p class="hint">Profiles are recommended and enforced configuration set by your admin</p><p id="profile-description" class="hint"></p>
-<section id="create-options" hidden><h3>Profile options</h3><div></div></section><label for="sandbox-namespace">Namespace</label><select id="sandbox-namespace" aria-describedby="namespace-description"></select><p id="namespace-description" class="hint"></p>
+<section id="create-options" hidden><h3>Other options</h3><div></div></section><label for="sandbox-namespace">Namespace</label><select id="sandbox-namespace" aria-describedby="namespace-description"></select><p id="namespace-description" class="hint"></p>
 <div class="size-grid">
 <label>CPU limit (cores)<input id="create-cpu-limit" type="number" step="0.001" required></label>
 <label>Memory limit (GiB)<input id="create-memory-limit" type="number" step="any" required></label>

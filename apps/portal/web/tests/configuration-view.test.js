@@ -31,7 +31,7 @@ test("configuration shows identity, a collapsible tree and an optional latest-pr
   assert.match(html,/data-adopt-profile disabled/);
   assert.match(html,/Please turn off microVM to sync/);
   assert.match(html,/Current sandbox configuration/);
-  assert.doesNotMatch(html,/Profile options|data-edit-panels|configuration-profile-tooltip/);
+  assert.doesNotMatch(html,/Other options|data-edit-panels|configuration-profile-tooltip/);
 });
 
 test("reading configuration keeps editor fields in the section picker", () => {
@@ -40,7 +40,7 @@ test("reading configuration keeps editor fields in the section picker", () => {
     overrides: {"/terminal/command": ["sh"]},
   }}, {state: "Suspended"});
   assert.match(panel, /1 override/);
-  assert.doesNotMatch(panel, /Terminal command|Profile options/);
+  assert.doesNotMatch(panel, /Terminal command|Other options/i);
   const template = readFileSync(new URL("../../portal/static/index.html", import.meta.url), "utf8");
   assert.match(template, /class="select-field" id="configuration-picker"[^>]*><select aria-label="Edit configuration"/);
 });

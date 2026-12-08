@@ -31,7 +31,7 @@ export function integrationRegistry(definitions) {
         result.push({
           placements,
           id: "network-security",
-          title: "Network & security",
+          title: "Edit Network & Security",
           icon: "shield",
           mount: (ctx) => this.openSecurity(ctx.dialog, requestFor, row, ctx),
         });

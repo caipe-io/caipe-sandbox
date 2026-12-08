@@ -103,7 +103,7 @@ export const groups = [
     "Profile administrator",
     ["portal", "database"],
     "The portal validates JSON Pointer ownership, the field schema and the provider lifecycle.",
-    "Owners see declared fields at creation and in Profile options. Supported fields can be edited while suspended.",
+    "Owners see declared fields under Other options at creation and Edit other options on an existing sandbox. Supported fields can be edited while suspended.",
     "The saved profile retains its definitions and explicit overrides until a compatible profile sync.",
   ),
   group(
