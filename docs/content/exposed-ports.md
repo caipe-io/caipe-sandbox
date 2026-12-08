@@ -10,7 +10,7 @@ preview session. Applications can listen on loopback.
 | Who | Where | Example |
 | --- | --- | --- |
 | Platform engineer | Helm `settings.exposedPorts` | Select the IngressClass, DNS zone and TLS Secret. Allow ports 3000, 8000 and 8080. |
-| Profile author | `profiles[].integrations.exposedPorts.allowedPorts` | Offer 3000 and 8080 on the web-app profile. Omit the integration from profiles that do not offer previews. |
+| Profile author | `profiles[].admin.exposedPorts.allowedPorts` | Offer 3000 and 8080 on the web-app profile. Set `enabled: false` to disable previews for a profile. |
 | Sandbox owner | **Actions → Exposed ports** | Add either or both offered ports, open each app, change its sharing settings, or remove it independently. |
 
 ## Configure a deployment and profile
@@ -33,7 +33,7 @@ settings:
     allowedPorts: [3000, 8000, 8080]
 ```
 
-Add the following option beside `agentSandbox` in the same profile.
+Supported profiles allow any application port by default when the platform enables previews. An omitted or empty `allowedPorts` list adds no restriction. To restrict one profile, configure its administrator policy.
 
 ```yaml
 profiles:
@@ -42,6 +42,7 @@ profiles:
     integrations:
       agentSandbox:
         spec: # supply the native workload spec here
+    admin:
       exposedPorts:
         allowedPorts: [3000, 8080]
 ```
@@ -49,11 +50,10 @@ profiles:
 The [complete example values file](https://github.com/caipe-io/caipe-sandbox/blob/main/apps/portal/examples/exposed-ports.values.yaml)
 includes the workload specification. Merge its profile into your catalog to
 retain existing entries. Helm passes the deployment settings through
-`PORTAL_EXPOSED_PORTS`. Updating the profile affects newly created VMs. Changing
+`PORTAL_EXPOSED_PORTS`. New VMs and VMs explicitly synced to that profile revision use its policy. Changing
 the platform allowlist applies to existing previews when the portal rolls out.
 
-For an OpenShell profile, put the same `exposedPorts` block beside
-`integrations.openShell`. Keep the profile's existing native spec, policy
+For an OpenShell profile, use the same `admin.exposedPorts` block. Keep the profile's existing native spec, policy
 and gateway settings. The port manager and allowlist work the same way.
 
 Owners who enable [MCP access](mcp.md#tools) can also ask their agent to list, expose or remove these ports.

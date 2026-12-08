@@ -141,7 +141,7 @@
       "maxItems": 16
     },
     {
-      "path": "ui.resources.default.requests.cpu",
+      "path": "admin.resources.default.requests.cpu",
       "type": [
         "string",
         "integer",
@@ -152,7 +152,7 @@
       "maxLength": 64
     },
     {
-      "path": "ui.resources.default.requests.memory",
+      "path": "admin.resources.default.requests.memory",
       "type": [
         "string",
         "integer",
@@ -163,7 +163,7 @@
       "maxLength": 64
     },
     {
-      "path": "ui.resources.default.limits.cpu",
+      "path": "admin.resources.default.limits.cpu",
       "type": [
         "string",
         "integer",
@@ -174,7 +174,7 @@
       "maxLength": 64
     },
     {
-      "path": "ui.resources.default.limits.memory",
+      "path": "admin.resources.default.limits.memory",
       "type": [
         "string",
         "integer",
@@ -185,7 +185,7 @@
       "maxLength": 64
     },
     {
-      "path": "ui.resources.default.storage",
+      "path": "admin.resources.default.storage",
       "type": [
         "string",
         "integer",
@@ -196,7 +196,7 @@
       "maxLength": 64
     },
     {
-      "path": "ui.resources.minimum.requests.cpu",
+      "path": "admin.resources.minimum.requests.cpu",
       "type": [
         "string",
         "integer",
@@ -207,7 +207,7 @@
       "maxLength": 64
     },
     {
-      "path": "ui.resources.minimum.requests.memory",
+      "path": "admin.resources.minimum.requests.memory",
       "type": [
         "string",
         "integer",
@@ -218,7 +218,7 @@
       "maxLength": 64
     },
     {
-      "path": "ui.resources.minimum.limits.cpu",
+      "path": "admin.resources.minimum.limits.cpu",
       "type": [
         "string",
         "integer",
@@ -229,7 +229,7 @@
       "maxLength": 64
     },
     {
-      "path": "ui.resources.minimum.limits.memory",
+      "path": "admin.resources.minimum.limits.memory",
       "type": [
         "string",
         "integer",
@@ -240,7 +240,7 @@
       "maxLength": 64
     },
     {
-      "path": "ui.resources.minimum.storage",
+      "path": "admin.resources.minimum.storage",
       "type": [
         "string",
         "integer",
@@ -251,7 +251,7 @@
       "maxLength": 64
     },
     {
-      "path": "ui.resources.maximum.requests.cpu",
+      "path": "admin.resources.maximum.requests.cpu",
       "type": [
         "string",
         "integer",
@@ -262,7 +262,7 @@
       "maxLength": 64
     },
     {
-      "path": "ui.resources.maximum.requests.memory",
+      "path": "admin.resources.maximum.requests.memory",
       "type": [
         "string",
         "integer",
@@ -273,7 +273,7 @@
       "maxLength": 64
     },
     {
-      "path": "ui.resources.maximum.limits.cpu",
+      "path": "admin.resources.maximum.limits.cpu",
       "type": [
         "string",
         "integer",
@@ -284,7 +284,7 @@
       "maxLength": 64
     },
     {
-      "path": "ui.resources.maximum.limits.memory",
+      "path": "admin.resources.maximum.limits.memory",
       "type": [
         "string",
         "integer",
@@ -295,7 +295,7 @@
       "maxLength": 64
     },
     {
-      "path": "ui.resources.maximum.storage",
+      "path": "admin.resources.maximum.storage",
       "type": [
         "string",
         "integer",
@@ -304,6 +304,23 @@
       "required": true,
       "minLength": 1,
       "maxLength": 64
+    },
+    {
+      "path": "admin.exposedPorts.enabled",
+      "type": "boolean",
+      "required": false,
+      "default": true
+    },
+    {
+      "path": "admin.exposedPorts.allowedPorts",
+      "type": "array",
+      "required": false,
+      "maxItems": 64
+    },
+    {
+      "path": "admin.custom_editable_fields",
+      "type": "object",
+      "required": false
     },
     {
       "path": "integrations.agentSandbox.spec",
@@ -318,10 +335,15 @@
       "legacyPath": "openShell.spec"
     },
     {
+      "path": "integrations.exposedPorts.enabled",
+      "type": "boolean",
+      "required": false,
+      "default": true
+    },
+    {
       "path": "integrations.exposedPorts.allowedPorts",
       "type": "array",
-      "required": true,
-      "minItems": 1,
+      "required": false,
       "maxItems": 64
     }
   ],
@@ -619,7 +641,7 @@
             ]
           },
           "helpers": [],
-          "ui": {
+          "admin": {
             "resources": {
               "default": {
                 "requests": {
@@ -832,10 +854,7 @@
     {
       "path": "settings.exposedPorts.allowedPorts",
       "type": "array",
-      "default": [
-        8080
-      ],
-      "minItems": 1,
+      "default": [],
       "maxItems": 64
     },
     {
@@ -2076,7 +2095,7 @@
         ]
       },
       "helpers": [],
-      "ui": {
+      "admin": {
         "resources": {
           "default": {
             "requests": {
@@ -2194,7 +2213,7 @@
           "-i"
         ]
       },
-      "ui": {
+      "admin": {
         "resources": {
           "default": {
             "requests": {

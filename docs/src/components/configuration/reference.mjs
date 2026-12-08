@@ -77,12 +77,34 @@ export const groups = [
     "profile-resources",
     "profile",
     "Resource defaults & bounds",
-    /^ui\./,
+    /^admin\.resources/,
     "Profile administrator",
     ["portal", "kubernetes", "openshell"],
-    "The API checks profile bounds and platform resourcePolicy. Selected resources are written to native fields; ui.resources itself is not interpreted by Kubernetes.",
+    "The API checks profile bounds and platform resourcePolicy. Selected resources are written to native fields; admin.resources itself is not interpreted by Kubernetes.",
     "Engineers choose permitted sizes. Direct Agent Sandbox can resize CPU/memory only after complete suspension. OpenShell cannot resize an existing sandbox.",
     "Disk is creation-time for direct Agent Sandbox; OpenShell disk is fixed by gateway configuration.",
+  ),
+  group(
+    "profile-ports",
+    "profile",
+    "Exposed port policy",
+    /^admin\.exposedPorts/,
+    "Profile administrator",
+    ["portal", "kubernetes"],
+    "The portal enforces both platform and applied profile limits when exposing a port.",
+    "Owners choose a port and its sharing settings.",
+    "Omitted or empty allowedPorts permits all application ports within the platform policy.",
+  ),
+  group(
+    "profile-options",
+    "profile",
+    "Custom editable fields",
+    /^admin\.custom_editable_fields/,
+    "Profile administrator",
+    ["portal", "database"],
+    "The portal validates JSON Pointer ownership, the field schema and the provider lifecycle.",
+    "Owners see declared fields at creation and in Profile options. Supported fields can be edited while suspended.",
+    "The saved profile retains its definitions and explicit overrides until a compatible profile sync.",
   ),
   group(
     "platform-mcp",
@@ -371,13 +393,17 @@ const notes = {
   description: "Optional explanatory text shown with the profile definition.",
   integrations:
     "Provider map for exactly one of agentSandbox or openShell. Legacy profiles can declare the same provider block at the profile root. Use one layout per profile.",
+  "admin.custom_editable_fields": "JSON Pointer keys with JSON Schema definitions for owner-editable profile fields.",
+  "admin.exposedPorts.enabled": "Defaults to true. Disable previews for this profile.",
+  "admin.exposedPorts.allowedPorts": "Optional limits on owner-selected ports. Empty allows all platform-supported ports.",
+  "integrations.exposedPorts.enabled": "Compatibility input for admin.exposedPorts.enabled.",
   "integrations.exposedPorts.allowedPorts": "Application ports offered by the saved sandbox profile. A port must also appear in settings.exposedPorts.allowedPorts.",
-  "settings.exposedPorts.enabled": "Enable HTTPS previews for opted-in profiles. Each port starts private and the owner chooses who can use it.",
+  "settings.exposedPorts.enabled": "Enable HTTPS previews for supported providers. Profiles can disable or narrow access. Each port starts private and the owner chooses who can use it.",
   "settings.exposedPorts.sessionSeconds": "Maximum authenticated browser session lifetime in seconds (60–86400, default 3600). The portal authorization can expire sooner. Sharing settings persist independently.",
   "settings.exposedPorts.domain": "Dedicated preview DNS zone. Each sandbox uses an exact hostname under this zone.",
   "settings.exposedPorts.ingress.className": "The installed Kubernetes IngressClass responsible for preview routes.",
   "settings.exposedPorts.ingress.tlsSecret": "Name of the operator-managed TLS Secret in the portal namespace.",
-  "settings.exposedPorts.allowedPorts": "Deployment-wide allowlist. Each profile can offer a subset.",
+  "settings.exposedPorts.allowedPorts": "Optional deployment port limit. Empty allows all application ports.",
   "integrations.agentSandbox.spec":
     "Native Agent Sandbox specification. Currently one workload container named host and one claim named home are required. Init containers are supported within the allocation; additional workload/sidecar containers are not. The portal injects protected Pod fields, resources and claim sizing.",
   "integrations.openShell.spec":
@@ -531,7 +557,7 @@ const notes = {
   "settings.openShell.clientSecret":
     "Name of the existing gateway mTLS Secret: ca.crt, tls.crt and tls.key are mounted read-only at /etc/portal-openshell.",
   "settings.openShell.storageGiB":
-    "Fixed disk size in gateway mode, matching gateway-native configuration. In persistentVolumeClaim mode this is only a fallback for profiles without ui.resources; it never resizes existing disks.",
+    "Fixed disk size in gateway mode, matching gateway-native configuration. In persistentVolumeClaim mode this is only a fallback for profiles without admin.resources; it never resizes existing disks.",
   "settings.openShell.storageMode":
     "gateway uses the native fixed-size workspace. persistentVolumeClaim lets the portal provision a profile-bounded PVC and attach it through OpenShell; enable native allowDriverConfig and resource admission. Existing disks retain their attachment.",
   "settings.openShell.namespaceLabel":
@@ -823,7 +849,7 @@ export function describe(entry, scope) {
   if (notes[path]) return notes[path];
   if (path.startsWith("mcp.identity."))
     return "Verified JWT email/group mapping and admission policy, using the same identity rules as browser OIDC. Match browser ownership identities; this does not grant access to another user's sandbox.";
-  if (scope === "profile" && path.startsWith("ui.resources.")) {
+  if (scope === "profile" && path.startsWith("admin.resources.")) {
     const [, , bound, kind, field] = path.split(".");
     return `${bound === "default" ? "Starting" : bound === "minimum" ? "Smallest permitted" : "Largest permitted"} ${kind === "storage" ? "persistent disk size" : `${kind === "requests" ? "reserved" : "limit for"} ${field}`} in Kubernetes quantities. ${kind === "storage" ? "OpenShell allows disk choices with persistentVolumeClaim storage mode; gateway mode requires the fixed storageGiB." : "Requests must not exceed limits; all sizes must fit the platform envelope."}`;
   }

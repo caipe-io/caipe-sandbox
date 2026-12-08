@@ -113,7 +113,7 @@ def render(profile, size, settings):
                 raise ValueError(
                     "Portal workload metadata keys are platform-controlled"
                 )
-    if profile.ui and profile.ui.resources:
+    if profile.admin and profile.admin.resources:
         supplied = containers[0].get("resources", {})
         if any(
             resource in supplied.get(kind, {})
@@ -121,14 +121,14 @@ def render(profile, size, settings):
             for resource in ("cpu", "memory")
         ):
             raise ValueError(
-                "Define editable CPU/memory defaults only in ui.resources.default"
+                "Define editable CPU/memory defaults only in admin.resources.default"
             )
         for entry in spec.get("volumeClaimTemplates", []):
             if "storage" in entry.get("spec", {}).get("resources", {}).get(
                 "requests", {}
             ):
                 raise ValueError(
-                    "Define editable storage defaults only in ui.resources.default"
+                    "Define editable storage defaults only in admin.resources.default"
                 )
     pod.setdefault("runtimeClassName", settings.runtime_class)
     runtime = pod["runtimeClassName"]

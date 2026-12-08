@@ -189,6 +189,11 @@ class Integration:
             )
         if size == current:
             return self._resize(manifest or cr, size)
+        self.require_stopped(cr)
+        return self._resize(manifest or cr, size)
+
+    @native_errors
+    def require_stopped(self, cr):
         if not suspended(cr):
             raise HTTPException(
                 409, "Suspend the sandbox completely before changing CPU or memory"
@@ -203,7 +208,6 @@ class Integration:
             raise HTTPException(
                 409, "Wait for the sandbox Pod to terminate before changing resources"
             )
-        return self._resize(manifest or cr, size)
 
     def _resize(self, cr, size):
         containers = deepcopy(cr["spec"]["podTemplate"]["spec"]["containers"])

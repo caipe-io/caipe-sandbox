@@ -16,3 +16,5 @@ export function openIntegrationPanel(id, ...args) {
 
 export const mountIntegrationCreation = (...args) => registry.mountCreation(...args);
 export const openSecurityPanel = (...args) => registry.openSecurity(...args);
+
+export const integrationPanels = (row, requestFor) => registry.panels(row, requestFor);

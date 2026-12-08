@@ -104,7 +104,7 @@ profiles:
     - /bin/sh
     - -i
   helpers: []
-  ui:
+  admin:
     resources:
       default:
         requests:
@@ -162,7 +162,7 @@ settings:
     ingress:
       className: ""
       tlsSecret: ""
-    allowedPorts: [8080]
+    allowedPorts: []
     sessionSeconds: 3600  # Upper bound for an authenticated preview browser session.
   # Up to three links in the top-right bar. Use [] to hide all links.
   headerLinks:

@@ -585,6 +585,8 @@ def test_catalog_and_retained_configuration_are_read_only_and_authorized():
         )
         admin_catalog = browser.get(BASE + "/admin/profiles", headers=HEADERS).json()
         assert admin_catalog["default"] == settings.default_profile
+        definition = admin_catalog["profiles"][0]["definition"]
+        assert "ui" not in definition and "integrations" in definition
         assert admin_catalog["profiles"][1]["definition"]["helpers"][0]["script"]
         path = BASE + f"/sandboxes/{cr['metadata']['name']}/configuration"
         configuration = browser.get(path, headers=HEADERS).json()
@@ -744,7 +746,7 @@ def test_ui_resource_controls_reject_duplicate_native_defaults(kind):
         spec["podTemplate"]["spec"]["containers"][0]["resources"] = {
             "requests": {kind: "500m" if kind == "cpu" else "1Gi"}
         }
-    with pytest.raises(ValueError, match="only in ui.resources.default"):
+    with pytest.raises(ValueError, match="only in admin.resources.default"):
         Profiles(replace(ui_profile_settings(), profiles=json.dumps(definitions)))
 
 

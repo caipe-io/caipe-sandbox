@@ -737,3 +737,13 @@ body.embedded main{padding-top:16px}
 .recipient-options[hidden] { display: none; }
 .recipient-options [role=option] { cursor: pointer; padding: 7px 9px; font-size: 13px; font-weight: normal; overflow-wrap: anywhere; }
 .recipient-options [role=option]:hover, .recipient-options [aria-selected=true] { border-radius: 4px; background: var(--inset); }
+
+.panel-selector, #profile-option-editor fieldset, #create-options fieldset { display:grid; gap:.45rem; margin-block:.65rem; min-width:0 }
+.panel-selector[hidden], #create-options[hidden] {display:none}
+.option-list-item {display:flex;align-items:center;gap:.5rem;margin-block:.25rem}
+.option-list-item input {min-width:0;flex:1}
+.configuration-identity {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.5rem}
+.configuration-identity dd {margin:0;overflow-wrap:anywhere}
+@media(max-width:600px){.configuration-identity {grid-template-columns:repeat(2,minmax(0,1fr))}}
+.json-tree {font-family:monospace;overflow-wrap:anywhere;padding:.6rem}
+.json-tree details>div,.json-tree details>details {margin-inline-start:.85rem}

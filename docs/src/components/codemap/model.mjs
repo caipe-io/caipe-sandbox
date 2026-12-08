@@ -11,6 +11,18 @@ export const modules = {
     path: "apps/portal/web/integrations/index.js",
     job: "Register bundled browser integrations for creation and existing-VM panels.",
   },
+  profileFields: {
+    path: "apps/portal/portal/profile_fields.py",
+    job: "Validate profile-owned JSON Pointer paths and owner inputs against the declared JSON Schema.",
+  },
+  configurationPanels: {
+    path: "apps/portal/web/configuration-panels.js",
+    job: "Mount each panel in the configuration editor or its standalone modal, retaining drafts until close.",
+  },
+  profileOptions: {
+    path: "apps/portal/web/profile-options.js",
+    job: "Render inherited values and typed overrides in creation and editing forms.",
+  },
   webIntegrationRegistry: {
     path: "apps/portal/web/integrations/registry.js",
     job: "Mount editors from API descriptors and dispatch VM actions and Network & security sections.",
@@ -308,6 +320,9 @@ export const components = [
       "ui",
       "webIntegrations",
       "webIntegrationRegistry",
+      "configurationPanels",
+      "profileOptions",
+      "profileFields",
       "portPanel",
       "integrationBadges",
       "socket",

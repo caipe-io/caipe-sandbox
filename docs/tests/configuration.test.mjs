@@ -75,7 +75,7 @@ test("unsupported features and environment-specific overrides remain explicit", 
     false,
   );
   assert.deepEqual(
-    profile.find((entry) => entry.path === "ui.resources.default.requests.cpu")
+    profile.find((entry) => entry.path === "admin.resources.default.requests.cpu")
       .type,
     ["string", "integer", "number"],
   );

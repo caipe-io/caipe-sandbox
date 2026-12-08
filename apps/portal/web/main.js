@@ -12,7 +12,7 @@ import { RestartNotifications } from "./restart-notifications.js";
 import { restartWarning } from "./restart-warning.js";
 import { terminalText, terminalFilename } from "./terminal-output.js";
 import { helperButton, cardHelperGroups } from "./helper-view.js";
-import { sandboxConfiguration, profileDetails } from "./configuration-view.js";
+import { paintConfiguration, sandboxConfiguration, profileDetails } from "./configuration-view.js";
 import { filterSandboxes, inventoryProfiles } from "./inventory-filter.js";
 import { resourceInputs } from "./resource-controls.js";
 import { integrationBadges, integrationTooltips } from "./integration-badges.js";
@@ -20,7 +20,9 @@ import { openWorkspace } from "./workspace-view.js";
 import { runtimeError, runtimeStatus, copyRuntimeError, failedCreation, deletionConfirmation } from "./error-view.js";
 import { cardLayout } from "./card-layout.js";
 import { namespaceOptions, namespaceLockBadge } from "./namespace-view.js";
-import { openIntegrationPanel, openSecurityPanel, mountIntegrationCreation, HostedNavigationGuard, createCAIPEQueryBridge } from "./integrations/index.js";
+import { mountProfileOptions } from "./profile-options.js";
+import { openPanels } from "./configuration-panels.js";
+import { integrationPanels, mountIntegrationCreation, HostedNavigationGuard, createCAIPEQueryBridge } from "./integrations/index.js";
 import { copyJson } from "./json-view.js";
 import { sandboxMetadata } from "./timestamps.js";
 import { createInventoryQueryNavigation } from "./query-navigation.js";
@@ -65,7 +67,7 @@ function renderNotificationToggle() {
 byId("restart-notifications").onclick = () => restartNotifications.toggle();
 renderNotificationToggle();
 let creationId = crypto.randomUUID();
-let creationIntegrations = null;
+let creationIntegrations = null, creationOptions = null;
 const busy = new Set();
 const sandboxRows = new Map();
 const toolStatuses = new Map(), toolChecks = new Set(), toolRefreshPending = new Set();
@@ -394,7 +396,7 @@ function helperButtons(row, definitions, attributes) {
   return definitions.map(h => helperButton(h, states, {attributes:attributes(h),disabled:!ready})).join("");
 }
 function integrationActions(row, attributes) {
-  const panels=row?.control_panels || [];
+  const panels=(row?.control_panels || []).filter(panel=>!panel.placements || panel.placements.includes("overflow"));
   return (panels.some(panel=>panel.category==="security") ? `<button class="secondary" type="button" data-action="network-security" ${attributes}>${icon("shield")}Network &amp; security</button>` : "")+
     panels.filter(panel=>panel.category!=="security").map(panel=>`<button class="secondary" type="button" data-action="integration-panel" data-panel="${esc(panel.id)}" ${attributes}>${icon(panel.icon)}${esc(panel.title)}</button>`).join("");
 }
@@ -451,7 +453,7 @@ function sandboxCard(s) {
   const powerText = cancel ? "Cancel creation" : retry ? (s.operation.kind === "create" ? "Retry creation" : "Retry action") : s.state === "Suspended" ? "Resume" : "Suspend";
   const powerContent = `<span class="power-label"><strong>${esc(retry && !running ? "Needs attention" : s.state)}</strong><small>${s.disabled ? "Access locked" : !s.can_manage ? "Owner only" : retry || ["Running","Suspended","Error"].includes(s.state) ? powerText : "Please wait"}</small></span>`;
   const stateButton = button(powerAction,`${s.state} — ${powerText}`,cancel ? "trash" : retry ? "refresh" : "power",!retry && (!!s.operation || !["Running","Suspended","Error"].includes(s.state) || (s.state !== "Suspended" && s.capabilities?.suspend === false)),"power-button " + stateClass,powerContent);
-  const overflow = `<details class="card-menu"><summary aria-label="Sandbox actions" title="Sandbox actions">Actions${icon("chevron")}</summary><div class="overflow-actions">${s.operation && s.can_manage && !cancel ? button("retry","Retry operation","refresh") : ""}${button("configuration","View/Sync Configuration","file")}${mcpAction(s,mcpConfiguration,currentRole === "admin" || (s.owner === currentUser && currentRole === "user"))}${integrationActions(s,`data-id="${esc(s.id)}"`)}${s.can_shell ? button("workspace","Startup & services","code",s.state!=="Running") : ""}${s.can_share ? button("sharing",namespaceSharingLabel,"share") : ""}${s.can_manage ? `${button("resources","Edit CPU / memory","settings",!a || s.state!=="Suspended" || !!s.operation || s.capabilities?.resize === false)}${button("delete",failedCreation(s) ? "Cancel creation" : "Delete sandbox","trash",s.state==="Deleting","secondary danger")}<small>${s.capabilities?.resize === false ? "Resources are set at creation" : "Suspend to edit resources"}</small>` : ""}</div></details>`;
+  const overflow = `<details class="card-menu"><summary aria-label="Sandbox actions" title="Sandbox actions">Actions${icon("chevron")}</summary><div class="overflow-actions">${s.operation && s.can_manage && !cancel ? button("retry","Retry operation","refresh") : ""}${button("configuration","View/Sync Configuration","file",false,"secondary",`<span>View/Sync Configuration</span>${s.profile_update ? '<small class="badge">Profile update</small>' : ""}`)}${s.profile_options ? button("profile-options","Profile options","settings") : ""}${mcpAction(s,mcpConfiguration,currentRole === "admin" || (s.owner === currentUser && currentRole === "user"))}${integrationActions(s,`data-id="${esc(s.id)}"`)}${s.can_shell ? button("workspace","Startup & services","code",s.state!=="Running") : ""}${s.can_share ? button("sharing",namespaceSharingLabel,"share") : ""}${s.can_manage ? `${button("resources","Edit CPU / memory","settings",!a || s.state!=="Suspended" || !!s.operation || s.capabilities?.resize === false)}${button("delete",failedCreation(s) ? "Cancel creation" : "Delete sandbox","trash",s.state==="Deleting","secondary danger")}<small>${s.capabilities?.resize === false ? "Resources are set at creation" : "Suspend to edit resources"}</small>` : ""}</div></details>`;
 
   const note = s.admin_control?.notice;
   const helpers = cardHelpers(s);
@@ -733,13 +735,12 @@ async function refresh() {
 function updateProfileDescription() {
   const profile = profiles.find(p => p.id === byId("sandbox-profile").value);
   byId("profile-description").textContent = profile?.description || "";
+  const options=byId("create-options");
+  options.hidden=!Object.keys(profile?.custom_fields || {}).length;
+  creationOptions=mountProfileOptions(options.querySelector("div"),profile?.custom_fields,{}, {create:true});
   creationIntegrations?.dispose();
   creationIntegrations = mountIntegrationCreation(byId("create-integrations"), profile, () => { creationId = crypto.randomUUID(); });
 }
-byId("profile-info").onkeydown = event => {
-  if (event.key !== "Escape") return;
-  event.preventDefault(); event.stopPropagation(); byId("sandbox-profile").focus();
-};
 byId("sandbox-profile").onchange = () => {
   updateProfileDescription();
   const profile = profiles.find(p => p.id === byId("sandbox-profile").value);
@@ -748,6 +749,7 @@ byId("sandbox-profile").onchange = () => {
 };
 function showConfiguration(title, markup, target = null) {
   configurationTarget = target;
+  byId("refresh-configuration").hidden=!target;
   byId("configuration-title").textContent = title;
   byId("configuration-content").innerHTML = markup;
   byId("configuration-dialog").showModal();
@@ -758,14 +760,16 @@ async function loadSandboxConfiguration(id, namespace, expectedTarget = null) {
   const data = await api(path + "/configuration" + query);
   if (expectedTarget && (configurationTarget !== expectedTarget || !byId("configuration-dialog").open)) return null;
   const row = sandboxRows.get(namespace ? `${namespace}/${id}` : id);
-  showConfiguration("Sandbox configuration", sandboxConfiguration(data, row), {path,query,uid:data.uid,revision:data.revision,id,namespace});
+  showConfiguration("Sandbox configuration", sandboxConfiguration(data, row), {path,query,uid:data.uid,revision:data.revision,id,namespace,data});
   return data;
 }
 byId("close-configuration").onclick = () => { configurationTarget = null; byId("configuration-dialog").close(); };
-byId("configuration-content").onkeydown = event => {
-  if (event.key !== "Escape" || !event.target.closest("#configuration-profile-info")) return;
-  event.preventDefault(); event.stopPropagation();
-  byId("configuration-content").querySelector("[data-refresh-configuration]").focus();
+byId("refresh-configuration").onclick=()=>{const t=configurationTarget;if(t)loadSandboxConfiguration(t.id,t.namespace,t).catch(error);};
+byId("configuration-content").onchange=e=>{
+  if(!configurationTarget || !e.target.matches("[data-compare-profile],[data-compact]"))return;
+  const root=byId("configuration-content");
+  if(e.target.matches("[data-compare-profile]") && e.target.checked)root.querySelector("[data-compact]").checked=true;
+  paintConfiguration(root,configurationTarget.data);
 };
 byId("configuration-content").onclick = async (event) => {
   const affected = event.target.closest("[data-find-sandbox]");
@@ -799,14 +803,21 @@ byId("configuration-content").onclick = async (event) => {
     } finally { for (const control of controls) control.disabled = false; }
     return;
   }
-  const compare = event.target.closest("[data-compare-profile]");
-  if (compare) {
-    const showDiff = compare.getAttribute("aria-expanded") !== "true";
-    compare.setAttribute("aria-expanded", String(showDiff));
-    compare.textContent = showDiff ? "Show full JSON" : "Compare with profile";
-    byId("configuration-content").querySelector("[data-effective-configuration]").hidden = showDiff;
-    byId("configuration-content").querySelector("[data-profile-comparison]").hidden = !showDiff;
+  const t=configurationTarget,root=byId("configuration-content");
+  if(t && event.target.closest("[data-edit-panels]")) {
+    try {await openConfigurationPanels(t.id,t.namespace,"profile-options",true);
+      byId("integration-dialog").addEventListener("close",()=>{if(configurationTarget===t)loadSandboxConfiguration(t.id,t.namespace,t).catch(error);},{once:true});
+    } catch(err){error(err);}
     return;
+  }
+  const adopt=root.querySelector("[data-adopt-profile]");
+  if(t && adopt && event.target.closest("[data-adopt-profile],[data-cancel-adopt]")){
+    const note=root.querySelector("[data-confirm-adopt]"),cancel=root.querySelector("[data-cancel-adopt]"),compare=root.querySelector("[data-compare-profile]"),compact=root.querySelector("[data-compact]");
+    if(event.target===cancel){note.hidden=cancel.hidden=true;compare.disabled=compact.disabled=false;adopt.textContent="Sync";return;}
+    if(note.hidden){note.hidden=cancel.hidden=false;compare.checked=compact.checked=true;compare.disabled=compact.disabled=true;adopt.textContent="Confirm Sync";paintConfiguration(root,t.data);return;}
+    adopt.disabled=true;
+    try{await api(t.path+"/profile-sync","POST",{uid:t.uid,revision:t.revision,profile_revision:t.data.profile_changes.latest_revision});await loadSandboxConfiguration(t.id,t.namespace,t);await refresh();}
+    catch(err){error(err);}finally{adopt.disabled=false;}return;
   }
   const button = event.target.closest("[data-copy-json]");
   if (!button) return;
@@ -845,7 +856,7 @@ byId("create-form").onsubmit = async (event) => {
     const resources = resourceInput("create");
     const selected = byId("sandbox-profile").selectedOptions[0];
     const namespace = byId("sandbox-namespace").value;
-    await api("/sandboxes", "POST", {title, request_id: creationId, resources, profile:selected.value, profile_revision:selected.dataset.revision, integrations:creationIntegrations?.read() || {}, namespace_strategy:namespace ? "perUser" : namespaceChoices.includes("perSandbox") ? "perSandbox" : "perUser", ...(namespace ? {namespace} : {})});
+    await api("/sandboxes", "POST", {title, request_id: creationId, resources, profile:selected.value, profile_revision:selected.dataset.revision, profile_overrides:creationOptions?.read() || {}, integrations:creationIntegrations?.read() || {}, namespace_strategy:namespace ? "perUser" : namespaceChoices.includes("perSandbox") ? "perSandbox" : "perUser", ...(namespace ? {namespace} : {})});
     creationId = crypto.randomUUID();
     byId("sandbox-name").value = "";
     byId("create-dialog").close();
@@ -974,6 +985,159 @@ byId("new-terminal-session").onclick = () => {
   const session = terminalSessions.get(activeSession);
   if (session) openTerminal(session.id, session.namespace, null, {newSession:true});
 };
+async function openConfigurationPanels(
+  id,
+  namespace,
+  initial,
+  grouped = false,
+) {
+  const row = sandboxRows.get(namespace ? `${namespace}/${id}` : id);
+  if (!row) throw new Error("Sandbox no longer available.");
+  const path = `${namespace ? "/admin" : ""}/sandboxes/${encodeURIComponent(id)}`;
+  const query = namespace ? `?namespace=${encodeURIComponent(namespace)}` : "";
+  const requestFor = (panel) => {
+    const admin =
+      namespace ||
+      (currentRole === "admin" &&
+        row.control_panels?.some(
+          (item) => item.id === panel && item.admin_only,
+        ));
+    const panelPath = admin
+      ? `/admin/sandboxes/${encodeURIComponent(id)}`
+      : path;
+    const panelQuery = admin
+      ? `?namespace=${encodeURIComponent(row.namespace)}`
+      : "";
+    const target = `${panelPath}/integrations/${encodeURIComponent(panel)}${panelQuery}`;
+    return {
+      read: () => api(target),
+      searchPeople,
+      launch:
+        !admin && panel === "exposedPorts"
+          ? (port) =>
+              api(
+                target + "/ports/" + encodeURIComponent(port) + "/launch",
+                "POST",
+              )
+          : null,
+      apply: (body) => api(target, "PUT", body),
+      retry: () =>
+        api(
+          path +
+            "/retry" +
+            query +
+            (namespace ? "&uid=" + encodeURIComponent(row.uid) : ""),
+          "POST",
+        ),
+    };
+  };
+
+  const dialog = byId("integration-dialog");
+  const owner = !namespace && row.owner === currentUser && canManage;
+  const panels = [
+    {
+      id: "profile-options",
+      title: "Profile options",
+      icon: "settings",
+      mount: async ({ root, current }) => {
+        const data = await api(path + "/configuration" + query);
+        if (!current()) return;
+        const changes = data.profile_changes || {};
+        const fields = changes.fields || {};
+        if (!Object.keys(fields).length) {
+          root.textContent = "This profile has no custom options.";
+          return;
+        }
+        const editable = owner && row.state === "Suspended" && !row.operation;
+        root.innerHTML =
+          '<form id="profile-option-editor"><div data-fields></div><p role="status"></p><button>Save changes</button></form>';
+        const form = root.querySelector("form"),
+          slot = form.querySelector("[data-fields]"),
+          status = form.querySelector("[role=status]"),
+          save = form.querySelector("button");
+        let revision = data.revision;
+        let overrides = { ...changes.overrides };
+        let inputs = mountProfileOptions(slot, fields, overrides, { editable });
+        save.hidden =
+          !editable ||
+          !Object.values(fields).some((field) => field.phase === "suspended");
+        if (owner && row.state !== "Suspended")
+          status.textContent = "Turn off the microVM to edit profile options.";
+        form.onsubmit = async (event) => {
+          event.preventDefault();
+          const delta = inputs.read();
+          if (!Object.keys(delta).length) return;
+          save.disabled = true;
+          try {
+            const saved = await api(path + "/profile-options", "PUT", {
+              uid: data.uid,
+              revision,
+              profile_revision: data.creation.revision,
+              overrides: delta,
+            });
+            if (!current()) return;
+            revision = saved.revision;
+            for (const [key, value] of Object.entries(delta)) {
+              if (value === null) delete overrides[key];
+              else overrides[key] = value;
+            }
+            inputs = mountProfileOptions(slot, fields, overrides, { editable });
+            status.textContent = "Changes saved.";
+          } catch (err) {
+            status.textContent = err.message;
+          } finally {
+            save.disabled = false;
+          }
+        };
+      },
+    },
+    {
+      id: "resources",
+      title: "Resources",
+      icon: "cpu",
+      mount: ({ root }) => {
+        if (
+          !owner ||
+          !row.allocation ||
+          row.state !== "Suspended" ||
+          row.capabilities?.resize === false ||
+          row.operation
+        ) {
+          root.textContent =
+            (row.allocation
+              ? `CPU limit ${row.allocation.cpu_limit_millicores / 1000} cores · Memory limit ${row.allocation.memory_limit_mib / 1024} GiB. `
+              : "") +
+            (row.capabilities?.resize === false
+              ? "This provider sets resources at creation."
+              : row.state !== "Suspended"
+                ? "Suspend the sandbox to edit resources."
+                : "Resources are read-only.");
+          return;
+        }
+        editingId = id;
+        const form = byId("resource-form");
+        root.append(form);
+        form.querySelector(".dialog-top").hidden = true;
+        byId("resource-sandbox").textContent = row.title;
+        byId("resource-error").hidden = true;
+        byId("save-resources").disabled = !fillResources(
+          "edit",
+          row.allocation,
+          row.resource_bounds,
+        );
+        return {
+          dispose() {
+            byId("resource-dialog").append(form);
+            form.querySelector(".dialog-top").hidden = false;
+          },
+        };
+      },
+    },
+    ...integrationPanels(row, requestFor),
+  ];
+  return openPanels(dialog, row, panels, initial, grouped);
+}
+
 async function handleAction(event) {
   const button = event.target.closest("button[data-action]");
   if (!button || button.disabled) return;
@@ -993,28 +1157,9 @@ async function handleAction(event) {
     return;
   }
   if (button.closest("[popover]")) menu.hidePopover();
-  if (["integration-panel", "network-security"].includes(action)) {
-    const namespace = button.dataset.namespace;
-    const row = sandboxRows.get(namespace ? `${namespace}/${id}` : id);
-    const path = `${namespace ? "/admin" : ""}/sandboxes/${encodeURIComponent(id)}`;
-    const query = namespace ? `?namespace=${encodeURIComponent(namespace)}` : "";
-    const requestFor = panel => {
-      const admin = namespace || (currentRole==="admin" && row.control_panels?.some(item=>item.id===panel && item.admin_only));
-      const panelPath = admin ? `/admin/sandboxes/${encodeURIComponent(id)}` : path;
-      const panelQuery = admin ? `?namespace=${encodeURIComponent(row.namespace)}` : "";
-      const target = `${panelPath}/integrations/${encodeURIComponent(panel)}${panelQuery}`;
-      return {
-        read: () => api(target),
-        searchPeople,
-        launch: !admin && panel === "exposedPorts" ? port => api(target + "/ports/" + encodeURIComponent(port) + "/launch", "POST") : null,
-        apply: body => api(target, "PUT", body),
-        retry: () => api(path + "/retry" + query + (namespace ? "&uid=" + encodeURIComponent(row.uid) : ""), "POST"),
-      };
-    };
-    try {
-      if(action === "network-security") await openSecurityPanel(byId("integration-dialog"),requestFor,row);
-      else await openIntegrationPanel(button.dataset.panel,byId("integration-dialog"),requestFor(button.dataset.panel),row);
-    } catch (err) { error(err); }
+  if (["integration-panel","network-security","resources","profile-options"].includes(action)) {
+    try { await openConfigurationPanels(id,button.dataset.namespace,button.dataset.panel || action); }
+    catch (err) { error(err); }
     return;
   }
   if (action === "mcp") {
@@ -1096,20 +1241,6 @@ async function handleAction(event) {
     });
     return;
   }
-  if (action === "resources") {
-    const sandbox = sandboxRows.get(id);
-    editingId = id;
-    byId("resource-sandbox").textContent = sandbox.title;
-    byId("resource-error").hidden = true;
-    const available = fillResources("edit", sandbox.allocation, sandbox.resource_bounds);
-    byId("save-resources").disabled = !available;
-    if (!available) {
-      byId("resource-error").textContent = "This profile has no resource choices within the current platform policy. Contact an administrator.";
-      byId("resource-error").hidden = false;
-    }
-    byId("resource-dialog").showModal();
-    return;
-  }
   if (action === "terminal") { openTerminal(id); return; }
   if (action === "delete" && !confirm(deletionConfirmation(sandboxRows.get(id)))) return;
   if (action === "suspend" && button.id !== "confirm-power") {
@@ -1144,7 +1275,7 @@ document.addEventListener("keydown", event => {
 });
 byId("confirm-power").onclick = handleAction;
 byId("cancel-power").onclick = () => byId("power-dialog").close();
-byId("cancel-resources").onclick = () => byId("resource-dialog").close();
+byId("cancel-resources").onclick = () => byId("integration-dialog").querySelector("[data-integration-close]").click();
 byId("resource-form").onsubmit = async (event) => {
   event.preventDefault();
   const id = editingId;
@@ -1152,7 +1283,8 @@ byId("resource-form").onsubmit = async (event) => {
   busy.add(id);
   try {
     await api(`/sandboxes/${encodeURIComponent(id)}/resources`, "PUT", resourceInput("edit"));
-    if (editingId === id) byId("resource-dialog").close();
+    if (editingId === id) byId("resource-error").textContent="Resources saved.";
+    byId("resource-error").hidden=false;
     await refresh();
   } catch (err) {
     byId("resource-error").hidden = false; byId("resource-error").textContent = err.message;

@@ -8,6 +8,7 @@ from .service import Integration, namespace_name
 
 __all__ = ["profile", "bootstrap", "Integration", "namespace_name", "sandbox_name"]
 
+panels = (policy,)
 key = Integration.key
 title = "OpenShell"
 badge_id = policy.descriptor["id"]
@@ -29,3 +30,8 @@ def managed(resource):
         meta.get("labels", {}).get("openshell.ai/managed-by") == "openshell"
         or meta.get("annotations", {}).get("sandbox.caipe.io/backend") == "openShell"
     )
+
+
+def supports_creation_field(parts):
+    """The native gateway accepts workload environment overrides at creation."""
+    return len(parts) == 3 and parts[:2] == ("spec", "environment")

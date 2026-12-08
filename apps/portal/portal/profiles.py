@@ -7,11 +7,11 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, create_model, model_validator
 
-from . import integrations
+from . import integrations, profile_fields
 from .commands import Command, Identifier, Probe
 from .integrations import profile_backend, profile_models
 from .profile_layout import LEGACY_PROVIDERS, normalize_definition, provider_keys
-from .resource_controls import ProfileUI
+from .resource_controls import ProfileAdmin
 from .resources import chosen, policy
 
 PREFIX = "sandbox.caipe.io/"
@@ -102,7 +102,7 @@ class CommonProfile(BaseModel):
     envoyEgress: dict | None = None
     terminal: Terminal = Field(default_factory=Terminal)
     helpers: list[Helper] = Field(default_factory=list, max_length=16)
-    ui: ProfileUI | None = None
+    admin: ProfileAdmin | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -126,6 +126,7 @@ class CommonProfile(BaseModel):
             )
         if len({h.id for h in self.helpers}) != len(self.helpers):
             raise ValueError("Helper IDs must be unique within a profile")
+        profile_fields.descriptors(self)
         if len(encoded(self.snapshot_definition()).encode()) > 48 * 1024:
             raise ValueError("Profile definition exceeds 48 KiB")
         return self
@@ -137,6 +138,18 @@ class CommonProfile(BaseModel):
     def snapshot_definition(self):
         # Older replicas read schema v1 and hash this same definition on create.
         definition = self.model_dump(exclude_none=True)
+        # Keep legacy snapshots and create retries equivalent through the 0.x transition.
+        admin = definition.get("admin", {})
+        if not admin.get("custom_editable_fields"):
+            admin.pop("custom_editable_fields", None)
+        if admin.get("exposedPorts", {}).get("enabled") and admin["exposedPorts"].get(
+            "allowedPorts"
+        ):
+            definition["exposedPorts"] = admin.pop("exposedPorts")
+            if not admin:
+                del definition["admin"]
+        if "admin" in definition and set(admin) <= {"resources"}:
+            definition["ui"] = definition.pop("admin")
         provider = profile_backend(self).key
         if provider not in LEGACY_PROVIDERS or any(
             option.key in definition for option in integrations.PROFILE_OPTIONS
@@ -146,6 +159,9 @@ class CommonProfile(BaseModel):
                 for key in profile_models()
                 if key in definition
             }
+        legacy_ports = definition.get("integrations", {}).get("exposedPorts")
+        if legacy_ports and legacy_ports.get("enabled") is True:
+            legacy_ports.pop("enabled")
         return definition
 
     def public(self, settings=None):
@@ -197,10 +213,10 @@ class Profiles:
             backend = profile_backend(profile)
             if validate := getattr(backend.profile, "validate_settings", None):
                 validate(settings)
-            if profile.ui and profile.ui.resources:
+            if profile.admin and profile.admin.resources:
                 for size in (
-                    profile.ui.resources.minimum,
-                    profile.ui.resources.maximum,
+                    profile.admin.resources.minimum,
+                    profile.admin.resources.maximum,
                 ):
                     policy(settings).validate_allocation(size.allocation())
             try:
@@ -232,8 +248,8 @@ class Profiles:
                 else "workspace_gib"
             )
             result[field] = getattr(limits, key).model_dump()
-        if profile and profile.ui and profile.ui.resources:
-            for field, bounds in profile.ui.resources.bounds().items():
+        if profile and profile.admin and profile.admin.resources:
+            for field, bounds in profile.admin.resources.bounds().items():
                 result[field] = {
                     "min": max(result[field]["min"], bounds["min"]),
                     "max": min(result[field]["max"], bounds["max"]),
@@ -245,9 +261,9 @@ class Profiles:
 
     def validate_size(self, profile, requested):
         size = chosen(self.settings, requested)
-        if profile and profile.ui and profile.ui.resources:
+        if profile and profile.admin and profile.admin.resources:
             try:
-                profile.ui.resources.validate_allocation(size)
+                profile.admin.resources.validate_allocation(size)
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from None
         backend = profile_backend(profile)
@@ -261,9 +277,9 @@ class Profiles:
     def size(self, profile, requested=None):
         if requested is not None:
             return self.validate_size(profile, requested)
-        if profile.ui and profile.ui.resources:
+        if profile.admin and profile.admin.resources:
             return self.validate_size(
-                profile, profile.ui.resources.default.allocation()
+                profile, profile.admin.resources.default.allocation()
             )
         backend = profile_backend(profile)
         return self.validate_size(profile, backend.profile.size(profile, self.settings))
