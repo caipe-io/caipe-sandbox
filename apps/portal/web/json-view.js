@@ -50,7 +50,7 @@ export function jsonDiffBlock(before, after, {beforeLabel = "Profile", afterLabe
 export function jsonTree(value) {
   function branch(key, item, depth) {
     const label =
-      key === null ? "" : highlightJsonSource(JSON.stringify(key)) + ": ";
+      key === null ? "" : highlightJsonSource(JSON.stringify(key) + ": ");
     if (!item || typeof item !== "object")
       return `<div>${label}${highlightJson(item)}</div>`;
     const entries = Object.entries(item),

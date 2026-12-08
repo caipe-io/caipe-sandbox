@@ -21,7 +21,7 @@ import { runtimeError, runtimeStatus, copyRuntimeError, failedCreation, deletion
 import { cardLayout } from "./card-layout.js";
 import { namespaceOptions, namespaceLockBadge } from "./namespace-view.js";
 import { mountProfileOptions } from "./profile-options.js";
-import { openPanels } from "./configuration-panels.js";
+import { openPanels, panelsForPlacement } from "./configuration-panels.js";
 import { integrationPanels, mountIntegrationCreation, HostedNavigationGuard, createCAIPEQueryBridge } from "./integrations/index.js";
 import { copyJson } from "./json-view.js";
 import { sandboxMetadata } from "./timestamps.js";
@@ -749,7 +749,13 @@ byId("sandbox-profile").onchange = () => {
 };
 function showConfiguration(title, markup, target = null) {
   configurationTarget = target;
-  byId("refresh-configuration").hidden=!target;
+  byId("refresh-configuration").hidden = !target;
+  const panels = panelsForPlacement(target?.panels || [], "configuration");
+  byId("configuration-picker").hidden = !panels.length;
+  const prompt = new Option("Edit configuration", "");
+  prompt.disabled = true;
+  byId("configuration-section").replaceChildren(prompt, ...panels.map(panel => new Option(panel.title, panel.id)));
+  byId("configuration-section").value = "";
   byId("configuration-title").textContent = title;
   byId("configuration-content").innerHTML = markup;
   byId("configuration-dialog").showModal();
@@ -760,11 +766,29 @@ async function loadSandboxConfiguration(id, namespace, expectedTarget = null) {
   const data = await api(path + "/configuration" + query);
   if (expectedTarget && (configurationTarget !== expectedTarget || !byId("configuration-dialog").open)) return null;
   const row = sandboxRows.get(namespace ? `${namespace}/${id}` : id);
-  showConfiguration("Sandbox configuration", sandboxConfiguration(data, row), {path,query,uid:data.uid,revision:data.revision,id,namespace,data});
+  const panels = row ? configurationPanels(row, id, namespace) : [];
+  showConfiguration("Sandbox configuration", sandboxConfiguration(data, row), {path,query,uid:data.uid,revision:data.revision,id,namespace,data,row,panels});
   return data;
 }
 byId("close-configuration").onclick = () => { configurationTarget = null; byId("configuration-dialog").close(); };
 byId("refresh-configuration").onclick=()=>{const t=configurationTarget;if(t)loadSandboxConfiguration(t.id,t.namespace,t).catch(error);};
+byId("configuration-section").onchange = async (event) => {
+  const target = configurationTarget;
+  const selected = event.target.value;
+  event.target.value = "";
+  if (!target || !selected) return;
+  const dialog = byId("integration-dialog");
+  const reload = () => {
+    if (configurationTarget === target) loadSandboxConfiguration(target.id, target.namespace, target).catch(error);
+  };
+  dialog.addEventListener("close", reload, {once:true});
+  try {
+    await openPanels(dialog, target.row, target.panels, selected, true);
+  } catch (err) {
+    dialog.removeEventListener("close", reload);
+    error(err);
+  }
+};
 byId("configuration-content").onchange=e=>{
   if(!configurationTarget || !e.target.matches("[data-compare-profile],[data-compact]"))return;
   const root=byId("configuration-content");
@@ -804,12 +828,6 @@ byId("configuration-content").onclick = async (event) => {
     return;
   }
   const t=configurationTarget,root=byId("configuration-content");
-  if(t && event.target.closest("[data-edit-panels]")) {
-    try {await openConfigurationPanels(t.id,t.namespace,"profile-options",true);
-      byId("integration-dialog").addEventListener("close",()=>{if(configurationTarget===t)loadSandboxConfiguration(t.id,t.namespace,t).catch(error);},{once:true});
-    } catch(err){error(err);}
-    return;
-  }
   const adopt=root.querySelector("[data-adopt-profile]");
   if(t && adopt && event.target.closest("[data-adopt-profile],[data-cancel-adopt]")){
     const note=root.querySelector("[data-confirm-adopt]"),cancel=root.querySelector("[data-cancel-adopt]"),compare=root.querySelector("[data-compare-profile]"),compact=root.querySelector("[data-compact]");
@@ -985,14 +1003,13 @@ byId("new-terminal-session").onclick = () => {
   const session = terminalSessions.get(activeSession);
   if (session) openTerminal(session.id, session.namespace, null, {newSession:true});
 };
-async function openConfigurationPanels(
-  id,
-  namespace,
-  initial,
-  grouped = false,
-) {
+function openConfigurationPanels(id, namespace, initial) {
   const row = sandboxRows.get(namespace ? `${namespace}/${id}` : id);
   if (!row) throw new Error("Sandbox no longer available.");
+  return openPanels(byId("integration-dialog"), row, configurationPanels(row, id, namespace), initial);
+}
+
+function configurationPanels(row, id, namespace) {
   const path = `${namespace ? "/admin" : ""}/sandboxes/${encodeURIComponent(id)}`;
   const query = namespace ? `?namespace=${encodeURIComponent(namespace)}` : "";
   const requestFor = (panel) => {
@@ -1032,7 +1049,6 @@ async function openConfigurationPanels(
     };
   };
 
-  const dialog = byId("integration-dialog");
   const owner = !namespace && row.owner === currentUser && canManage;
   const panels = [
     {
@@ -1135,7 +1151,7 @@ async function openConfigurationPanels(
     },
     ...integrationPanels(row, requestFor),
   ];
-  return openPanels(dialog, row, panels, initial, grouped);
+  return panels.filter(panel => panel.id !== "profile-options" || row.profile_options);
 }
 
 async function handleAction(event) {

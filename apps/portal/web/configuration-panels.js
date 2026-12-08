@@ -1,12 +1,12 @@
 import { icon } from "./icons.js";
 
+export function panelsForPlacement(panels, placement) {
+  return panels.filter(item => !item.placements || item.placements.includes(placement));
+}
+
 // A panel is mounted once per editor session. Both entry points use this host.
 export function openPanels(dialog, row, panels, initial, grouped = false) {
-  panels = panels.filter(
-    (item) =>
-      !item.placements ||
-      item.placements.includes(grouped ? "configuration" : "overflow"),
-  );
+  panels = panelsForPlacement(panels, grouped ? "configuration" : "overflow");
   const panel = panels.find((entry) => entry.id === initial);
   if (!panel) throw new Error("This configuration panel is unavailable");
   const session = Symbol();
