@@ -16,6 +16,12 @@ class AgentSandbox(BaseModel):
     spec: dict
 
 
+allocation_pointers = (
+    "/podTemplate/spec/containers/0/resources",
+    "/volumeClaimTemplates/0/spec/resources/requests/storage",
+)
+
+
 def capabilities(settings=None):
     return {"resize": True}
 

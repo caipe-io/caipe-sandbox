@@ -319,3 +319,9 @@ registered integration. The path is relative to that integration's profile key.
 Accept only fields the integration validates and consumes. The administrator
 then opts individual paths into the built-in form with JSON Schema constraints.
 Use a dedicated panel for live provider mutations or multi-step workflows.
+
+
+If the provider renders sandbox CPU, memory, or disk allocations into its own
+spec, declare those locations as JSON Pointers in `profile.allocation_pointers`
+(relative to the provider spec). The profile sync comparison omits these fields.
+The controller validates the proposed profile against the existing allocation.

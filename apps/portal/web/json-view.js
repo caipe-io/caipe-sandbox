@@ -34,10 +34,10 @@ export async function copyJson(button) {
   setTimeout(() => { button.textContent = "Copy JSON"; }, 2000);
 }
 
-export function jsonDiffBlock(before, after, {beforeLabel = "Profile", afterLabel = "Effective configuration", compact = false} = {}) {
+export function jsonDiffBlock(before, after, {beforeLabel = "Profile", afterLabel = "Effective configuration", compact = false, emptyMessage = "No differences."} = {}) {
   const changes = diffJson(before, after, {timeout: 500, maxEditLength: 5000});
   if (!changes) return '<p class="hint">This comparison is too large to display here. Turn off Compare with profile to inspect the current configuration.</p>';
-  if (!changes.some(change => change.added || change.removed)) return '<p class="hint">No differences.</p>';
+  if (!changes.some(change => change.added || change.removed)) return `<p class="hint">${escapeHtml(emptyMessage)}</p>`;
   const lines = changes.flatMap(change => {
     if(compact && !change.added && !change.removed) return [];
     const kind = change.added ? "added" : change.removed ? "removed" : "unchanged";

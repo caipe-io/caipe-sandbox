@@ -386,6 +386,7 @@ if os.environ.get("PORTAL_PREVIEW_PROFILE_UPDATE") == "1":
     from portal.profiles import Profiles
 
     definitions[0]["terminal"] = {"command": ["/bin/sh", "-l"]}
+    definitions[0]["helpers"][0]["title"] = "Sign in to Codex CLI"
     settings = replace(settings, profiles=json.dumps(definitions))
     store.profiles = Profiles(settings)
 

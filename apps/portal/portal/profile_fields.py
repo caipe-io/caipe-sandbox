@@ -134,6 +134,65 @@ def profile_document(profile, *, include_admin=False):
     return definition
 
 
+def sync_policy(profile):
+    admin = profile.admin
+    resources = admin.resources if admin else None
+    ports = (admin.exposedPorts if admin else None) or profile.exposedPorts
+    return (
+        resources.bounds() if resources else None,
+        ports,
+        admin.custom_editable_fields if admin else {},
+    )
+
+
+def sync_overrides(current, latest, old_paths, new_fields, overrides):
+    """Keep the live value of each editable option when adopting new defaults."""
+    from .profiles import encoded
+
+    retained = {}
+    for path in set(old_paths) | new_fields.keys():
+        parts = pointer_parts(path)
+        try:
+            parent, key = target(current, parts)
+            value = parent[key]
+            parent, key = target(latest, parts)
+            default = parent[key]
+        except ValueError:
+            raise ValueError(
+                f"Cannot preserve editable field {path} across these profiles"
+            ) from None
+        differs = encoded(value) != encoded(default)
+        if path not in new_fields:
+            if differs:
+                raise ValueError(
+                    f"The latest profile locks {path} to a different value"
+                )
+        elif differs or path in overrides:
+            retained[path] = value
+    return retained
+
+
+def comparison_document(document, excluded):
+    paths = {pointer_parts(path) for path in excluded}
+
+    def visible(node, prefix):
+        if isinstance(node, dict):
+            return {
+                k: visible(v, (*prefix, k))
+                for k, v in node.items()
+                if (*prefix, k) not in paths
+            }
+        if isinstance(node, list):
+            return [
+                visible(v, (*prefix, str(i)))
+                for i, v in enumerate(node)
+                if (*prefix, str(i)) not in paths
+            ]
+        return node
+
+    return visible(document, ()) if paths else document
+
+
 def resolve_fields(profile, values):
     fields = descriptors(profile)
     if values.keys() - fields.keys():

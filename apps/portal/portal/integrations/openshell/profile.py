@@ -63,6 +63,11 @@ def validate_size(allocation, settings):
         raise ValueError("OpenShell disk size is fixed by the gateway configuration")
 
 
+allocation_pointers = (
+    "/template/resources",
+)
+
+
 def capabilities(settings=None):
     return {
         "resize": False,

@@ -329,58 +329,79 @@ class Store:
 
         return policy(self).enabled
 
-    def profile_changes(self, sandbox):
+    def _profile_sync_plan(self, sandbox):
         snapshot = applied(sandbox)
         if not snapshot:
-            return {}
+            return {}, {}
         base = Profile.model_validate(snapshot["definition"])
         latest = self.profiles.items.get(snapshot["id"])
         values = snapshot.get("overrides", {})
+        fields = profile_fields.descriptors(base)
+        effective = profile_fields.resolve_fields(base, values) if values else base
+        current = profile_fields.profile_document(effective)
+        latest_fields = profile_fields.descriptors(latest) if latest else {}
+        backend = profile_backend(base)
+        excluded = (
+            fields.keys()
+            | latest_fields.keys()
+            | {
+                f"/integrations/{backend.key}/spec{pointer}"
+                for pointer in getattr(backend.profile, "allocation_pointers", ())
+            }
+        )
         result = {
-            "fields": profile_fields.descriptors(base),
+            "fields": fields,
             "overrides": values,
-            "current": profile_fields.profile_document(
-                profile_fields.resolve_fields(base, values) if values else base
-            ),
-            "latest": profile_fields.profile_document(latest) if latest else None,
+            "current": profile_fields.comparison_document(current, excluded),
+            "latest": None,
             "latest_revision": latest.revision if latest else None,
             "updated": bool(latest and latest.revision != snapshot["revision"]),
             "blocked": None,
         }
-        if sandbox.allocation:
-            allocation = Allocation.model_validate(sandbox.allocation)
-            result["current"]["resources"] = allocation.profile_values()
-            if base.admin and base.admin.resources:
-                defaults = base.admin.resources.default.allocation().model_dump()
-                result["resource_override_count"] = sum(
-                    value != defaults[field]
-                    for field, value in allocation.model_dump().items()
-                )
-            if latest:
-                result["latest"]["resources"] = self.profiles.size(
-                    latest
-                ).profile_values()
-        if latest and result["updated"]:
-            result["policy_changed"] = (
-                base.admin != latest.admin or base.exposedPorts != latest.exposedPorts
+        if sandbox.allocation and base.admin and base.admin.resources:
+            defaults = base.admin.resources.default.allocation().model_dump()
+            result["resource_override_count"] = sum(
+                value != defaults[field] for field, value in sandbox.allocation.items()
             )
-        if not latest or not result["updated"]:
-            return result
+        if not latest:
+            return result, values
+        if not result["updated"]:
+            result["latest"] = result["current"]
+            return result, values
+        result["policy_changed"] = profile_fields.sync_policy(
+            base
+        ) != profile_fields.sync_policy(latest)
         try:
-            candidate = profile_fields.resolve_fields(latest, values)
-            if profile_backend(base).key != profile_backend(candidate).key:
+            provider = backend.key
+            if provider != profile_backend(latest).key:
                 raise ValueError("Changing sandbox provider requires a new sandbox")
+            retained = profile_fields.sync_overrides(
+                current,
+                profile_fields.profile_document(latest),
+                fields,
+                latest_fields,
+                values,
+            )
+            candidate = profile_fields.resolve_fields(latest, retained)
             size = self.profiles.validate_size(
                 candidate, Allocation.model_validate(sandbox.allocation)
             )
-            old = profile_fields.resolve_fields(base, values) if values else base
-            if self.profiles.render(old, size) != self.profiles.render(candidate, size):
+            # Compare both native workloads with the sandbox's actual allocation.
+            old_spec = self.profiles.render(effective, size)
+            new_spec = self.profiles.render(candidate, size)
+            after = profile_fields.profile_document(candidate)
+            current["integrations"][provider]["spec"] = old_spec
+            after["integrations"][provider]["spec"] = new_spec
+            result["current"] = profile_fields.comparison_document(current, excluded)
+            result["latest"] = profile_fields.comparison_document(after, excluded)
+            if old_spec != new_spec:
                 raise ValueError(
                     "This profile changes the native workload. Create a sandbox with the new profile."
                 )
         except (ValueError, HTTPException) as exc:
             result["blocked"] = str(getattr(exc, "detail", exc))
-        return result
+            return result, {}
+        return result, retained
 
     def save_profile(self, sandbox, request, *, sync=False):
         self.check_access(sandbox)
@@ -408,7 +429,7 @@ class Store:
                 raise HTTPException(
                     422, "Save profile options separately before syncing"
                 )
-            changes = self.profile_changes(sandbox)
+            changes, retained = self._profile_sync_plan(sandbox)
             if (
                 not changes["updated"]
                 or changes["latest_revision"] != request.profile_revision
@@ -420,7 +441,7 @@ class Store:
             latest = self.profiles.get(snapshot["id"], request.profile_revision)
             snapshot.setdefault("creation_revision", snapshot["revision"])
             snapshot.update(
-                definition=latest.snapshot_definition(), revision=latest.revision
+                definition=latest.snapshot_definition(), revision=latest.revision, overrides=retained
             )
         else:
             fields = profile_fields.descriptors(base)
@@ -450,8 +471,9 @@ class Store:
     def configuration(self, sandbox):
         record = sandbox.record
         snapshot = applied(sandbox)
+        changes, _ = self._profile_sync_plan(sandbox)
         result = {
-            "profile_changes": self.profile_changes(sandbox),
+            "profile_changes": changes,
             "creation": snapshot,
             "profile": snapshot["definition"] if snapshot else None,
             "namespace": sandbox.scope,

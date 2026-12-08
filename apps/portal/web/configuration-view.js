@@ -34,7 +34,7 @@ export function sandboxConfiguration(data, sandbox) {
         <div class="config-profile-state"><span class="config-status" data-updated="${!!changes.updated}">${status}</span>
         ${count ? `<span>${count} override${count === 1 ? "" : "s"}</span>` : ""}
         ${changes.updated ? `<button class="button-compact" data-adopt-profile ${data.can_edit_profile && !syncReason ? "" : "disabled"}>Sync</button><button type="button" class="secondary button-compact" data-cancel-adopt hidden>Cancel</button>` : ""}</div></div>
-      <p class="policy-notice" data-confirm-adopt hidden>Confirm sync? Please check the diff below. Your valid overrides and resource allocation will be kept.</p>
+      <p class="policy-notice" data-confirm-adopt hidden>Confirm sync? Please check the diff below. Your editable settings and resource allocation will stay the same.</p>
       <p class="hint">Profiles are recommended and enforced configuration set by your admin.</p>
       ${changes.updated && syncReason ? `<p class="config-sync-reason">${esc(syncReason)}</p>` : ""}
       ${changes.updated && changes.policy_changed ? '<p class="hint">The latest profile changes administrator limits or editable fields.</p>' : ""}
@@ -59,6 +59,7 @@ export function paintConfiguration(root, data) {
           beforeLabel: "Current sandbox configuration",
           afterLabel: `Latest ${data.profile?.title || ""} profile`,
           compact,
+          emptyMessage: "No changes to profile-managed configuration.",
         })
       : compact
         ? jsonTree(data.desired)

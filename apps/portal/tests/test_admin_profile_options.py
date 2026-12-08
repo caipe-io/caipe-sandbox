@@ -98,16 +98,76 @@ def test_options_survive_retry_edit_reset_and_profile_sync():
     assert current.profile_snapshot["overrides"][COMMAND] == ["/bin/bash"]
     store.save_profile(current, change(current, overrides={COMMAND: None}))
     raw["terminal"] = {"command": ["/bin/sh", "-l"]}
+    raw["admin"]["resources"]["default"]["limits"]["cpu"] = "1"
+    raw["openShell"]["spec"]["template"]["resources"]["limits"]["cpu"] = "1"
+    raw["openShell"]["spec"]["environment"]["LOG_LEVEL"] = "debug"
     store.profiles = Profiles(replace(settings, profiles=json.dumps([raw])))
     current = store.get(sandbox.name, OWNER)
     changes = store.configuration(current)["profile_changes"]
     assert changes["updated"] and changes["blocked"] is None
+    assert changes["policy_changed"] is False
+    assert changes["current"] == changes["latest"]
+    for document in (changes["current"], changes["latest"]):
+        assert "resources" not in document
+        assert "command" not in document["terminal"]
+        assert "resources" not in document["integrations"]["openShell"]["spec"]["template"]
+        assert (
+            "LOG_LEVEL"
+            not in document["integrations"]["openShell"]["spec"]["environment"]
+        )
+    raw["description"] = "Updated profile guidance"
+    store.profiles = Profiles(replace(settings, profiles=json.dumps([raw])))
+    changes = store.configuration(current)["profile_changes"]
+    assert changes["latest"] == {
+        **changes["current"],
+        "description": raw["description"],
+    }
+    old_allocation = current.allocation
+    old_manifest = deepcopy(current.record.manifest)
     store.save_profile(current, change(current, changes["latest_revision"]), sync=True)
     saved = store.get(sandbox.name, OWNER)
-    assert saved.profile_snapshot["overrides"] == {LOG: "debug"}
+    assert saved.profile_snapshot["overrides"] == {
+        LOG: "debug",
+        COMMAND: profile.terminal.command,
+    }
+    assert saved.allocation == old_allocation and saved.record.manifest == old_manifest
     assert saved.profile_snapshot["definition"]["terminal"] == raw["terminal"]
     assert store.create(OWNER, **request).record.id == sandbox.record.id
     assert store.configuration(saved)["profile_changes"]["updated"] is False
+
+
+@pytest.mark.parametrize("locked", [True, False])
+def test_conflicting_new_rule_blocks_sync_without_changing_the_sandbox(locked):
+    settings, _, _, _ = setup_store()
+    raw = json.loads(settings.profiles)[0]
+    raw["admin"] = raw.pop("ui") | {"custom_editable_fields": {COMMAND: COMMAND_SCHEMA}}
+    settings, store, _, _ = setup_store(profiles=json.dumps([raw]))
+    sandbox = store.create(OWNER)
+    stopped = store.mode(sandbox.name, OWNER, "Suspended")
+    original = deepcopy(stopped.profile_snapshot)
+    raw["terminal"] = {"command": ["new-shell"]}
+    if locked:
+        raw["admin"]["custom_editable_fields"] = {}
+    else:
+        raw["admin"]["custom_editable_fields"][COMMAND] = {
+            **COMMAND_SCHEMA,
+            "maxItems": 1,
+        }
+    store.profiles = Profiles(replace(settings, profiles=json.dumps([raw])))
+    changes = store.configuration(stopped)["profile_changes"]
+    assert changes["updated"] and changes["blocked"] and COMMAND in changes["blocked"]
+    with pytest.raises(HTTPException) as error:
+        store.save_profile(
+            stopped,
+            ProfileChange(
+                uid=stopped.uid,
+                revision=stopped.record.revision,
+                profile_revision=changes["latest_revision"],
+            ),
+            sync=True,
+        )
+    assert error.value.status_code == 409
+    assert store.get(sandbox.name, OWNER).profile_snapshot == original
 
 
 def test_reject_undeclared_writes_before_provisioning():

@@ -36,13 +36,6 @@ class Allocation(BaseModel):
             raise ValueError("Reserved memory must not exceed the memory limit")
         return self
 
-    def profile_values(self):
-        resources = self.container_resources()
-        return {
-            kind: {key: resources[kind][key] for key in ("cpu", "memory")}
-            for kind in ("requests", "limits")
-        } | {"storage": f"{self.workspace_gib}Gi"}
-
     def container_resources(self):
         return {
             "requests": {
