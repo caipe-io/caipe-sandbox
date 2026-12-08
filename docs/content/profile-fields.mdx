@@ -10,11 +10,14 @@ These fields belong inside **one entry of `profiles`** in your Helm values.
 They describe the sandbox's starting image, commands, helpers and permitted
 resource choices. See [Profiles](profiles.md) for how profiles work.
 
-Select a field to inspect its purpose, ownership, editability and source
-constraints. The provider entries show `integrations.agentSandbox.spec` and
-`integrations.openShell.spec` as used in new catalog values. Each entry also
-shows its legacy input key. See the [converter](profiles.md#convert-an-existing-values-file)
-to update an existing catalog and [Saved state and IDs](saved-state.mdx) for
-the allocation snapshot shape.
+Select a field and read **On profile sync** to see whether a newer revision
+changes it, preserves the existing sandbox value, or can block adoption. For
+example, search for `admin.resources.default.limits.cpu` to see why a new CPU
+default is omitted from the diff, or `helpers[].title` for a change that appears.
+
+The explorer also accepts legacy names such as `ui.resources.default.limits.cpu`
+and `openShell.spec`. See the [converter](profiles.md#convert-an-existing-values-file)
+to migrate a catalog, or [Saved state and IDs](saved-state.mdx) to inspect the
+applied revision and retained overrides.
 
 <ConfigurationReference key="profile" scope="profile" />

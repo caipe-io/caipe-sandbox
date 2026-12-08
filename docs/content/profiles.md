@@ -38,7 +38,9 @@ reject unknown profile fields and provider keys.
 | `integrations.openShell.spec`    | Native OpenShell `SandboxSpec`, including image, command and starting policy. | OpenShell integration, gateway and sandbox runtime.            |
 | `terminal.command`               | Command to execute when opening a terminal.                                   | Portal terminal connection.                                    |
 | `helpers`                        | Buttons with a title, icon, shell script and optional status probe.           | Portal helper execution and status checks.                     |
-| `admin.resources`                   | Default, minimum and maximum CPU, memory and storage choices.                 | Portal forms **and API validation**.                           |
+| `admin.resources`                | Default, minimum and maximum CPU, memory and storage choices.                 | Portal forms **and API validation**.                           |
+| `admin.custom_editable_fields` | Allowlisted JSON Pointer paths and their JSON Schema constraints. | Create and edit forms, API validation and the profile sync planner. |
+| `admin.exposedPorts` | Enables or narrows port exposure within deployment limits. | Port API, MCP tools and route reconciliation. |
 
 Gateway addresses, gateway credentials, namespace rules, storage class and
 approved runtime classes belong to **deployment values**, not individual
@@ -53,6 +55,9 @@ The chart and portal also accept legacy profiles with `agentSandbox` or
 Each profile declares its provider once. Move the entire provider block,
 including its `spec`, underneath `integrations` at the profile level. For an
 OpenShell profile, the corresponding key is `integrations.openShell`.
+The same converter moves `ui.resources` to `admin.resources` and
+`integrations.exposedPorts` to `admin.exposedPorts`. Declare each setting
+once. An equivalent layout change preserves the applied revision.
 
 ```yaml
 profiles:
@@ -179,10 +184,8 @@ workspace size. Changing mode or profile defaults affects new creations only:
 existing sandboxes keep their disk attachment and size. Neither mode currently
 offers disk expansion through the portal.
 
-The selected amount appears as **Storage requested** in **View/Sync
-Configuration**. It is the configured disk request, not current filesystem usage.
-
-![Requested disk size in the configuration summary](../static/img/openshell-storage-summary.jpg)
+To see the requested disk size, open **View/Edit configuration → More details**
+and read **Storage (GiB)**.
 
 ## What actually enforces the configuration?
 
@@ -204,11 +207,23 @@ Existing sandboxes retain their profile snapshot and saved effective configurati
 Editing or removing a catalog entry does not silently change their image,
 startup commands or permissions. New allocations use the current catalog.
 
-**View/Edit configuration** shows the sandbox's saved configuration and comparison
-with its profile. Refresh reads current state; sync reapplies supported saved
-intent. It does not automatically adopt a newer catalog profile. Supported
-OpenShell policy edits are retained as overrides rather than being reset to the
-profile's starting policy.
+Open **Actions → View/Edit configuration → Compare with profile** to review
+the latest revision. Suspend the microVM, choose **Sync**, review the compact
+diff, then choose **Confirm Sync**. The revision is adopted only if the
+sandbox’s current allocation and editable values satisfy the new rules.
+
+| If the latest profile changes… | What the owner sees and keeps |
+| --- | --- |
+| A helper title | Both comparison modes show the text change. Confirming sync updates the helper. |
+| The default CPU limit from 2 cores to 1 | A sandbox using 2 cores keeps 2. CPU, memory and disk allocations are omitted from both comparison modes. |
+| A terminal command declared editable under `admin.custom_editable_fields` | The current command is omitted from the diff and retained, even if the owner originally accepted the default. If it differs from the new default, **Edit other options** shows it as overridden. |
+| A new maximum of 1 core for a sandbox using 2 | Sync is blocked. The applied revision and the 2-core allocation stay in place. |
+
+![Confirm Sync comparing a changed helper title on a suspended sandbox](../../.github/screenshots/profile-admin-compare.png)
+
+**Refresh status** reads current state. **Reapply saved configuration** repairs
+supported provider drift using the already-saved intent. For field-specific
+behavior, select a field in the [profile explorer](profile-fields.mdx).
 
 ## Images, helpers and credentials
 

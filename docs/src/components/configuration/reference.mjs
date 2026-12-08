@@ -396,11 +396,11 @@ const notes = {
   "admin.custom_editable_fields": "JSON Pointer keys with JSON Schema definitions for owner-editable profile fields.",
   "admin.exposedPorts.enabled": "Defaults to true. Disable previews for this profile.",
   "admin.exposedPorts.allowedPorts": "Optional limits on owner-selected ports. Empty allows all platform-supported ports.",
-  "integrations.exposedPorts.enabled": "Compatibility input for admin.exposedPorts.enabled.",
-  "integrations.exposedPorts.allowedPorts": "Application ports offered by the saved sandbox profile. A port must also appear in settings.exposedPorts.allowedPorts.",
+  "integrations.exposedPorts.enabled": "Use admin.exposedPorts.enabled in Helm values. The portal model also recognizes this path, but the legacy Helm block accepts only allowedPorts.",
+  "integrations.exposedPorts.allowedPorts": "Legacy input for admin.exposedPorts.allowedPorts. A nonempty platform allowlist also limits the available ports.",
   "settings.exposedPorts.enabled": "Enable HTTPS previews for supported providers. Profiles can disable or narrow access. Each port starts private and the owner chooses who can use it.",
   "settings.exposedPorts.sessionSeconds": "Maximum authenticated browser session lifetime in seconds (60–86400, default 3600). The portal authorization can expire sooner. Sharing settings persist independently.",
-  "settings.exposedPorts.domain": "Dedicated preview DNS zone. Each sandbox uses an exact hostname under this zone.",
+  "settings.exposedPorts.domain": "Dedicated preview DNS zone. Each exposed port has its own hostname under this zone.",
   "settings.exposedPorts.ingress.className": "The installed Kubernetes IngressClass responsible for preview routes.",
   "settings.exposedPorts.ingress.tlsSecret": "Name of the operator-managed TLS Secret in the portal namespace.",
   "settings.exposedPorts.allowedPorts": "Optional deployment port limit. Empty allows all application ports.",
@@ -805,12 +805,15 @@ export function describe(entry, scope) {
     if (path.startsWith("record.profile_snapshot.")) {
       const snapshotNotes = {
         schemaVersion:
-          "Version of the portal's allocation snapshot shape. Current writes use version 1 for rolling-upgrade compatibility.",
+          "Version 1 stores the provider at the profile root. Version 2 stores it under integrations when the definition uses an integration option or a provider without a legacy layout.",
         id: "Applied catalog profile ID, not the portal's sandbox UUID.",
         revision:
           "Content hash of the applied profile definition. Equivalent legacy and nested catalog entries produce the same revision.",
         definition:
-          "Retained profile, including helpers and starting native spec. Current snapshots write the provider at the profile root so older portal replicas can read it.",
+          "Retained profile, including helpers and the starting native spec. The provider location depends on the snapshot schema version.",
+        overrides: "Current values retained for editable JSON Pointer paths. Sync also stores an earlier default here when preserving it across a default change.",
+        creation_overrides: "Editable values submitted with the original create request. Kept for idempotent retries after editing or syncing.",
+        creation_revision: "Original profile revision retained at the first adoption so a retry of the original create request still matches.",
         namespace: "Namespace chosen when this allocation was resolved.",
         namespaceStrategy:
           "perSandbox/perUser placement selected for this allocation.",
@@ -866,6 +869,29 @@ export function describe(entry, scope) {
   return undefined;
 }
 
+function profileSync(path) {
+  if (path.startsWith("admin.resources.default."))
+    return "A new default applies at creation. Sync keeps the sandbox’s current CPU, memory and disk. Both comparison modes omit the allocation.";
+  if (path.startsWith("admin.resources."))
+    return "Sync validates the current allocation against the new bounds. If it falls outside them, the portal blocks sync and keeps the applied revision.";
+  if (path === "admin.custom_editable_fields")
+    return "Both comparison modes omit editable fields. Sync preserves each current value, including an inherited default. A value that differs from the new default becomes an override. A conflicting lock or validation rule blocks sync.";
+  if (path === "terminal.command")
+    return "An administrator-managed terminal command can change on sync. If /terminal/command is declared editable, the sandbox keeps its current command and the comparison omits it.";
+  if (path.startsWith("helpers"))
+    return "Changes to helper definitions appear in the comparison. Confirming sync adopts the updated helper for this sandbox.";
+  if (path.includes(".exposedPorts."))
+    return "Confirming sync adopts the profile’s new port policy. Deployment limits still apply. Owners manage individual exposures and sharing separately.";
+  if (path === "integrations" || path.endsWith(".spec"))
+    return "Sync evaluates the workload with the existing allocation and retained editable values. Changing provider or requiring a different native workload blocks adoption.";
+  if (path === "id")
+    return "The portal looks up the latest revision by this ID. Renaming or removing the catalog entry leaves the saved sandbox on its applied profile.";
+  if (path === "envoyEgress")
+    return "A non-null value fails profile validation before it can enter the catalog.";
+  if (path === "title" || path === "description")
+    return "The comparison shows the catalog text change. Confirming sync adopts the new text in the applied profile.";
+}
+
 export function catalog(scope) {
   return sources[scope].map((entry) => {
     let section = groups.find(
@@ -889,7 +915,13 @@ export function catalog(scope) {
         readers: ["portal", "database", ...(executes ? ["guest"] : [])],
       };
     }
-    return { ...entry, scope, section, summary: describe(entry, scope) };
+    return {
+      ...entry,
+      scope,
+      section,
+      summary: describe(entry, scope),
+      ...(scope === "profile" ? { sync: profileSync(entry.path) } : {}),
+    };
   });
 }
 
@@ -897,7 +929,7 @@ export function searchEntries(scope, query = "") {
   const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
   const matching = catalog(scope).filter((entry) =>
     words.every((word) =>
-      `${entry.path} ${entry.legacyPath ?? ""} ${entry.summary} ${entry.section?.label}`
+      `${entry.path} ${entry.legacyPath ?? ""} ${entry.summary} ${entry.section?.label} ${entry.sync ? "profile sync " + entry.sync : ""}`
         .toLowerCase()
         .includes(word),
     ),

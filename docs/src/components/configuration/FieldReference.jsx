@@ -11,7 +11,7 @@ import {
 
 const sourceFiles = {
   profile:
-    "portal/profiles.py · portal/profile_layout.py · portal/commands.py · portal/resource_controls.py · charts/caipe-sandbox/values.schema.json",
+    "portal/profiles.py · portal/profile_layout.py · portal/profile_fields.py · portal/sandboxes.py · portal/commands.py · portal/resource_controls.py · charts/caipe-sandbox/values.schema.json",
   deployment: "charts/caipe-sandbox/values.yaml · values.schema.json",
   state:
     "portal/storage/__init__.py · portal/controls.py · runtime integrations",
@@ -152,6 +152,12 @@ function FieldDetail({ entry }) {
           <dt>When it changes</dt>
           <dd>{section.changes}</dd>
         </div>
+        {entry.sync && (
+          <div>
+            <dt>On profile sync</dt>
+            <dd>{entry.sync}</dd>
+          </div>
+        )}
       </dl>
       {native && (
         <div className="config-native-fields">

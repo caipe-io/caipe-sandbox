@@ -149,7 +149,8 @@
       ],
       "required": true,
       "minLength": 1,
-      "maxLength": 64
+      "maxLength": 64,
+      "legacyPath": "ui.resources.default.requests.cpu"
     },
     {
       "path": "admin.resources.default.requests.memory",
@@ -160,7 +161,8 @@
       ],
       "required": true,
       "minLength": 1,
-      "maxLength": 64
+      "maxLength": 64,
+      "legacyPath": "ui.resources.default.requests.memory"
     },
     {
       "path": "admin.resources.default.limits.cpu",
@@ -171,7 +173,8 @@
       ],
       "required": true,
       "minLength": 1,
-      "maxLength": 64
+      "maxLength": 64,
+      "legacyPath": "ui.resources.default.limits.cpu"
     },
     {
       "path": "admin.resources.default.limits.memory",
@@ -182,7 +185,8 @@
       ],
       "required": true,
       "minLength": 1,
-      "maxLength": 64
+      "maxLength": 64,
+      "legacyPath": "ui.resources.default.limits.memory"
     },
     {
       "path": "admin.resources.default.storage",
@@ -193,7 +197,8 @@
       ],
       "required": true,
       "minLength": 1,
-      "maxLength": 64
+      "maxLength": 64,
+      "legacyPath": "ui.resources.default.storage"
     },
     {
       "path": "admin.resources.minimum.requests.cpu",
@@ -204,7 +209,8 @@
       ],
       "required": true,
       "minLength": 1,
-      "maxLength": 64
+      "maxLength": 64,
+      "legacyPath": "ui.resources.minimum.requests.cpu"
     },
     {
       "path": "admin.resources.minimum.requests.memory",
@@ -215,7 +221,8 @@
       ],
       "required": true,
       "minLength": 1,
-      "maxLength": 64
+      "maxLength": 64,
+      "legacyPath": "ui.resources.minimum.requests.memory"
     },
     {
       "path": "admin.resources.minimum.limits.cpu",
@@ -226,7 +233,8 @@
       ],
       "required": true,
       "minLength": 1,
-      "maxLength": 64
+      "maxLength": 64,
+      "legacyPath": "ui.resources.minimum.limits.cpu"
     },
     {
       "path": "admin.resources.minimum.limits.memory",
@@ -237,7 +245,8 @@
       ],
       "required": true,
       "minLength": 1,
-      "maxLength": 64
+      "maxLength": 64,
+      "legacyPath": "ui.resources.minimum.limits.memory"
     },
     {
       "path": "admin.resources.minimum.storage",
@@ -248,7 +257,8 @@
       ],
       "required": true,
       "minLength": 1,
-      "maxLength": 64
+      "maxLength": 64,
+      "legacyPath": "ui.resources.minimum.storage"
     },
     {
       "path": "admin.resources.maximum.requests.cpu",
@@ -259,7 +269,8 @@
       ],
       "required": true,
       "minLength": 1,
-      "maxLength": 64
+      "maxLength": 64,
+      "legacyPath": "ui.resources.maximum.requests.cpu"
     },
     {
       "path": "admin.resources.maximum.requests.memory",
@@ -270,7 +281,8 @@
       ],
       "required": true,
       "minLength": 1,
-      "maxLength": 64
+      "maxLength": 64,
+      "legacyPath": "ui.resources.maximum.requests.memory"
     },
     {
       "path": "admin.resources.maximum.limits.cpu",
@@ -281,7 +293,8 @@
       ],
       "required": true,
       "minLength": 1,
-      "maxLength": 64
+      "maxLength": 64,
+      "legacyPath": "ui.resources.maximum.limits.cpu"
     },
     {
       "path": "admin.resources.maximum.limits.memory",
@@ -292,7 +305,8 @@
       ],
       "required": true,
       "minLength": 1,
-      "maxLength": 64
+      "maxLength": 64,
+      "legacyPath": "ui.resources.maximum.limits.memory"
     },
     {
       "path": "admin.resources.maximum.storage",
@@ -303,7 +317,8 @@
       ],
       "required": true,
       "minLength": 1,
-      "maxLength": 64
+      "maxLength": 64,
+      "legacyPath": "ui.resources.maximum.storage"
     },
     {
       "path": "admin.exposedPorts.enabled",
@@ -1997,7 +2012,23 @@
     },
     {
       "path": "record.profile_snapshot.integration_configuration",
-      "type": "object"
+      "type": "object",
+      "required": false
+    },
+    {
+      "path": "record.profile_snapshot.overrides",
+      "type": "object",
+      "required": false
+    },
+    {
+      "path": "record.profile_snapshot.creation_overrides",
+      "type": "object",
+      "required": false
+    },
+    {
+      "path": "record.profile_snapshot.creation_revision",
+      "type": "string",
+      "required": false
     },
     {
       "path": "native.metadata.uid",

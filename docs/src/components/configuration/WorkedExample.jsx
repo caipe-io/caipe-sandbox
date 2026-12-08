@@ -6,12 +6,12 @@ const layers = {
   profile: {
     title: "Profile defaults",
     owner: "Profile administrator",
-    body: "The provider under integrations supplies the image and startup command. The rest of the profile supplies terminal, helpers and resource defaults. Existing sandboxes retain their applied definition.",
+    body: "The provider under integrations supplies the image and startup command. The rest of the profile supplies terminal, helpers and resource defaults. Existing sandboxes keep their applied revision until their owner confirms a compatible sync.",
   },
   choices: {
     title: "User choices",
     owner: "Engineer",
-    body: "The selected request size overrides the starting CPU/memory requests. Both choices remain inside the profile and platform bounds; limits stay 2 CPU / 4 GiB and disk stays 20 GiB.",
+    body: "The selected request size overrides the starting CPU/memory requests. Both choices remain inside the profile and platform bounds; limits stay 2 CPU / 4 GiB and disk stays 20 GiB. A later profile sync preserves the chosen allocation.",
   },
   platform: {
     title: "Platform controls",

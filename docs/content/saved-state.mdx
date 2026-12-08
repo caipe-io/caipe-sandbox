@@ -11,9 +11,18 @@ additional keys to put in a profile or Helm values file. The portal saves intend
 configuration, ownership, sharing and supported administrative edits in its
 metadata database; the runtime supplies native identity and observed status.
 
-The shipped providers write version 1 allocation snapshots. Converting a catalog entry to
-`integrations.<provider>` preserves its revision and the VM's saved configuration. A build with a new provider or
-optional profile key writes a version 2 definition when a profile uses it.
+The snapshot format depends on the saved definition. Version 1 stores the
+provider at the profile root. Version 2 stores it under `integrations` when the
+definition includes a registered integration option or a provider without a
+legacy layout. Moving an equivalent catalog entry to `integrations.<provider>`
+preserves its revision and the VM’s saved configuration.
+
+Under `record.profile_snapshot`, `revision` identifies the applied profile and
+`overrides` contains current editable values that the sandbox retains. After
+sync, this can include a formerly inherited value whose default changed.
+`creation_revision` and `creation_overrides`, when present, preserve the
+original request for retries. See [Saved configuration and changes](profiles.md#saved-configuration-and-changes)
+for an example of what owners see.
 
 A portal sandbox UUID, its friendly name, Kubernetes object UID and Linux UID
 serve different purposes. Select an entry to see who assigns it, whether it can

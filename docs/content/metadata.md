@@ -107,7 +107,8 @@ sandboxes.
 | Periodic configuration sync | Default interval is 30 seconds; `settings.reconcileIntervalSeconds: 0` disables it. Replicas coordinate through shared leases.                                                   |
 | Direct Agent Sandbox        | Checks the bound, existing Sandbox CR and conditionally patches supported saved spec/metadata. Its controller manages the underlying Pods/claims.                                |
 | OpenShell                   | Exposes native drift, identity checks and policy operations. It currently has no general `reconcile` method, so periodic/manual configuration sync is not universally available. |
-| Manual sync                 | **Actions → View/Edit configuration** offers a reviewed, authorized sync where supported. Native UID, saved revision and pending-operation checks prevent blind overwrite.       |
+| Profile revision update | **View/Edit configuration → Sync → Confirm Sync** adopts a compatible catalog revision on a stopped VM, retaining its allocation and editable settings. |
+| Manual drift repair | **Reapply saved configuration** restores the saved native intent where the provider supports reconciliation. Native UID, saved revision and pending-operation checks protect the write. |
 | Administrative maintenance  | A separate loop retries supported access enforcement and eligible namespace cleanup, with a ten-second delay, when configured.                                                   |
 
 Automatic sync skips pending/unbound allocations and does not silently adopt a
