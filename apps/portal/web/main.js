@@ -735,9 +735,10 @@ async function refresh() {
 function updateProfileDescription() {
   const profile = profiles.find(p => p.id === byId("sandbox-profile").value);
   byId("profile-description").textContent = profile?.description || "";
-  const options=byId("create-options");
-  options.hidden=!Object.keys(profile?.custom_fields || {}).length;
-  creationOptions=mountProfileOptions(options.querySelector("div"),profile?.custom_fields,{}, {create:true});
+  const options = byId("create-options");
+  options.open = false;
+  options.hidden = !Object.keys(profile?.custom_fields || {}).length;
+  creationOptions = mountProfileOptions(options.querySelector("[data-custom-fields]"), profile?.custom_fields, {}, {create:true});
   creationIntegrations?.dispose();
   creationIntegrations = mountIntegrationCreation(byId("create-integrations"), profile, () => { creationId = crypto.randomUUID(); });
 }
@@ -852,6 +853,10 @@ byId("profile-catalog").onclick = async () => {
     };
   } catch (err) { error(err); }
 };
+byId("create-form").addEventListener("invalid", event => {
+  const section = event.target.closest(".create-disclosure");
+  if (section) section.open = true;
+}, true);
 byId("create-form").addEventListener("input", () => { creationId = crypto.randomUUID(); byId("create-error").hidden = true; });
 function fillNamespaceChoices() {
   const input = byId("sandbox-namespace");

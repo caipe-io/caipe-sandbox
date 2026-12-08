@@ -18,18 +18,56 @@
 <p id="error" role="alert" hidden></p><section id="sandboxes" aria-label="Sandboxes"></section>
 <div class="inventory-footer"><div><a id="own-sandboxes" href="__PORTAL_BASE_PATH__/" hidden>My sandboxes</a><span class="namespace-label">NAMESPACE</span> <code id="namespace">—</code></div><span id="refresh-state" role="status"></span></div>
 </div>
-<dialog id="create-dialog" aria-labelledby="create-title"><div class="dialog-top"><div><span class="section-kicker">NEW ENVIRONMENT</span><h2 id="create-title">Create sandbox</h2></div><button id="cancel-create" type="button" class="icon-button close-button" aria-label="Close creation dialog"><span data-icon="close"></span></button></div>
-<form id="create-form" class="create-panel"><p class="dialog-description">A dedicated micro VM with its own tools, credentials, and persistent disk.</p><label for="sandbox-name">Sandbox name</label><input id="sandbox-name" name="title" placeholder="e.g. Frontend micro VM" maxlength="80" required>
-<label for="sandbox-profile">Profile</label><select id="sandbox-profile" required></select><p class="hint">Profiles are recommended and enforced configuration set by your admin</p><p id="profile-description" class="hint"></p>
-<section id="create-options" hidden><h3>Other options</h3><div></div></section><label for="sandbox-namespace">Namespace</label><select id="sandbox-namespace" aria-describedby="namespace-description"></select><p id="namespace-description" class="hint"></p>
-<div class="size-grid">
-<label>CPU limit (cores)<input id="create-cpu-limit" type="number" step="0.001" required></label>
-<label>Memory limit (GiB)<input id="create-memory-limit" type="number" step="any" required></label>
-<label>Disk (GiB)<input id="create-workspace" type="number" step="1" required></label>
-</div><details><summary>Reserved CPU and memory</summary><p class="hint">Reservations are used for scheduling. Limits are the maximum each sandbox can use.</p>
-<div class="size-grid"><label>Reserved CPU (cores)<input id="create-cpu-request" type="number" step="0.001" required></label>
-<label>Reserved memory (GiB)<input id="create-memory-request" type="number" step="any" required></label></div></details><p class="hint">All agents in a sandbox share these resources. Launch depends on available capacity and your namespace quota.</p>
-<div id="create-integrations" hidden></div><p id="create-error" role="alert" hidden></p><div class="dialog-actions"><button id="create" type="submit" disabled><span data-icon="plus"></span>Create sandbox</button></div></form></dialog>
+<dialog id="create-dialog" aria-labelledby="create-title">
+  <div class="dialog-top">
+    <h2 id="create-title">Create sandbox</h2>
+    <button id="cancel-create" type="button" class="icon-button close-button" aria-label="Close creation dialog"><span data-icon="close"></span></button>
+  </div>
+  <form id="create-form">
+    <div class="create-fields">
+      <label for="sandbox-name">Sandbox name<input id="sandbox-name" name="title" placeholder="e.g. Frontend micro VM" maxlength="80" required></label>
+      <div class="create-placement">
+        <div>
+          <label for="sandbox-profile">Profile</label>
+          <span class="select-field"><select id="sandbox-profile" aria-describedby="profile-description profile-guidance" required></select></span>
+          <p id="profile-description" class="hint"></p>
+          <p id="profile-guidance" class="hint">Profiles are recommended and enforced configuration set by your admin.</p>
+        </div>
+        <div>
+          <label for="sandbox-namespace">Namespace</label>
+          <span class="select-field"><select id="sandbox-namespace" aria-describedby="namespace-description"></select></span>
+          <p id="namespace-description" class="hint"></p>
+        </div>
+      </div>
+      <section class="create-resources" aria-labelledby="create-resources-title">
+        <h3 id="create-resources-title">Resources</h3>
+        <div class="size-grid">
+          <label>CPU limit (cores)<input id="create-cpu-limit" type="number" step="0.001" required></label>
+          <label>Memory limit (GiB)<input id="create-memory-limit" type="number" step="any" required></label>
+          <label>Disk (GiB)<input id="create-workspace" type="number" step="1" required></label>
+        </div>
+        <p class="hint">All agents share these resources. Available capacity and namespace quota apply.</p>
+        <details class="create-disclosure">
+          <summary>Reserved CPU and memory</summary>
+          <p class="hint">Reservations are used for scheduling. Limits are the maximum each sandbox can use.</p>
+          <div class="size-grid">
+            <label>Reserved CPU (cores)<input id="create-cpu-request" type="number" step="0.001" required></label>
+            <label>Reserved memory (GiB)<input id="create-memory-request" type="number" step="any" required></label>
+          </div>
+        </details>
+      </section>
+      <div id="create-integrations" hidden></div>
+      <details class="create-disclosure" id="create-options" hidden>
+        <summary>Other options</summary>
+        <div data-custom-fields></div>
+      </details>
+    </div>
+    <div class="create-footer">
+      <p id="create-error" role="alert" hidden></p>
+      <button id="create" type="submit" disabled><span data-icon="plus"></span>Create sandbox</button>
+    </div>
+  </form>
+</dialog>
 <div id="admin-row-actions" popover="auto" aria-label="Sandbox actions"></div>
 <dialog id="integration-dialog" class="integration-dialog" aria-labelledby="integration-title"><div class="dialog-top"><span class="integration-heading-logo" data-integration-logo aria-hidden="true"></span><h2 id="integration-title" data-integration-title>Integration</h2><button type="button" class="icon-button close-button" data-integration-close aria-label="Close integration"><span data-icon="close"></span></button></div><label class="panel-selector" data-panel-nav hidden>Section<span class="select-field"><select data-panel-select></select></span></label><div data-integration-content></div></dialog>
 <dialog id="mcp-dialog" aria-label="MCP access"></dialog>

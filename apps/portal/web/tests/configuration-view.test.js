@@ -14,6 +14,15 @@ test("creation form explains profiles inline", () => {
   assert.doesNotMatch(html,/profile-info-tooltip/);
 });
 
+test("custom creation fields are collapsed after the integration panels", () => {
+  const html = readFileSync(new URL("../../portal/static/index.html", import.meta.url), "utf8");
+  const form = html.match(/<form id="create-form"[\s\S]*?<\/form>/)[0];
+  const options = form.match(/<details[^>]+id="create-options"[^>]*>\s*<summary>Other options<\/summary>/)[0];
+  assert.doesNotMatch(options, /\bopen\b/);
+  assert.ok(form.indexOf('id="create-integrations"') < form.indexOf(options));
+  assert.ok(form.indexOf(options) < form.indexOf('type="submit"'));
+});
+
 test("platform messages have a visible label, preview and dialog action", () => {
   const html = readFileSync(new URL("../../portal/static/index.html", import.meta.url), "utf8");
   assert.match(html, /id="global-announcement"[^>]*type="button"[^>]*aria-haspopup="dialog"/);

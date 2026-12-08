@@ -194,7 +194,6 @@ input[readonly] { background: var(--inset); color: var(--muted); }
   .select-field::after { display: none; }
 }
 label { display: flex; flex-direction: column; gap: 6px; font-size: 11px; font-weight: 550; }
-.create-panel > input { width: 100%; margin-top: 6px; }
 .profile-field-label { display: flex; align-items: center; gap: 6px; margin: 16px 0 6px; }
 .profile-info { display: inline-flex; position: relative; }
 .profile-info-button { width: 20px; min-height: 20px; padding: 1px; border: 0; background: transparent; color: var(--muted); cursor: help; }
@@ -468,7 +467,36 @@ main.has-sessions { padding-bottom: calc(132px + env(safe-area-inset-bottom)); }
   .json-punctuation { color: #99a6b9; }
 }
 #configuration-content section { margin-block: 1.5rem; }
-#sandbox-profile, #sandbox-namespace { width: 100%; padding: .7rem; border: 1px solid var(--line); border-radius: .5rem; background: transparent; color: inherit; }
+#create-dialog { width: min(660px, calc(100vw - 24px)); max-width: none; padding: 0; overflow: hidden; }
+#create-dialog[open] { display: flex; flex-direction: column; }
+#create-dialog .dialog-top { padding: 16px 22px; border-bottom: 1px solid var(--line); }
+#create-title { margin: 0; }
+#create-form { display: flex; flex-direction: column; min-height: 0; }
+.create-fields { overflow-y: auto; overscroll-behavior: contain; min-height: 0; padding: 18px 22px 4px; }
+.create-fields > label, .create-placement label, .create-resources label { font-size: 13px; }
+.create-fields input, .create-placement select { font-size: 14px; font-weight: 400; }
+.create-placement { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin: 16px 0 20px; }
+.create-placement .select-field { margin-top: 6px; }
+.create-placement select { field-sizing: content; }
+.create-fields .hint { margin: 6px 0 0; font-size: 12px; }
+.create-resources { border-top: 1px solid var(--line); padding-top: 16px; }
+.create-resources h3 { margin: 0; font-size: 15px; }
+.create-resources .size-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 10px 0 0; }
+.create-resources details .size-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 12px; }
+.create-resources > .create-disclosure { margin-top: 12px; }
+#create-form .create-disclosure, #create-form .integration-creation { border: 0; border-top: 1px solid var(--line); border-radius: 0; margin-inline: 0; }
+#create-form .integration-creation { margin-block: 0; }
+#create-form .create-disclosure > summary, #create-form .integration-creation > summary { display: flex; align-items: center; gap: 8px; padding: 10px 0; list-style: none; font-size: 13px; }
+#create-form .create-disclosure > summary::-webkit-details-marker, #create-form .integration-creation > summary::-webkit-details-marker { display: none; }
+#create-form .create-disclosure > summary::after, #create-form .integration-creation > summary::after { content: ""; width: 6px; height: 6px; margin-inline: auto 4px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+#create-form details[open] > summary::after { transform: rotate(225deg); }
+.create-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; flex-shrink: 0; border-top: 1px solid var(--line); padding: 12px 22px; }
+.create-footer [role="alert"] { flex: 1 1 200px; margin: 0; }
+@media (max-width: 550px) {
+  #create-dialog .dialog-top, .create-fields, .create-footer { padding-inline: 16px; }
+  .create-placement { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .create-resources .size-grid label { justify-content: flex-end; }
+}
 button.profile-helper { border-radius:7px; display:grid; grid-template-columns:16px minmax(0,1fr) auto; align-items:center; gap:8px; width:100%; min-width:0; min-height:34px; padding:6px 8px; text-align:left; font-size:11px; border:1px solid var(--helper-border,var(--line)); background:var(--helper-bg,var(--surface)); color:var(--ink); }
 .profile-helper > .icon { width:16px; height:16px; }
 .helper-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

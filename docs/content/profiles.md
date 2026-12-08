@@ -250,7 +250,7 @@ OpenShell workload environment entries and supported Agent Sandbox application
 container fields are creation-only.
 
 **View/Sync Configuration** shows the applied profile and the latest revision.
-The **Edit configuration** dropdown includes **Edit Resources**, **Edit Network & Security**, and available integration panels. When the applied profile declares custom fields, the creation form shows **Other options** and the dropdown shows **Edit other options**.
+The **Edit configuration** dropdown includes **Edit Resources**, **Edit Network & Security**, and available integration panels. When the applied profile declares custom fields, the creation form groups them under **Other options** at the bottom. Expand that section to override a default, or select **Edit other options** on an existing sandbox.
 Suspend the VM to adopt compatible profile changes. Review the compact diff
 before selecting **Confirm Sync**. Sync retains the existing allocation and valid
 overrides. Incompatible bounds or a change that requires a different native workload
