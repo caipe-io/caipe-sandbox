@@ -712,6 +712,8 @@ const envValues = {
   SESSION_SECRET:
     "Secret reference: auth.existingSecret / auth.sessionSecretKey",
   BASE_PATH: "settings.basePath",
+  REPLICA_SELECTOR:
+    "Helm-generated label selector for portal pods in the release namespace. Admin terminal counts compare fresh reports with this roster to detect missing replicas.",
   POD_UID:
     "Kubernetes downward API injects this Pod's UID for log/trace resource identity. It is not a sandbox or Linux UID.",
   POD_IP:
