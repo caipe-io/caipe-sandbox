@@ -872,6 +872,11 @@ def test_withdrawn_class_blocks_public_access_and_allows_owner_recovery(
 def test_ingress_class_policy_validates_operators_choices():
     platform = Platform.model_validate(MULTI_CLASS)
     assert platform.selected({"desired": {}}).className == "internal"
+    labeled = Platform.model_validate({
+        **MULTI_CLASS, "ingress": {**MULTI_CLASS["ingress"], "label": "Internal network"}
+    })
+    assert labeled.routes["internal"].label == "Internal network"
+    assert labeled.selected({"desired": {}}).className == "internal"
     with pytest.raises(ValueError, match="separate"):
         platform.validate_origin("https://portal.apps.example.net")
     with pytest.raises(ValidationError, match="unique"):

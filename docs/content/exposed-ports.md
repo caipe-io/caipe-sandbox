@@ -71,6 +71,7 @@ settings:
     domain: preview.internal.example.net
     ingress:
       className: internal
+      label: Internal network
       tlsSecret: internal-preview-tls
       alternatives:
         - className: external
@@ -81,7 +82,9 @@ settings:
 
 Choose **Expose ports and apps → Add port**. When the operator offers multiple
 classes, the **Ingress class** dropdown appears next to **Application port**,
-with the deployment default selected. The port row shows the selected class.
+with the deployment default selected. The dropdown and port rows use each class’s
+optional `label`, falling back to `className`. The manifest and Kubernetes Ingress
+store the class name. The port row shows the selected class.
 MCP's `expose_port` also accepts an optional `ingress_class` from
 `list_exposed_ports.ingress_classes` when adding a port.
 

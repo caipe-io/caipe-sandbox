@@ -401,6 +401,7 @@ const notes = {
   "settings.exposedPorts.enabled": "Enable HTTPS previews for supported providers. Profiles can disable or narrow access. Each port starts private and the owner chooses who can use it.",
   "settings.exposedPorts.sessionSeconds": "Maximum authenticated browser session lifetime in seconds (60–86400, default 3600). The portal authorization can expire sooner. Sharing settings persist independently.",
   "settings.exposedPorts.domain": "Dedicated preview DNS zone. Each exposed port has its own hostname under this zone.",
+  "settings.exposedPorts.ingress.label": "Optional display name for the default class in the port panel. An empty label displays its Kubernetes class name.",
   "settings.exposedPorts.ingress.alternatives": "Additional Ingress classes owners can select per port. Each entry requires className and can supply label, domain and tlsSecret.",
   "settings.exposedPorts.ingress.className": "The installed Kubernetes IngressClass responsible for preview routes.",
   "settings.exposedPorts.ingress.tlsSecret": "Name of the operator-managed TLS Secret in the portal namespace.",

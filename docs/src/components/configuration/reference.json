@@ -867,6 +867,11 @@
       "default": ""
     },
     {
+      "path": "settings.exposedPorts.ingress.label",
+      "type": "string",
+      "default": ""
+    },
+    {
       "path": "settings.exposedPorts.ingress.alternatives",
       "type": "array",
       "default": [],

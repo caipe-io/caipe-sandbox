@@ -111,7 +111,7 @@ test("owners choose a class only when adding or re-exposing a port", async t => 
   t.after(() => browser.close());
   const page = await browser.newPage();
   const exposures = [];
-  const classes = [{name:"internal", label:"internal"}];
+  const classes = [{name:"internal", label:"Internal network"}];
   await page.exposeFunction("readPanel", () => ({
     uid:"vm", revision:1, editable:true, can_edit:true, any_port:true,
     ingress_classes:classes, available:[], exposures,
@@ -149,6 +149,7 @@ test("owners choose a class only when adding or re-exposing a port", async t => 
   await add.click();
   await select.waitFor();
   assert.equal(await select.inputValue(), "internal");
+  assert.equal(await select.locator("option:checked").textContent(), "Internal network");
   await select.selectOption("external");
   await page.getByRole("spinbutton").fill("8080");
   await page.getByRole("button", {name:"Expose port", exact:true}).click();
@@ -162,7 +163,7 @@ test("owners choose a class only when adding or re-exposing a port", async t => 
   assert.equal(await select.inputValue(), "internal");
   await page.getByRole("spinbutton").fill("8080");
   await page.getByRole("button", {name:"Expose port", exact:true}).click();
-  await row.getByText("internal", {exact:true}).waitFor();
+  await row.getByText("Internal network", {exact:true}).waitFor();
   assert.equal(exposures[0].sharing.mode, "private");
 });
 
