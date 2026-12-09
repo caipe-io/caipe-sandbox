@@ -55,7 +55,11 @@ def read(backend, native, record):
     return {
         "any_port": unrestricted,
         "ingress_classes": [
-            {"name": choice.className, "label": choice.label or choice.className}
+            {
+                "name": choice.className,
+                "label": choice.label or choice.className,
+                "url_template": f"https://{hostname(record, choice, '{port}')}/",
+            }
             for choice in platform.routes.values()
         ],
         "available": [
@@ -106,8 +110,10 @@ def update(backend, sandbox, update, actor):
         ) from None
     if actor != record.owner:
         raise HTTPException(403, "Only the owner can change a port")
-    if (change.action == "share") != (change.sharing is not None):
-        raise HTTPException(422, "Set sharing only when changing port access")
+    if change.action == "share" and change.sharing is None:
+        raise HTTPException(422, "Choose who can open this port")
+    if change.action == "remove" and change.sharing is not None:
+        raise HTTPException(422, "Sharing cannot be set when removing a port")
     platform = policy(store)
     if change.ingressClass is not None and (
         change.action != "add" or change.ingressClass not in platform.routes
@@ -127,6 +133,8 @@ def update(backend, sandbox, update, actor):
         if change.port not in platform.ports(options(record)):
             raise HTTPException(422, "Port is outside the profile or platform policy")
         desired["ingressClass"] = change.ingressClass or platform.ingress.className
+        if change.sharing is not None:
+            desired["sharing"] = change.sharing.model_dump()
         current = store.metadata.exposed_port_entries(record.id, change.port).get(
             str(change.port)
         )
@@ -154,6 +162,7 @@ def update(backend, sandbox, update, actor):
             sandbox_id=str(record.id),
             port=change.port,
             ingress_class=desired["ingressClass"],
+            sharing_mode=(change.sharing or PortSharing()).mode,
         )
     return store.get(str(record.id), actor)
 

@@ -93,6 +93,7 @@ test("route readiness controls launch and removing one port keeps the other app 
   const first = await open(3000);
   const second = await open(8080);
   await page.getByRole("button", {name: "Remove port 3000"}).click();
+  await page.getByRole("button", {name:"Remove", exact:true}).click();
   await row(3000).waitFor({state: "detached"});
   assert.deepEqual(edits, [{uid: "sandbox-uid", revision: 1, native_revision: "first",
     configuration: {action: "remove", port: 3000}}]);
@@ -111,7 +112,7 @@ test("owners choose a class only when adding or re-exposing a port", async t => 
   t.after(() => browser.close());
   const page = await browser.newPage();
   const exposures = [];
-  const classes = [{name:"internal", label:"Internal network"}];
+  const classes = [{name:"internal", label:"Internal network", url_template:"https://s-demo-p{port}.internal.example.net/"}];
   await page.exposeFunction("readPanel", () => ({
     uid:"vm", revision:1, editable:true, can_edit:true, any_port:true,
     ingress_classes:classes, available:[], exposures,
@@ -127,10 +128,10 @@ test("owners choose a class only when adding or re-exposing a port", async t => 
     assert.equal(action, "add");
     assert.equal(native_revision, "none");
     exposures.push({port, ready:true, status:"Ingress configured", revision:"r1",
-                    sharing:{mode:"private", people:[]}});
+                    sharing:configuration.sharing});
     const row = exposures[0];
     row.ingress_class = ingressClass;
-    row.url = `https://s-0123456789abcdef0123456789abcdef-p8080.${ingressClass}.example.net/`;
+    row.url = classes.find(choice => choice.name === ingressClass).url_template.replace("{port}", port);
   });
   await page.setContent(dialogs);
   await page.addStyleTag({content:styles});
@@ -139,30 +140,59 @@ test("owners choose a class only when adding or re-exposing a port", async t => 
     read:window.readPanel, apply:window.savePort, launch:() => {},
   }, {state:"Running"}));
 
-  const add = page.getByRole("button", {name:"Add port"});
+  const add = page.getByRole("button", {name:"Expose new port"});
   const select = page.getByLabel("Ingress class", {exact:true});
   await add.click();
   assert.ok(await select.isHidden());
   await page.getByRole("button", {name:"Cancel"}).click();
-  classes.push({name:"external", label:"Internet-facing"});
+  classes.push({name:"external", label:"Internet-facing", url_template:"https://s-demo-p{port}.external.example.net/"});
   await page.getByRole("button", {name:"Refresh port status"}).click();
   await add.click();
   await select.waitFor();
   assert.equal(await select.inputValue(), "internal");
   assert.equal(await select.locator("option:checked").textContent(), "Internal network");
+  const audience = page.getByLabel("Sharing with");
+  const url = page.getByLabel("App URL");
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {value:{
+    writeText: async value => { window.copiedUrl = value; },
+  }}));
+  await audience.selectOption("link");
+  assert.ok(await url.isHidden());
+  await page.getByRole("spinbutton").fill("3000");
+  assert.equal(await url.inputValue(), "https://s-demo-p3000.internal.example.net/");
   await select.selectOption("external");
   await page.getByRole("spinbutton").fill("8080");
-  await page.getByRole("button", {name:"Expose port", exact:true}).click();
+  await page.getByRole("button", {name:"Copy link", exact:true}).click();
+  assert.equal(await page.evaluate(() => window.copiedUrl), "https://s-demo-p8080.external.example.net/");
+  await page.getByRole("button", {name:"Cancel"}).click();
+  assert.equal(exposures.length, 0);
+  await add.click();
+  assert.equal(await audience.inputValue(), "private");
+  assert.ok(await url.isHidden());
+  await page.getByRole("spinbutton").fill("8080");
+  await select.selectOption("external");
+  await audience.selectOption("link");
+  await page.getByRole("button", {name:"Save", exact:true}).click();
   const row = page.getByRole("listitem");
   await row.getByText("Internet-facing").waitFor();
+  assert.equal(exposures[0].sharing.mode, "link");
+  await row.getByRole("button", {name:"Edit port 8080"}).click();
+  assert.equal(await url.inputValue(), exposures[0].url);
+  for (const label of ["Application port", "Ingress class"]) {
+    const field = page.getByLabel(label, {exact:true});
+    assert.equal(await field.getAttribute("readonly"), "");
+    assert.equal(await field.getAttribute("title"), "Please delete and recreate to change.");
+  }
+  await page.getByRole("button", {name:"Cancel"}).click();
   assert.equal(await row.getByRole("combobox").count(), 0);
   assert.equal(await row.getByRole("button", {name:/change class/i}).count(), 0);
   await row.getByRole("button", {name:"Remove port 8080"}).click();
+  await row.getByRole("button", {name:"Remove", exact:true}).click();
   await row.waitFor({state:"detached"});
   await add.click();
   assert.equal(await select.inputValue(), "internal");
   await page.getByRole("spinbutton").fill("8080");
-  await page.getByRole("button", {name:"Expose port", exact:true}).click();
+  await page.getByRole("button", {name:"Save", exact:true}).click();
   await row.getByText("Internal network", {exact:true}).waitFor();
   assert.equal(exposures[0].sharing.mode, "private");
 });
@@ -195,24 +225,24 @@ test("ports start private and the people badge follows only the port whose acces
     read:window.readPanel, apply:window.saveAccess,
   }, {state:"Running"}));
   await checkButtonSizes(page.locator("#integration-dialog"));
-  const sharing = page.getByRole("button", {name:"Sharing for port 8080"});
+  const sharing = page.getByRole("button", {name:"Edit port 8080"});
   const accessLine = page.getByRole("listitem").filter({has:sharing}).locator(".port-destination small");
   assert.equal(await accessLine.innerText(), "Sharing with: Only me");
   await sharing.click();
-  const audience = page.getByLabel("Who can open this app?");
+  const audience = page.getByLabel("Sharing with");
   assert.equal(await audience.inputValue(), "private");
   await checkDropdownLayout(audience);
   await checkButtonSizes(page.locator("#sharing-dialog"));
   // Dismissing a draft leaves the active port and the panel intact.
   await audience.selectOption("link");
-  await page.getByRole("button", {name:"Close sharing settings"}).click();
+  await page.getByRole("button", {name:"Close port editor"}).click();
   await page.locator("#sharing-dialog").waitFor({state:"detached"});
   assert.equal(exposures[1].sharing.mode, "private");
   assert.equal(await sharing.evaluate(button => button === document.activeElement), true);
   await sharing.click();
   await audience.selectOption("people");
   await page.getByLabel("Recipient email").fill("reviewer@example.net");
-  await page.getByRole("button",{name:"Save access"}).click();
+  await page.getByRole("button",{name:"Save"}).click();
   await page.getByRole("status").filter({hasText:"Access updated"}).waitFor();
   assert.deepEqual(exposures[1].sharing, {mode:"people",people:["reviewer@example.net"]});
   assert.equal(await accessLine.innerText(), "Sharing with: Specific people");
@@ -226,7 +256,7 @@ test("ports start private and the people badge follows only the port whose acces
   await sharing.click();
   await audience.selectOption("link");
   assert.equal(await page.getByText(/without signing in/).isVisible(), true);
-  await page.getByRole("button",{name:"Save access"}).click();
+  await page.getByRole("button",{name:"Save"}).click();
   await page.getByText("Anyone with the link",{exact:true}).filter({visible:true}).first().waitFor();
   assert.deepEqual(exposures[1].sharing,{mode:"link",people:[]});
 });
