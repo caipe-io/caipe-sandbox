@@ -79,10 +79,16 @@ test("route readiness controls launch and removing one port keeps the other app 
   assert.equal(await row(3000).locator(".port-state.configured").count(), 0);
   assert.equal(await openButton(8080).isEnabled(), true);
   assert.equal(await row(8080).locator(".port-state.configured").count(), 1);
-  // Only ready changes. The same display wording must now allow launch.
+  // The pending route schedules a real status poll while the confirmation is open.
+  await row(3000).getByRole("button", {name:"Remove port 3000"}).click();
   exposures.get(3000).ready = true;
-  await page.getByRole("button", {name: "Refresh port status"}).click();
   await row(3000).locator(".port-state.configured").waitFor();
+  const cancel = row(3000).getByRole("button", {name:"Cancel", exact:true});
+  assert.equal(await cancel.isVisible(), true);
+  assert.equal(await cancel.evaluate(button => button === document.activeElement), true);
+  assert.equal(edits.length, 0);
+  await cancel.click();
+  assert.equal(await cancel.isVisible(), false);
   async function open(port) {
     const popup = context.waitForEvent("page");
     await openButton(port).click();
@@ -93,7 +99,8 @@ test("route readiness controls launch and removing one port keeps the other app 
   const first = await open(3000);
   const second = await open(8080);
   await page.getByRole("button", {name: "Remove port 3000"}).click();
-  await page.getByRole("button", {name:"Remove", exact:true}).click();
+  await page.getByRole("button", {name: "Refresh port status"}).click();
+  await row(3000).getByRole("button", {name:"Remove", exact:true}).click();
   await row(3000).waitFor({state: "detached"});
   assert.deepEqual(edits, [{uid: "sandbox-uid", revision: 1, native_revision: "first",
     configuration: {action: "remove", port: 3000}}]);
