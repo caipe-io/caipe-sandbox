@@ -22,6 +22,7 @@ from openshell._proto import (
 from openshell._proto import (
     openshell_pb2_grpc as rpc,
 )
+from portal.integrations.openshell.volumes import workspace_driver_config
 from portal.integrations.openshell.workspace_handoff import WorkspaceHandoff
 
 CONTEXT = "kind-caipe-resize-proof"
@@ -135,23 +136,7 @@ def proof(stub, core, custom):
                 "template": {
                     "image": image,
                     "resources": resources,
-                    "driver_config": {
-                        "kubernetes": {
-                            "volumes": [
-                                {
-                                    "name": "home",
-                                    "persistent_volume_claim": {"claim_name": claim},
-                                }
-                            ],
-                            "containers": {
-                                "agent": {
-                                    "volume_mounts": [
-                                        {"name": "home", "mount_path": HOME}
-                                    ]
-                                }
-                            },
-                        }
-                    },
+                    "driver_config": workspace_driver_config(claim, HOME),
                 },
                 "policy": {
                     "version": 1,

@@ -66,6 +66,33 @@ def home_path(spec):
     return home
 
 
+def workspace_driver_config(claim, home):
+    return {
+        "kubernetes": {
+            "volumes": [
+                {
+                    "name": "portal-workspace",
+                    "persistent_volume_claim": {
+                        "claim_name": claim,
+                        "read_only": False,
+                    },
+                }
+            ],
+            "containers": {
+                "agent": {
+                    "volume_mounts": [
+                        {
+                            "name": "portal-workspace",
+                            "mount_path": home,
+                            "read_only": False,
+                        }
+                    ]
+                }
+            },
+        }
+    }
+
+
 def prepare(draft, settings):
     if not enabled(settings):
         return draft
@@ -81,30 +108,9 @@ def prepare(draft, settings):
             CLASS: settings.storage_class,
         }
     )
-    body["spec"]["template"]["driver_config"] = {
-        "kubernetes": {
-            "volumes": [
-                {
-                    "name": "portal-workspace",
-                    "persistent_volume_claim": {
-                        "claim_name": claim_name(body),
-                        "read_only": False,
-                    },
-                }
-            ],
-            "containers": {
-                "agent": {
-                    "volume_mounts": [
-                        {
-                            "name": "portal-workspace",
-                            "mount_path": home_path(body["spec"]),
-                            "read_only": False,
-                        }
-                    ]
-                }
-            },
-        }
-    }
+    body["spec"]["template"]["driver_config"] = workspace_driver_config(
+        claim_name(body), home_path(body["spec"])
+    )
     snapshot = deepcopy(draft.profile_snapshot)
     snapshot["spec"] = deepcopy(body["spec"])
     if len(encoded(snapshot).encode()) > MAX_SNAPSHOT_BYTES:
