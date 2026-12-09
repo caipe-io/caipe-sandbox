@@ -118,22 +118,25 @@ Expose that path through ingress too. Agents connect to Sandbox's public MCP URL
 independently of whether the portal is standalone or embedded in CAIPE.
 The bundled ingress exposes the discovery path automatically when MCP is enabled.
 
-Use the shared `auth.existingSecret` session secret across replicas. Helm supplies each portal's Pod
-UID/IP. Follow-up reads/cancellation are forwarded only to the replica in the signed session handle,
-and revalidate the caller there. Allow portal-to-portal TCP 8000 in operator network policies.
-Without peer connectivity, errors preserve the session handle and report the outcome as uncertain.
+Use the shared `auth.existingSecret` session secret across replicas. Apply the portal metadata
+migration through `0012_mcp_executions` before starting the updated portal. It adds execution
+records to the existing SQLite or PostgreSQL store. Replicas must share the same metadata database.
+During a rolling upgrade, older replicas can service only handles issued by the older release.
+Keep existing peer connectivity during the rollout to allow those commands to drain.
 
-Limits are configured under `mcp`: active sessions per replica, remote execution timeout, foreground
-response waiting, retained output bytes and completed-output retention. Session state and output live
-in memory; no command journal or background job table is created. The per-VM setting is saved as:
+Each command reserves a record before dispatch. It contains the sandbox and workload identity,
+initiating user and OAuth subject, client ID, deadline, cancellation request and confirmed exit.
+The command, stdin, stdout, stderr and bearer token are excluded from portal storage. The sandbox
+needs Python 3 with the standard SQLite module and a writable private temporary directory.
+A detached supervisor retains a bounded output spool there. A shell collaborator with access to
+that workload can read, alter, or delete its files.
 
-```yaml
-mcp:
-  enabled: true
-```
-
-The additive metadata migration starts all existing sandboxes disabled. Apply the existing schema
-upgrade procedure; enabling a VM does not restart its Pod or change its native specification.
+Limits under `mcp` control concurrent commands admitted per launching replica, remote timeout,
+foreground wait, retained output bytes and completed-output retention. Both foreground and
+background calls use the same session handle. Each portal worker checks due records in small
+batches, verifies current shell access, and requests cancellation on the original workload if
+access was revoked. Discovery resumes when a replica is available. The command deadline is
+enforced inside the sandbox during a portal outage.
 
 ### Help agents direct users to the portal
 
@@ -148,8 +151,8 @@ or provide an authenticated shortcut.
 
 ## Lifecycle and troubleshooting
 
-- **Live, not durable:** background mode survives individual MCP calls, but not loss of its owning
-  portal process. Another replica can forward calls while the owner is alive. It cannot recover lost output.
+- **Replica loss.** Send the original handle to any updated replica to read or cancel the same
+  execution. Replacing the underlying sandbox workload makes its spool unavailable.
 - **Unknown outcome:** an interrupted connection is not proof that a command failed or stopped.
   Inspect the same sandbox before repeating a command. There is no automatic launch retry/deduplication.
 - **Cancellation:** the wrapper signals its owned process group and escalates if needed. A request
@@ -157,10 +160,13 @@ or provide an authenticated shortcut.
   is used by the wrapper for its execution deadline; command-specific exit codes still need interpretation.
   On restricted Linux runtimes, it uses individually targeted signals with `/proc` identity checks.
   Processes that detach into another session need their own shutdown or service management.
-- **Opt-out/revocation:** further MCP calls are blocked; active execution attachments close after the
-  access recheck. Closing an attachment does not guarantee termination in every failure condition.
-- **Retention/output:** completed output expires; bounded buffers explicitly report truncation. Jobs
-  do not automatically restart when a VM resumes or a portal replica is replaced.
+- **Opt-out or revoked shell access.** Subsequent reads and cancellations require current permission.
+  Removing a shell grant or disabling MCP records a cancellation request in the same transaction.
+  A worker acts on it independently of client polling, even if access is granted again. Network outages can delay confirmation.
+- **Missing output.** A known exit code remains available if the logs disappear. If the execution
+  record disappears from the sandbox before an exit is confirmed, inspect the workload before retrying.
+- **Retention.** Expired results become inaccessible through MCP. The portal cleans the sandbox spool.
+  An unreachable sandbox can retain files until a later cleanup or its next execution.
 - **Authentication:** check issuer, audience, scopes, verified-email policy and OAuth client registration.
   Permission errors never substitute another VM or broaden access.
 

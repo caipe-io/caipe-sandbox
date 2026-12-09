@@ -32,9 +32,11 @@ from . import (
     StorageError,
 )
 from .database import DatabaseSettings
+from .executions import ExecutionRecords
 from .schema import (
     attachments,
     controls,
+    executions,
     grants,
     leases,
     preview_launches,
@@ -59,6 +61,7 @@ def grant_scope(columns):
 class SQLMetadataStore:
     def __init__(self, settings: DatabaseSettings):
         self.engine = settings.engine()
+        self.executions = ExecutionRecords(self._transaction, self._database_time)
         self.migration_lock_timeout_ms = settings.timeout_seconds * 1000
 
     def close(self):
@@ -929,6 +932,23 @@ class SQLMetadataStore:
                         for principal, role in members.items()
                     ],
                 )
+            # Latch revocation even if access is granted again before the next worker sweep.
+            removed = [
+                actor for actor, role in current.grants.items()
+                if role == "shell" and members.get(actor) != "shell"
+            ]
+            if removed:
+                affected = sa.exists().where(
+                    siblings,
+                    sandboxes.c.id == executions.c.sandbox_id,
+                    sandboxes.c.owner != executions.c.actor,
+                    sandboxes.c.scope_owner != executions.c.actor,
+                )
+                connection.execute(
+                    executions.update()
+                    .where(executions.c.slot.is_not(None), executions.c.actor.in_(removed), affected)
+                    .values(cancel_requested=True, due=0)
+                )
             return self._record(connection, sandbox_id)
 
     def save_sandbox_control(self, sandbox_id, control, *, expected_revision):
@@ -949,6 +969,12 @@ class SQLMetadataStore:
             manifest = self._locked_manifest(connection, sandbox_id, expected_revision)
             manifest.setdefault("integrations", {})["mcp"] = value.model_dump()
             self._revise(connection, sandbox_id, expected_revision, manifest=manifest)
+            if not value.enabled:
+                connection.execute(
+                    executions.update()
+                    .where(executions.c.sandbox_id == str(sandbox_id), executions.c.slot.is_not(None))
+                    .values(cancel_requested=True, due=0)
+                )
             return self._record(connection, sandbox_id)
 
     def begin_operation(
