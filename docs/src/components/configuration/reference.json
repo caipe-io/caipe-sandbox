@@ -1583,6 +1583,11 @@
       "default": ""
     },
     {
+      "path": "PORTAL_REPLICA_SELECTOR",
+      "type": "str",
+      "default": ""
+    },
+    {
       "path": "PORTAL_BASE_PATH",
       "type": "str",
       "default": "/agent-sandbox-portal"

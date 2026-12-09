@@ -107,8 +107,15 @@ def update(backend, sandbox, update, actor):
         raise HTTPException(
             422, "Choose an application port to add or remove"
         ) from None
-    with span("exposed_port_change", actor=actor, sandbox_owner=sandbox.owner,
-              sandbox_id=str(sandbox.record.id), port=change.port, port_action=change.action):
+    with span(
+        "exposed_port_change",
+        category="audit",
+        actor=actor,
+        sandbox_owner=sandbox.owner,
+        sandbox_id=str(sandbox.record.id),
+        port=change.port,
+        port_action=change.action,
+    ):
         return _apply(backend.store, sandbox, update, actor, change)
 
 
@@ -125,24 +132,19 @@ def _apply(store, sandbox, update, actor, change):
         raise HTTPException(
             422, "Choose an offered Ingress class when exposing a new port"
         )
+    previous = next((p for p in saved_ports(record) if p["port"] == change.port), None)
     desired = {"enabled": change.action != "remove"}
     if change.action == "share":
-        entry = store.metadata.exposed_port_entries(record.id, change.port).get(
-            str(change.port)
-        )
-        if not entry or not entry["desired"]["enabled"]:
+        if previous is None:
             raise HTTPException(409, "Expose this port before sharing it")
-        desired = {**entry["desired"], "sharing": change.sharing.model_dump()}
+        desired.update(previous, sharing=change.sharing.model_dump())
     if change.action == "add":
         if change.port not in platform.ports(options(record)):
             raise HTTPException(422, "Port is outside the profile or platform policy")
         desired["ingressClass"] = change.ingressClass or platform.ingress.className
         if change.sharing is not None:
             desired["sharing"] = change.sharing.model_dump()
-        current = store.metadata.exposed_port_entries(record.id, change.port).get(
-            str(change.port)
-        )
-        if current and current["desired"]["enabled"]:
+        if previous is not None:
             raise HTTPException(
                 409, "Remove this exposure before choosing a new Ingress class"
             )
@@ -166,6 +168,8 @@ def _apply(store, sandbox, update, actor, change):
         sandbox_id=str(record.id),
         action=change.action,
         port=change.port,
+        previous_ingress_class=previous.get("ingressClass") if previous else None,
+        previous_sharing_mode=sharing({"desired": previous}).mode if previous else None,
         ingress_class=desired.get("ingressClass"),
         sharing_mode=sharing({"desired": desired}).mode if desired["enabled"] else None,
     )

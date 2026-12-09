@@ -27,8 +27,6 @@ class Settings:
     )
     database_backend: str = ""
     operation_lease_seconds: int = 120
-    pod_uid: str = ""
-    replica_selector: str = ""
     terminal_io_workers: int = 32
     reconcile_interval_seconds: int = 30
     max_sandboxes_per_user: int = 0
@@ -80,6 +78,7 @@ class Settings:
     mcp_policy: str = '{"enabled":false}'
     pod_uid: str = ""
     pod_ip: str = ""
+    replica_selector: str = ""
     base_path: str = "/agent-sandbox-portal"
 
     @classmethod

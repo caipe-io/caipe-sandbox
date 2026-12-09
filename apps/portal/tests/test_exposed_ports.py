@@ -944,3 +944,7 @@ def test_admin_manages_private_ports_without_granting_app_access(setup, caplog):
     assert [(r["actor"], r["sandbox_owner"], r["action"]) for r in audit] == [
         ("operator@example.test", OWNER, action) for action in ("add", "add", "share", "remove")
     ]
+    assert [(r["previous_sharing_mode"], r["sharing_mode"]) for r in audit] == [
+        (None, "private"), (None, "private"), ("private", "link"), ("link", None)
+    ]
+    assert audit[-1]["previous_ingress_class"] == "internal"
