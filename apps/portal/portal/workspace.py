@@ -44,6 +44,17 @@ class WorkspaceRequest(BaseModel):
     )
 
 
+def workspace_target(store, sandbox, actor, uid):
+    if sandbox.uid != uid:
+        raise HTTPException(409, "Sandbox changed; refresh and retry")
+    if sandbox.requested_mode == "Suspended" or sandbox.deleting:
+        raise HTTPException(409, "Resume the sandbox before editing startup and services")
+    target = store.execution(str(sandbox.record.id), actor, sandbox.owner)
+    if target.sandbox_uid != uid:
+        raise HTTPException(409, "Sandbox changed; refresh and retry")
+    return target
+
+
 class Workspace:
     def run(self, target, body):
         conn = None

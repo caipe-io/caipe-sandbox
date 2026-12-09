@@ -43,12 +43,36 @@
 
 .port-class { color: var(--muted); font-size: 13px; }
 .ports-confirm { grid-column: 1 / -1; flex-wrap: wrap; }
-.port-editor-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
-.port-editor-fields input[readonly] { background: var(--inset); color: var(--muted); }
+.port-editor { padding: 20px; }
+.port-editor .dialog-top h2 { display: flex; align-items: center; gap: 10px; }
+.port-editor .dialog-top h2 .icon { width: 20px; height: 20px; color: var(--accent); }
+.port-editor-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--inset);
+}
+.port-editor-fields label { min-width: 0; }
+.port-editor-fields :is(input, select, .select-field) { width: 100%; }
+.port-editor-fields input[readonly] {
+  padding: 0; border: 0; border-radius: 0;
+  background: transparent; color: var(--ink); font: 600 13px/1.5 var(--mono);
+  text-overflow: ellipsis;
+}
+.port-routing-hint { grid-column: 1 / -1; color: var(--muted); font-size: 11px; }
+.port-routing-hint .icon { width: 13px; height: 13px; margin-inline-end: 4px; }
+.port-editor [data-audience] { color: var(--ink); font-size: 13px; }
+#sharing-dialog.port-editor [data-description] { margin-block-start: -6px; }
+.port-editor .dialog-actions { border-top: 1px solid var(--line); padding-top: 14px; }
 .port-editor-url { display: flex; align-items: end; gap: 8px; }
 .port-editor-url label { min-width: 0; flex: 1; }
-.port-editor-url textarea { width: 100%; resize: none; font: 12px/1.4 var(--mono); overflow-wrap: anywhere; }
-.port-editor-locked { position: relative; display: block; }
-.port-editor-locked input { width: 100%; padding-inline-end: 32px; }
-.port-editor-locked .icon { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.port-editor-url input { width: 100%; height: var(--button-height); font: 12px var(--mono); text-overflow: ellipsis; }
+.port-editor-url button { flex-shrink: 0; }
 .port-copy-message:empty { display: none; }
+@media (max-width: 380px) {
+  .port-editor { padding: 16px; }
+  .port-editor-fields { padding: 10px; }
+}

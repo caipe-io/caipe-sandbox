@@ -89,6 +89,7 @@ def test_terminal_reports_server_timeout_with_log_id(setup, monkeypatch, caplog,
         assert error["stage"] == stage
         assert error["request_id"] in caplog.text
         assert "timed out" in error["message"]
+        assert not browser.app.state.terminal_activity.counts
 
 
 def test_terminal_sanitizes_exec_api_error(setup, monkeypatch):
@@ -111,7 +112,10 @@ def test_two_terminals_for_one_sandbox_have_independent_exec_connections(
     setup, monkeypatch
 ):
     browser, store, _, _ = setup
-    name = store.create(OWNER).reference["metadata"]["name"]
+    sandbox = store.create(OWNER)
+    name = sandbox.reference["metadata"]["name"]
+    counts = browser.app.state.terminal_activity.counts
+    sandbox_id = str(sandbox.record.id)
     first_closed, second_closed = threading.Event(), threading.Event()
     first_input, second_input = threading.Event(), threading.Event()
 
@@ -135,15 +139,18 @@ def test_two_terminals_for_one_sandbox_have_independent_exec_connections(
         assert ws1.receive_json(mode="binary") == {"type": "ready"}
         with browser.websocket_connect(path, headers=HEADERS) as ws2:
             assert ws2.receive_json(mode="binary") == {"type": "ready"}
+            assert counts == {sandbox_id: 2}
             ws1.send_json({"type": "input", "data": "echo first\n"})
             ws2.send_json({"type": "input", "data": "echo second\n"})
             assert first_input.wait(2) and second_input.wait(2)
             first.write_stdin.assert_called_once_with("echo first\n")
             second.write_stdin.assert_called_once_with("echo second\n")
         assert second_closed.wait(2)
+        assert counts == {sandbox_id: 1}
         assert not first_closed.is_set()
         first_input.clear()
         ws1.send_json({"type": "input", "data": "still connected\n"})
         assert first_input.wait(2)
         first.write_stdin.assert_called_with("still connected\n")
     assert first_closed.wait(2)
+    assert not counts

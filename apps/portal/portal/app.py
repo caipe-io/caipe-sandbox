@@ -53,9 +53,10 @@ from .storage import Conflict, StorageError
 from .storage import MCPConfiguration
 from .storage.database import DatabaseSettings
 from .telemetry import RequestTelemetry, Tracing, bind, event, span
+from .terminal_activity import TerminalActivity
 from .terminal import TerminalDrain, TerminalIO, attach_exec, warn_restart
 from .tools import ToolStatus
-from .workspace import Workspace, WorkspaceRequest
+from .workspace import Workspace, WorkspaceRequest, workspace_target as resolve_workspace_target
 
 STATIC = Path(__file__).parent / "static"
 AUTH_RECHECK_SECONDS = 30
@@ -191,6 +192,9 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
                     duration_label(settings.drain_seconds),
                 )
 
+            activity = TerminalActivity(app.state.store, settings)
+            app.state.terminal_activity = activity
+            publisher = asyncio.create_task(activity.publish())
             tasks = [asyncio.create_task(announce_drain())]
             reconciliation_stop = threading.Event()
 
@@ -288,6 +292,8 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
+                activity.stopping.set()
+                await publisher
                 app.state.terminal_io.close()
                 await asyncio.to_thread(app.state.store.close)
                 await asyncio.to_thread(telemetry.close)
@@ -663,11 +669,19 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
         control_policy, version = await asyncio.to_thread(app.state.store.controls.read)
         observations = await asyncio.to_thread(app.state.store.status_views, items)
         badges = await asyncio.to_thread(
-            port_panel.badges, app.state.store, items, principal.owner
+            port_panel.badges, app.state.store, items, principal.owner, admin=True
         )
+        terminals, counts = await asyncio.to_thread(app.state.terminal_activity.summary)
         rows = []
         for sandbox, row in zip(items, observations, strict=True):
             row["exposed_ports"] = badges.get(str(sandbox.record.id), [])
+            if row["exposed_ports"] and not any(
+                panel["id"] == "exposedPorts" for panel in row["control_panels"]
+            ):
+                row["control_panels"].append(port_panel.descriptor)
+            row["active_terminals"] = (
+                counts.get(str(sandbox.record.id), 0) if terminals["total"] is not None else None
+            )
             row["provider"] = sandbox.provider
             row["disabled_reason"] = disabled(sandbox, control_policy)
             row["disabled"] = bool(row["disabled_reason"])
@@ -703,6 +717,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
                 "default_profile": settings.default_profile,
                 "resource_policy": policy(settings).model_dump(),
                 "sandboxes": rows,
+                "terminal_activity": terminals,
             },
             headers={"Cache-Control": "no-store"},
         )
@@ -985,16 +1000,9 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
         sandbox = await asyncio.to_thread(
             app.state.store.shared_get, name, actor, owner or actor, True
         )
-        if sandbox.uid != uid:
-            raise HTTPException(409, "Sandbox changed; refresh and retry")
-        if sandbox.requested_mode == "Suspended" or sandbox.deleting:
-            raise HTTPException(
-                409, "Resume the sandbox before editing startup and services"
-            )
-        target = await asyncio.to_thread(app.state.store.execution, name, actor, owner)
-        if target.sandbox_uid != uid:
-            raise HTTPException(409, "Sandbox changed; refresh and retry")
-        return target
+        return await asyncio.to_thread(
+            resolve_workspace_target, app.state.store, sandbox, actor, uid
+        )
 
     @app.get(prefix + "/api/sandboxes/{name}/workspace")
     async def workspace_state(
@@ -1134,11 +1142,9 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
         principal.require_admin()
         sandbox = await asyncio.to_thread(app.state.store.admin_get, name, namespace)
         result = await asyncio.to_thread(
-            app.state.store.integration_panel, sandbox, panel
+            app.state.store.integration_panel, sandbox, panel, admin=True
         )
         result["can_edit"] = True
-        if panel == "exposedPorts":
-            result = port_panel.for_viewer(result, sandbox.owner, principal.owner)
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     @app.put(prefix + "/api/admin/sandboxes/{name}/integrations/{panel}")
@@ -1374,8 +1380,9 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
                     attach, TERMINAL_CONNECT_SECONDS, run=app.state.terminal_io.run
                 )
                 drain.require_accepting()
-                session.active = True
                 await ws.send_bytes(b'{"type":"ready"}')
+                session.active = True
+                app.state.terminal_activity.attach(str(sandbox.record.id))
                 logger.info(
                     "terminal_ready id=%s namespace=%s sandbox=%s",
                     request_id,
@@ -1497,6 +1504,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
         finally:
             watcher.cancel()
             if session.active:
+                app.state.terminal_activity.detach(str(sandbox.record.id))
                 event(
                     "terminal_disconnected",
                     category="audit",

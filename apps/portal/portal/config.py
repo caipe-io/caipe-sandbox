@@ -78,6 +78,7 @@ class Settings:
     mcp_policy: str = '{"enabled":false}'
     pod_uid: str = ""
     pod_ip: str = ""
+    replica_selector: str = ""
     base_path: str = "/agent-sandbox-portal"
 
     @classmethod

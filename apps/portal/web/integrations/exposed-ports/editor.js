@@ -13,7 +13,9 @@ export function openPortEditor(state, exposure, searchPeople, save) {
       ...(!exposure && classes.length ? {ingressClass:route.value} : {}),
     }),
   });
+  dialog.classList.add("port-editor");
   const form = dialog.querySelector("form");
+  form.querySelector("h2").insertAdjacentHTML("afterbegin", icon("network"));
   const fields = document.createElement("div");
   fields.className = "port-editor-fields";
   function field(label, control) {
@@ -25,13 +27,6 @@ export function openPortEditor(state, exposure, searchPeople, save) {
       span.className = "select-field";
       span.append(control);
       wrapper.append(span);
-    } else if (control.readOnly) {
-      const lockedField = document.createElement("span");
-      lockedField.className = "port-editor-locked";
-      lockedField.title = control.title;
-      lockedField.innerHTML = icon("lock");
-      lockedField.prepend(control);
-      wrapper.append(lockedField);
     } else wrapper.append(control);
     fields.append(wrapper);
   }
@@ -59,6 +54,18 @@ export function openPortEditor(state, exposure, searchPeople, save) {
   }
   field("Application port", port);
   if (exposure || classes.length > 1) field("Ingress class", route);
+  const usedPorts = (state.exposures || []).map(item => item.port);
+  if (exposure || (!state.any_port && usedPorts.length)) {
+    const hint = document.createElement("small");
+    hint.className = "port-routing-hint";
+    if (exposure) {
+      hint.innerHTML = icon("lock");
+      hint.append("Remove and re-expose this port to change its routing.");
+    } else {
+      hint.textContent = "Already exposed: " + usedPorts.join(", ");
+    }
+    fields.append(hint);
+  }
   const portNumber = () => Number(port.value);
   const audience = form.elements.mode;
   audience.closest("label").before(fields);
@@ -67,8 +74,8 @@ export function openPortEditor(state, exposure, searchPeople, save) {
   close.setAttribute("aria-label", "Close port editor");
   close.title = "Close port editor";
   const link = form.querySelector("[data-link]");
-  link.innerHTML = `<div class="port-editor-url"><label>App URL<textarea rows="2" readonly></textarea></label><button type="button" class="secondary">${icon("copy")}Copy link</button></div><p role="status" class="hint port-copy-message"></p>`;
-  const url = link.querySelector("textarea");
+  link.innerHTML = `<div class="port-editor-url"><label>App URL<input type="text" readonly></label><button type="button" class="secondary">${icon("copy")}Copy link</button></div><p role="status" class="hint port-copy-message"></p>`;
+  const url = link.querySelector("input");
   const copy = link.querySelector("button");
   const feedback = link.querySelector("[role=status]");
   function preview() {
@@ -77,10 +84,6 @@ export function openPortEditor(state, exposure, searchPeople, save) {
     const address = exposure ? exposure.url : validPort && choice?.url_template?.replace("{port}", String(portNumber()));
     link.hidden = audience.value !== "link" || !address;
     url.value = address || "";
-    if (audience.value === "link" && access.mode !== "link") {
-      form.querySelector("[data-description]").textContent =
-        "Save to allow anyone who can reach this URL to open the app without signing in.";
-    }
     feedback.textContent = "";
   }
   copy.onclick = async () => {

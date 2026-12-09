@@ -320,3 +320,93 @@ def test_admin_terminal_exec_target_and_revocation(admin_setup, monkeypatch):
         with pytest.raises(WebSocketDisconnect):
             ws.receive_text()
     assert not terminal.opened
+
+
+def test_terminal_inventory_combines_replicas_and_handles_missing_reports(admin_setup, monkeypatch):
+    browser, store, kube = admin_setup
+    activity = browser.app.state.terminal_activity
+    activity.settings = replace(activity.settings, pod_uid="a", replica_selector="app=portal")
+    first = str(store.create(OWNER).record.id)
+    second = str(store.create(OTHER).record.id)
+    for uid, counts in [("a", {first: 1}), ("b", {first: 1, second: 1}), ("retired", {first: 9})]:
+        store.metadata.publish_terminal_counts(uid, counts, 20)
+
+    def pod(uid, draining=False):
+        return SimpleNamespace(metadata=SimpleNamespace(uid=uid, deletion_timestamp=draining or None),
+                               status=SimpleNamespace(phase="Running"))
+
+    roster = Mock(return_value=SimpleNamespace(items=[pod("a"), pod("b", draining=True)]))
+    monkeypatch.setattr(kube, "list_namespaced_pod", roster)
+    def inventory():
+        response = browser.get(BASE + "/admin/sandboxes", headers=HEADERS)
+        assert response.is_success
+        data = response.json()
+        return data["terminal_activity"], {s["portal_id"]: s["active_terminals"] for s in data["sandboxes"]}
+
+    summary, rows = inventory()
+    assert summary["coverage"] == "complete" and summary["total"] == 3 and summary["observed_at"]
+    assert rows == {first: 2, second: 1}
+    roster.assert_any_call(activity.settings.portal_namespace, label_selector="app=portal", _request_timeout=3)
+    roster.return_value.items = [pod("a"), pod("replacement")]
+    summary, rows = inventory()
+    assert summary["coverage"] == "partial" and summary["total"] == 1
+    assert rows == {first: 1, second: 0}
+    roster.side_effect = ApiException(403)
+    assert inventory()[0]["coverage"] == "partial"
+    monkeypatch.setattr(store.metadata, "fresh_terminal_counts", Mock(side_effect=RuntimeError))
+    summary, rows = inventory()
+    assert summary == {"coverage": "unavailable", "total": None, "observed_at": None}
+    assert list(rows.values()) == [None, None]
+
+
+def test_two_portals_report_attached_user_and_admin_terminals(monkeypatch):
+    from contextlib import ExitStack
+    from portal import terminal_activity
+
+    monkeypatch.setattr(terminal_activity, "HEARTBEAT_SECONDS", 0.05)
+    kube = AdminKubernetes()
+    roster = [
+        SimpleNamespace(metadata=SimpleNamespace(uid=uid), status=SimpleNamespace(phase="Running"))
+        for uid in ("replica-a", "replica-b")
+    ]
+    monkeypatch.setattr(kube, "list_namespaced_pod", Mock(return_value=SimpleNamespace(items=roster)))
+    def attach(*args, **kwargs):
+        stream = Mock()
+        stream.is_open.return_value = True
+        stream.update.side_effect = lambda **kwargs: time.sleep(0.005)
+        stream.read_all.return_value = ""
+        stream.read_channel.return_value = ""
+        return stream
+    monkeypatch.setattr(execution, "stream", attach)
+
+    with ExitStack() as stack:
+        clients = []
+        for pod in roster:
+            settings = replace(SETTINGS, admin_emails=json.dumps([OWNER]),
+                               pod_uid=pod.metadata.uid, replica_selector="app=portal")
+            store = Store(settings, custom=kube, core=kube,
+                          namespaces=UserNamespaces(settings, kube, kube, kube), metadata=kube.metadata)
+            clients.append(stack.enter_context(TestClient(create_app(settings, store, Omnigent()))))
+
+        first, second = store.create(OWNER), store.create(OTHER)
+        path = BASE + f"/sandboxes/{first.name}/terminal"
+        admin_path = BASE + f"/admin/sandboxes/{second.name}/terminal?namespace={second.scope}"
+
+        def expect_counts(one, two):
+            until = time.monotonic() + 5
+            while time.monotonic() < until:
+                body = clients[0].get(BASE + "/admin/sandboxes", headers=HEADERS).json()
+                summary = body["terminal_activity"]
+                rows = {r["portal_id"]: r["active_terminals"] for r in body["sandboxes"]}
+                if (summary["coverage"] == "complete" and summary["total"] == one + two
+                    and rows == {str(first.record.id): one, str(second.record.id): two}):
+                    return
+                time.sleep(0.02)
+            pytest.fail(f"Terminal counts did not converge: {summary}, {rows}")
+
+        with ExitStack() as sessions:
+            for browser, url in [(clients[0], path), (clients[1], path), (clients[1], admin_path)]:
+                ws = sessions.enter_context(browser.websocket_connect(url, headers=HEADERS))
+                assert ws.receive_json(mode="binary") == {"type": "ready"}
+            expect_counts(2, 1)
+        expect_counts(0, 0)

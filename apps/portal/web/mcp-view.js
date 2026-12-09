@@ -7,9 +7,9 @@ export function mcpAction(row, configuration, allowed, attributes = "") {
   return `<button class="secondary" type="button" data-action="mcp" data-id="${esc(row.id)}" ${attributes}>${icon("terminal")}${row.mcp?.enabled ? "Disable MCP" : "Enable MCP"}</button>`;
 }
 
-export function mcpEnabledBadge(row, configuration) {
+export function mcpEnabledBadge(row, configuration, attributes = "") {
   if (!configuration?.enabled || !row?.portal_id || !row.mcp?.enabled) return "";
-  return `<button class="machine-feature-badge mcp-enabled-badge" type="button" data-action="mcp" data-id="${esc(row.id)}" aria-haspopup="dialog" title="View MCP connection details. Sign-in and existing shell permissions are required.">MCP Enabled</button>`;
+  return `<button class="machine-feature-badge mcp-enabled-badge" type="button" data-action="mcp" data-id="${esc(row.id)}" ${attributes} aria-haspopup="dialog" title="View MCP connection details. Sign-in and existing shell permissions are required.">MCP Enabled</button>`;
 }
 
 export function mcpDialogContent(row, configuration, enabled, canManage = true) {

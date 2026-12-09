@@ -5,7 +5,7 @@ export function inventoryQuery(search) {
     view: params.get("view") === "admin" ? "admin" : "mine",
     owner: (params.get("owner") || "").slice(0, 256),
     query: (params.get("q") || "").slice(0, 256),
-    profile: (params.get("profile") || "").slice(0, 256),
+    linkPorts: params.get("ports") === "link",
   };
 }
 
@@ -82,9 +82,10 @@ export function createInventoryQueryNavigation({ env = window, basePath, onResto
   return {
     initialize() { onRestore(inventoryQuery(env.location.search)); },
     read: () => inventoryQuery(env.location.search),
-    filters(query, profile, mode = "push") {
+    filters(query, linkPorts, mode = "push") {
       const url = new URL(env.location.href);
-      for (const [name, value] of [["q", query], ["profile", profile]]) {
+      url.searchParams.delete("profile");
+      for (const [name, value] of [["q", query], ["ports", linkPorts ? "link" : ""]]) {
         if (value) url.searchParams.set(name, value.slice(0, 256)); else url.searchParams.delete(name);
       }
       apply(url, mode);

@@ -109,3 +109,23 @@ CPU/memory and gateway/database pressure stay within your chosen thresholds.
 Include one controlled portal replacement, policy changes, lifecycle operations
 and cleanup under load. Record the tested image/chart/runtime versions and
 concurrency; do not turn a local benchmark result into a universal engineer limit.
+
+## Active terminals in Admin Status
+
+The administrator inventory shows the number of attached browser terminals for each
+sandbox and a fleet total across all portal pods. Searching or filtering the table
+keeps the fleet total visible. Two tabs with active terminal connections count as
+two terminals. A failed connection contributes zero. MCP executions have their
+own lifecycle and are excluded.
+
+Each portal pod publishes its counts every five seconds, including while draining.
+The portal compares reports with pods in its deployment and ignores reports older
+than 20 seconds. The observation time is the oldest contributing report. A
+partial result shows the observed minimum. A VM with no observed terminals has
+an unknown count until all replicas have reported. If there are no usable reports,
+the view shows that counts are unavailable.
+
+The Helm chart supplies the pod UID, release-specific selector, and permission to
+list pods in the portal namespace. Upgrade to metadata revision
+`0013_terminal_activity` with the schema-change procedure above. Snapshots contain
+only the pod UID, timestamp, sandbox IDs, and counts.

@@ -5,7 +5,7 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from ...telemetry import event
+from ...telemetry import event, span
 from .sharing import PortSharing, sharing, visible_ports
 from .profile import (
     Port,
@@ -101,15 +101,26 @@ def read(backend, native, record):
 
 
 def update(backend, sandbox, update, actor):
-    store, record = backend.store, sandbox.record
     try:
         change = Change.model_validate(update.configuration)
     except ValidationError:
         raise HTTPException(
             422, "Choose an application port to add or remove"
         ) from None
-    if actor != record.owner:
-        raise HTTPException(403, "Only the owner can change a port")
+    with span(
+        "exposed_port_change",
+        category="audit",
+        actor=actor,
+        sandbox_owner=sandbox.owner,
+        sandbox_id=str(sandbox.record.id),
+        port=change.port,
+        port_action=change.action,
+    ):
+        return _apply(backend.store, sandbox, update, actor, change)
+
+
+def _apply(store, sandbox, update, actor, change):
+    record = sandbox.record
     if change.action == "share" and change.sharing is None:
         raise HTTPException(422, "Choose who can open this port")
     if change.action == "remove" and change.sharing is not None:
@@ -121,24 +132,19 @@ def update(backend, sandbox, update, actor):
         raise HTTPException(
             422, "Choose an offered Ingress class when exposing a new port"
         )
+    previous = next((p for p in saved_ports(record) if p["port"] == change.port), None)
     desired = {"enabled": change.action != "remove"}
     if change.action == "share":
-        entry = store.metadata.exposed_port_entries(record.id, change.port).get(
-            str(change.port)
-        )
-        if not entry or not entry["desired"]["enabled"]:
+        if previous is None:
             raise HTTPException(409, "Expose this port before sharing it")
-        desired = {**entry["desired"], "sharing": change.sharing.model_dump()}
+        desired.update(previous, sharing=change.sharing.model_dump())
     if change.action == "add":
         if change.port not in platform.ports(options(record)):
             raise HTTPException(422, "Port is outside the profile or platform policy")
         desired["ingressClass"] = change.ingressClass or platform.ingress.className
         if change.sharing is not None:
             desired["sharing"] = change.sharing.model_dump()
-        current = store.metadata.exposed_port_entries(record.id, change.port).get(
-            str(change.port)
-        )
-        if current and current["desired"]["enabled"]:
+        if previous is not None:
             raise HTTPException(
                 409, "Remove this exposure before choosing a new Ingress class"
             )
@@ -153,18 +159,21 @@ def update(backend, sandbox, update, actor):
         desired,
         update.revision,
     )
-    if change.action == "add":
-        event(
-            "exposed_port_routing",
-            category="audit",
-            outcome="accepted",
-            actor=actor,
-            sandbox_id=str(record.id),
-            port=change.port,
-            ingress_class=desired["ingressClass"],
-            sharing_mode=(change.sharing or PortSharing()).mode,
-        )
-    return store.get(str(record.id), actor)
+    event(
+        "exposed_port_update",
+        category="audit",
+        outcome="accepted",
+        actor=actor,
+        sandbox_owner=record.owner,
+        sandbox_id=str(record.id),
+        action=change.action,
+        port=change.port,
+        previous_ingress_class=previous.get("ingressClass") if previous else None,
+        previous_sharing_mode=sharing({"desired": previous}).mode if previous else None,
+        ingress_class=desired.get("ingressClass"),
+        sharing_mode=sharing({"desired": desired}).mode if desired["enabled"] else None,
+    )
+    return store.get(str(record.id), record.owner)
 
 
 def for_viewer(result, owner, viewer):
@@ -174,25 +183,24 @@ def for_viewer(result, owner, viewer):
     return {**result, "exposures": visible, "available": [], "can_edit": False}
 
 
-def badges(store, sandboxes, actor):
+def saved_ports(record):
+    return record.manifest.get("integrations", {}).get("exposedPorts", {}).get("ports", [])
+
+
+def badges(store, sandboxes, actor, *, admin=False):
     platform = policy(store)
-    if not platform.enabled:
+    if not platform.enabled and not admin:
         return {}
     result = {}
     for sandbox in sandboxes:
         record = sandbox.record
-        if not supports_sandbox(record):
+        if not admin and not supports_sandbox(record):
             continue
         allowed = platform.ports(options(record))
-        ports = (
-            record.manifest.get("integrations", {})
-            .get("exposedPorts", {})
-            .get("ports", [])
-        )
-        for port in ports:
+        for port in saved_ports(record):
             entry = {"desired": port}
             access = sharing(entry)
-            if (
+            if admin or (
                 port["port"] in allowed
                 and platform.selected(entry)
                 and access.allows(actor, sandbox.owner)

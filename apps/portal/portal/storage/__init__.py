@@ -134,6 +134,10 @@ class MetadataStore(Protocol):
 
     executions: "ExecutionRecords"
 
+    def publish_terminal_counts(self, replica: str, counts: dict[str, int], ttl: int) -> None: ...
+
+    def fresh_terminal_counts(self, ttl: int): ...
+
     def reserve_create(
         self,
         intent: SandboxIntent,

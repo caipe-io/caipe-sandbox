@@ -61,12 +61,15 @@ export function openSharing({title, namespace, sandboxes, url, searchPeople, mod
       find("[data-description]").textContent = named ? "Collaborators must sign in to the portal."
         : hadCollaborators ? "Saving removes all collaborator grants in this namespace." : "No one has been added as a collaborator.";
     } else {
+      const description = find("[data-description]");
+      description.classList.toggle("sharing-warning", audience.value === "link");
       const descriptions = {
         private: "Only you can open this app.",
         people: "Recipients must sign in. This grants access to this app only.",
-        link: "Anyone who can reach this URL can use the app without signing in.",
+        link: "Anyone who can reach this link can open the app without signing in to CAIPE."
+          + (mode === "link" ? "" : " Save to apply this change."),
       };
-      find("[data-description]").textContent = descriptions[audience.value];
+      description.textContent = descriptions[audience.value];
     }
   }
 
