@@ -34,18 +34,18 @@ function setup(search = "", embedded = false) {
 
 test("bookmarked inventory filters are bounded without changing authorization or default view", () => {
   assert.deepEqual(inventoryQuery("?view=admin&owner=test-user%40example.test&q=release&profile=engineering"), {
-    view: "admin", owner: "test-user@example.test", query: "release", profile: "engineering",
+    view: "admin", owner: "test-user@example.test", query: "release", linkPorts: false,
   });
   assert.equal(inventoryQuery("?view=unknown").view, "mine");
   assert.equal(inventoryQuery("?q=" + "x".repeat(300)).query.length, 256);
   const app = setup("?view=admin&q=release&profile=engineering"); app.navigation.initialize();
-  assert.equal(app.restored[0].query, "release"); assert.equal(app.restored[0].profile, "engineering");
+  assert.equal(app.restored[0].query, "release"); assert.equal(app.restored[0].linkPorts, false);
   assert.equal(app.scopeChanges(), 0);
 });
 
 test("standalone filters preserve unrelated parameters and hashes and restore Back/Forward", () => {
   const app = setup("?view=admin&assistant=1#inventory"); app.navigation.initialize();
-  app.navigation.filters("rel", "engineering"); app.navigation.filters("release", "engineering", "replace");
+  app.navigation.filters("rel", true); app.navigation.filters("release", true, "replace");
   assert.equal(app.entries.length, 2);
   assert.equal(app.env.location.searchParams.get("assistant"), "1"); assert.equal(app.env.location.hash, "#inventory");
   app.env.history.back(); assert.equal(app.restored.at(-1).query, "");
@@ -54,9 +54,9 @@ test("standalone filters preserve unrelated parameters and hashes and restore Ba
 
 test("hosted filters have one parent history owner and host restoration does not echo", () => {
   const app = setup("?view=admin", true); app.connect(); app.navigation.initialize(); app.messages.length = 0;
-  app.navigation.filters("release", "engineering");
+  app.navigation.filters("release", true);
   assert.equal(app.entries.length, 1);
-  assert.deepEqual(app.messages.at(-1), { type: "caipe.agenticApp.navigate.v1", version: "1.0", appId: "sandbox", href: "/apps/sandbox?view=admin&q=release&profile=engineering", history: "push" });
+  assert.deepEqual(app.messages.at(-1), { type: "caipe.agenticApp.navigate.v1", version: "1.0", appId: "sandbox", href: "/apps/sandbox?view=admin&q=release&ports=link", history: "push" });
   app.messages.length = 0;
   app.receive({ type: "caipe.agenticApp.navigation.v1", href: "/apps/sandbox?view=admin&q=guide" });
   assert.equal(app.restored.at(-1).query, "guide"); assert.equal(app.messages.length, 0);
@@ -97,7 +97,7 @@ test("disposal removes window and document listeners", () => {
 
 test("standalone filters survive cached page restoration and subsequent Back/Forward", () => {
   const app = setup("?view=admin"); app.navigation.initialize();
-  app.navigation.filters("first", "engineering");
+  app.navigation.filters("first", true);
   app.listeners.get("pagehide")({persisted:true});
   app.env.history.replaceState(null, "", "/apps/sandbox?view=admin&q=restored");
   app.listeners.get("pageshow")({persisted:true});
@@ -108,7 +108,7 @@ test("standalone filters survive cached page restoration and subsequent Back/For
 
 test("cached hosted pages retain their query bridge and scope confirmation", () => {
   const app = setup("?view=admin", true); app.connect(); app.navigation.initialize();
-  app.navigation.filters("before", "engineering");
+  app.navigation.filters("before", true);
   app.listeners.get("pagehide")({persisted:true});
   app.messages.length = 0;
   app.receive({ type:"caipe.agenticApp.navigation.v1", href:"/apps/sandbox?view=admin&q=after" });

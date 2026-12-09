@@ -1025,15 +1025,20 @@ class Store:
             return self._observe(record)
         return self._perform(record)
 
-    def _panel_backend(self, sandbox, panel):
+    def _panel_backend(self, sandbox, panel, *, admin=False):
         backend = self._backend(sandbox.record)
         controller = sandbox_ui(sandbox.record).get(panel)
+        if controller is None and admin and panel == "exposedPorts":
+            from .integrations.exposed_ports import panel as ports
+
+            if ports.saved_ports(sandbox.record):
+                controller = ports
         if controller is None or not callable(getattr(controller, "read", None)):
             raise HTTPException(404, "Integration control panel is unavailable")
         return backend, controller
 
-    def integration_panel(self, sandbox, panel):
-        backend, controller = self._panel_backend(sandbox, panel)
+    def integration_panel(self, sandbox, panel, *, admin=False):
+        backend, controller = self._panel_backend(sandbox, panel, admin=admin)
         native = (
             self._native(sandbox)
             if getattr(controller, "requires_native", True)
@@ -1051,7 +1056,7 @@ class Store:
         }
 
     def update_integration(self, sandbox, panel, update, actor, *, admin=False):
-        backend, controller = self._panel_backend(sandbox, panel)
+        backend, controller = self._panel_backend(sandbox, panel, admin=admin)
         if getattr(controller, "admin_only", False) and not admin:
             raise HTTPException(403, "Only platform admins can edit these policies")
         if actor != sandbox.owner and not admin:

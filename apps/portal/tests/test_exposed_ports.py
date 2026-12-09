@@ -55,7 +55,8 @@ def setup(monkeypatch, request):
         del offered["integrations"]["exposedPorts"]
         platform["allowedPorts"] = []
     settings = replace(
-        CAIPE, profiles=json.dumps(profiles), exposed_ports=json.dumps(platform)
+        CAIPE, profiles=json.dumps(profiles), exposed_ports=json.dumps(platform),
+        admin_emails=json.dumps(["operator@example.test"]),
     )
     store, kube = store_for(settings)
     sandbox = store.create(OWNER)
@@ -906,3 +907,40 @@ def test_ingress_class_policy_validates_operators_choices():
                 },
             }
         )
+
+
+def test_admin_manages_private_ports_without_granting_app_access(setup, caplog):
+    import logging
+
+    browser, store, _, _, sandbox = setup
+    caplog.set_level(logging.INFO)
+    operator = headers(email="operator@example.test")
+    path = f"{API}/admin/sandboxes/{sandbox.name}/integrations/exposedPorts?namespace={sandbox.scope}"
+    assert browser.get(path, headers=headers(email=OTHER)).status_code == 403
+
+    def change(port, action, **extra):
+        state = browser.get(path, headers=operator).json()
+        current = next((p for p in state["exposures"] if p["port"] == port), {})
+        return browser.put(path, headers=operator, json={
+            "uid": state["uid"], "revision": state["revision"],
+            "native_revision": current.get("revision", "none"),
+            "configuration": {"port": port, "action": action, **extra},
+        })
+
+    assert change(8080, "add").is_success
+    assert change(3000, "add").is_success
+    assert change(9999, "add").status_code == 422
+    listing = browser.get(f"{API}/admin/sandboxes", headers=operator).json()
+    assert {p["port"] for p in listing["sandboxes"][0]["exposed_ports"]} == {3000, 8080}
+    assert change(8080, "share", sharing={"mode":"link"}).is_success
+    assert change(8080, "remove").is_success
+    state = browser.get(path, headers=operator).json()
+    assert [(p["port"], p["sharing"]["mode"]) for p in state["exposures"]] == [(3000, "private")]
+    store.sharing(sandbox.name, OWNER, {OTHER: "view"})
+    personal = browser.get(f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts",
+                           params={"owner": OWNER}, headers=headers(email=OTHER)).json()
+    assert personal["exposures"] == [] and not personal["can_edit"]
+    audit = [r.event_fields for r in caplog.records if r.msg == "exposed_port_update"]
+    assert [(r["actor"], r["sandbox_owner"], r["action"]) for r in audit] == [
+        ("operator@example.test", OWNER, action) for action in ("add", "add", "share", "remove")
+    ]

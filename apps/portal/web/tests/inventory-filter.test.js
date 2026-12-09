@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { filterSandboxes, inventoryProfiles } from "../inventory-filter.js";
+import { filterSandboxes, linkPortCount } from "../inventory-filter.js";
 
 const rows = [
   {id:"one",title:"Frontend",owner:"alice@example.com",namespace:"ns-a",profile:{id:"engineering",title:"Engineering",revision:"sha256:first"}},
@@ -8,28 +8,15 @@ const rows = [
   {id:"three",title:"Imported workspace",owner:"alice@example.com",namespace:"ns-c",profile:null},
 ];
 
-test("profile filter uses an exact profile ID and composes with text search", () => {
-  assert.deepEqual(filterSandboxes(rows,"","engineering"), [rows[0]]);
-  assert.deepEqual(filterSandboxes(rows," ALICE ","engineering"), [rows[0]]);
-  assert.deepEqual(filterSandboxes(rows,"bob","engineering"), []);
-  assert.deepEqual(filterSandboxes(rows,"","engineer"), []);
-});
-
-test("unassigned and all-profile filters handle sandboxes without profiles", () => {
-  assert.deepEqual(filterSandboxes(rows,"","__unassigned__"), [rows[2]]);
-  assert.deepEqual(filterSandboxes(rows), rows);
-  assert.deepEqual(filterSandboxes(rows,"sha256:SECOND"), [rows[1]]);
-});
-
-test("profile choices include retained profiles removed from the catalog without duplicates", () => {
-  assert.deepEqual(inventoryProfiles([{id:"engineering",title:"Engineering"}], rows), [
-    {id:"",title:"All profiles"}, {id:"__unassigned__",title:"No profile"},
-    {id:"claude",title:"Claude"}, {id:"engineering",title:"Engineering"},
-  ]);
-});
-
-test("an empty inventory retains catalog choices without inventing an unassigned category", () => {
-  assert.deepEqual(inventoryProfiles([{id:"engineering",title:"Engineering"}], []), [
-    {id:"",title:"All profiles"}, {id:"engineering",title:"Engineering"},
-  ]);
+test("anyone-with-link counts ports and filters sandboxes alongside search", () => {
+  const inventory = [
+    {...rows[0], exposed_ports:[{mode:"link"}, {mode:"private"}, {mode:"link"}]},
+    {...rows[1], exposed_ports:[{mode:"people"}]},
+    rows[2],
+  ];
+  assert.equal(linkPortCount(inventory), 2);
+  assert.deepEqual(filterSandboxes(inventory, "", true), [inventory[0]]);
+  assert.deepEqual(filterSandboxes(inventory, "bob", true), []);
+  assert.deepEqual(filterSandboxes(inventory), inventory);
+  assert.deepEqual(filterSandboxes(inventory, "sha256:SECOND"), [inventory[1]]);
 });

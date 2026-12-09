@@ -669,12 +669,16 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
         control_policy, version = await asyncio.to_thread(app.state.store.controls.read)
         observations = await asyncio.to_thread(app.state.store.status_views, items)
         badges = await asyncio.to_thread(
-            port_panel.badges, app.state.store, items, principal.owner
+            port_panel.badges, app.state.store, items, principal.owner, admin=True
         )
         terminals, counts = await asyncio.to_thread(app.state.terminal_activity.summary)
         rows = []
         for sandbox, row in zip(items, observations, strict=True):
             row["exposed_ports"] = badges.get(str(sandbox.record.id), [])
+            if row["exposed_ports"] and not any(
+                panel["id"] == "exposedPorts" for panel in row["control_panels"]
+            ):
+                row["control_panels"].append(port_panel.descriptor)
             row["active_terminals"] = (
                 counts.get(str(sandbox.record.id), 0) if terminals["total"] is not None else None
             )
@@ -1145,11 +1149,9 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
         principal.require_admin()
         sandbox = await asyncio.to_thread(app.state.store.admin_get, name, namespace)
         result = await asyncio.to_thread(
-            app.state.store.integration_panel, sandbox, panel
+            app.state.store.integration_panel, sandbox, panel, admin=True
         )
         result["can_edit"] = True
-        if panel == "exposedPorts":
-            result = port_panel.for_viewer(result, sandbox.owner, principal.owner)
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     @app.put(prefix + "/api/admin/sandboxes/{name}/integrations/{panel}")
