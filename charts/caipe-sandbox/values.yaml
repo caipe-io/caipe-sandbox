@@ -162,6 +162,7 @@ settings:
     ingress:
       className: ""
       tlsSecret: ""
+      alternatives: []  # Optional owner-selectable Ingress classes.
     allowedPorts: []
     sessionSeconds: 3600  # Upper bound for an authenticated preview browser session.
   # Up to three links in the top-right bar. Use [] to hide all links.

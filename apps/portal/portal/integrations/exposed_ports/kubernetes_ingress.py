@@ -13,24 +13,28 @@ LABEL = "sandbox.caipe.io/preview-id"
 INSTANCE = "sandbox.caipe.io/preview-instance"
 
 
+def route_metadata(record, settings, entry):
+    return {
+        "name": f"preview-{record.id.hex}-{entry['slot']}",
+        "namespace": settings.portal_namespace,
+        "labels": {
+            LABEL: str(record.id),
+            "sandbox.caipe.io/preview-attachment": entry["ownership"],
+            INSTANCE: settings.portal_service_account,
+        },
+    }
+
+
 def desired_route(record, platform, settings, entry):
-    name = f"preview-{record.id.hex}-{entry['slot']}"
-    host = profile.hostname(record, platform, entry["slot"])
+    route = platform.selected(entry)
+    host = profile.hostname(record, route, entry["slot"])
     return {
         "apiVersion": "networking.k8s.io/v1",
         "kind": "Ingress",
-        "metadata": {
-            "name": name,
-            "namespace": settings.portal_namespace,
-            "labels": {
-                LABEL: str(record.id),
-                "sandbox.caipe.io/preview-attachment": entry["ownership"],
-                INSTANCE: settings.portal_service_account,
-            },
-        },
+        "metadata": route_metadata(record, settings, entry),
         "spec": {
-            "ingressClassName": platform.ingress.className,
-            "tls": [{"hosts": [host], "secretName": platform.ingress.tlsSecret}],
+            "ingressClassName": route.className,
+            "tls": [{"hosts": [host], "secretName": route.tlsSecret}],
             "rules": [
                 {
                     "host": host,
@@ -122,8 +126,9 @@ class KubernetesIngress:
     ):
         """Apply the desired route and return whether its absence was confirmed."""
         api = self.api
-        want = desired_route(record, platform, settings, entry)
-        ns, name = want["metadata"]["namespace"], want["metadata"]["name"]
+        metadata = route_metadata(record, settings, entry)
+        ns, name = metadata["namespace"], metadata["name"]
+        want = desired_route(record, platform, settings, entry) if enabled else None
         live = self.read(name, ns)
         if live is None:
             if entry["object_uid"]:
@@ -136,8 +141,7 @@ class KubernetesIngress:
             return not enabled
         meta = live.metadata
         if not all(
-            (meta.labels or {}).get(k) == v
-            for k, v in want["metadata"]["labels"].items()
+            (meta.labels or {}).get(k) == v for k, v in metadata["labels"].items()
         ):
             logging.getLogger(__name__).warning(
                 "preview_ingress_name_conflict name=%s", name
@@ -148,7 +152,16 @@ class KubernetesIngress:
         if entry["object_uid"] is None:
             check_lease()
             bind_uid(None, meta.uid)
-        if not enabled:
+        if meta.deletion_timestamp:
+            return False
+        # Release the old controller's Ingress before assigning a different class.
+        observed = (
+            api.api_client.sanitize_for_serialization(live.spec) if enabled else None
+        )
+        if (
+            not enabled
+            or observed.get("ingressClassName") != want["spec"]["ingressClassName"]
+        ):
             check_lease()
             api.delete_namespaced_ingress(
                 name,
@@ -161,7 +174,7 @@ class KubernetesIngress:
                 },
                 _request_timeout=5,
             )
-        elif api.api_client.sanitize_for_serialization(live.spec) != want["spec"]:
+        elif observed != want["spec"]:
             # Keep metadata from admission, operators and other controllers.
             live.spec = want["spec"]
             check_lease()

@@ -41,9 +41,13 @@ def register(service):
             readOnlyHint=False, destructiveHint=False, idempotentHint=True
         )
     )
-    async def expose_port(sandbox_id: str, port: Port) -> CallToolResult:
-        """Expose an allowed HTTP port of your running sandbox at an HTTPS hostname. A new port is private. Repeating preserves its sharing settings."""
-        return await service.tool("expose_port", sandbox_id=sandbox_id, port=port)
+    async def expose_port(
+        sandbox_id: str, port: Port, ingress_class: str | None = None
+    ) -> CallToolResult:
+        """Expose an allowed HTTP port of your running sandbox at an HTTPS hostname. A new port is private. Optionally select an ingress_class from list_exposed_ports. Repeating preserves its route and sharing settings."""
+        return await service.tool(
+            "expose_port", sandbox_id=sandbox_id, port=port, ingress_class=ingress_class
+        )
 
     @service.server.tool(
         annotations=ToolAnnotations(
@@ -85,11 +89,13 @@ def port_panel(store, sandbox, actor):
 def summary(state):
     return {
         **({"any_port": True} if state.get("any_port") else {}),
+        "ingress_classes": state["ingress_classes"],
         "available_ports": [entry["port"] for entry in state["available"]],
         "exposures": [
             {
                 "port": entry["port"],
                 "url": entry["url"],
+                "ingress_class": entry["ingress_class"],
                 "ready": entry["ready"],
                 "status": entry["status"],
                 "sharing": entry["sharing"]["mode"],
@@ -103,13 +109,23 @@ def list_ports(store, sandbox, actor):
     return summary(port_panel(store, sandbox, actor))
 
 
-def set_port(store, sandbox, actor, port, *, enabled):
+def set_port(store, sandbox, actor, port, *, enabled, ingress_class=None):
     state = port_panel(store, sandbox, actor)
     active = next(
         (entry for entry in state["exposures"] if entry["port"] == port), None
     )
     if enabled and active and not active["url"]:
         raise HTTPException(422, "Port is outside the profile or platform policy")
+    if (
+        enabled
+        and active
+        and ingress_class is not None
+        and active["ingress_class"] != ingress_class
+    ):
+        raise HTTPException(
+            409,
+            "This port is already exposed with another Ingress class. Change its route in the portal.",
+        )
     if bool(active) == enabled:
         return summary(state)
     entry = active or next(
@@ -123,7 +139,11 @@ def set_port(store, sandbox, actor, port, *, enabled):
         uid=state["uid"],
         revision=state["revision"],
         native_revision=entry["revision"],
-        configuration={"action": "add" if enabled else "remove", "port": port},
+        configuration={
+            "action": "add" if enabled else "remove",
+            "port": port,
+            **({"ingressClass": ingress_class} if ingress_class is not None else {}),
+        },
     )
     try:
         store.update_integration(sandbox, "exposedPorts", update, actor)

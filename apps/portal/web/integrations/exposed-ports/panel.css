@@ -44,3 +44,7 @@
   .machine-feature-badge.preview-port-badge { color: #afdafa; background: #1b344a; border-color: #476d8a; }
   .port-destination [data-access] { color: #ffb078; }
 }
+
+.port-class, .ports-form summary { color: var(--muted); font-size: 13px; }
+.ports-form summary { cursor: pointer; }
+.ports-form details[open] label { margin-top: 6px; }

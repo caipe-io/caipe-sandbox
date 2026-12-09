@@ -1,5 +1,6 @@
 """Deployment policy and the subset of ports offered by a profile."""
 
+from functools import cached_property
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -17,10 +18,20 @@ class ExposedPortsProfile(BaseModel):
     allowedPorts: Ports = Field(default_factory=list)
 
 
+class IngressChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    className: str = Field(max_length=253, pattern=DNS_NAME)
+    label: str = Field(default="", max_length=80)
+    domain: str = Field(default="", max_length=210, pattern=rf"^$|{DNS_NAME}")
+    tlsSecret: str = Field(default="", max_length=253, pattern=rf"^$|{DNS_NAME}")
+
+
 class IngressSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     className: str = Field(default="", max_length=253, pattern=rf"^$|{DNS_NAME}")
     tlsSecret: str = Field(default="", max_length=253, pattern=rf"^$|{DNS_NAME}")
+
+    alternatives: list[IngressChoice] = Field(default_factory=list, max_length=32)
 
 
 class Platform(BaseModel):
@@ -39,14 +50,44 @@ class Platform(BaseModel):
             raise ValueError(
                 "Enabled exposedPorts require domain, ingress.className and ingress.tlsSecret"
             )
+        names = [
+            self.ingress.className,
+            *(c.className for c in self.ingress.alternatives),
+        ]
+        if len(set(names)) != len(names):
+            raise ValueError("Each offered Ingress class must have a unique className")
         return self
+
+    @cached_property
+    def routes(self) -> dict[str, IngressChoice]:
+        if not self.enabled:
+            return {}
+        default = IngressChoice(
+            className=self.ingress.className,
+            domain=self.domain,
+            tlsSecret=self.ingress.tlsSecret,
+        )
+        return {
+            choice.className: choice.model_copy(
+                update={
+                    "domain": choice.domain or default.domain,
+                    "tlsSecret": choice.tlsSecret or default.tlsSecret,
+                }
+            )
+            for choice in (default, *self.ingress.alternatives)
+        }
+
+    def selected(self, entry):
+        name = entry["desired"].get("ingressClass", self.ingress.className)
+        return self.routes.get(name)
 
     def validate_origin(self, origin):
         host = urlsplit(origin).hostname or ""
-        if self.enabled and (
-            host == self.domain
-            or host.endswith("." + self.domain)
-            or self.domain.endswith("." + host)
+        if any(
+            host == choice.domain
+            or host.endswith("." + choice.domain)
+            or choice.domain.endswith("." + host)
+            for choice in self.routes.values()
         ):
             raise ValueError("Use a preview DNS zone separate from the portal")
 
@@ -80,5 +121,5 @@ def policy(store):
     return Platform.model_validate_json(store.settings.exposed_ports)
 
 
-def hostname(record, platform, port):
-    return f"s-{record.id.hex}-p{port}.{platform.domain}"
+def hostname(record, route, port):
+    return f"s-{record.id.hex}-p{port}.{route.domain}"

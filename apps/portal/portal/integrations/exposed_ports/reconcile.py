@@ -26,6 +26,7 @@ def sync(routing, store, sandbox_id, slot):
         enabled = (
             not record.deleted_at
             and profile.supports_sandbox(record)
+            and platform.selected(entry) is not None
             and entry["desired"]["enabled"]
             and int(slot) in platform.ports(profile.options(record))
         )

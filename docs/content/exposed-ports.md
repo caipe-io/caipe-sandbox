@@ -58,6 +58,55 @@ and gateway settings. The port manager and allowlist work the same way.
 
 Owners who enable [MCP access](mcp.md#tools) can also ask their agent to list, expose or remove these ports.
 
+## Offer a choice of Ingress classes
+
+The existing `ingress.className` is the default. To offer another installed
+class, add it to `ingress.alternatives`. Profiles continue to control port
+eligibility. Only the operator configures controllers, DNS zones and TLS Secrets.
+
+```yaml
+settings:
+  exposedPorts:
+    enabled: true
+    domain: preview.internal.example.net
+    ingress:
+      className: internal
+      tlsSecret: internal-preview-tls
+      alternatives:
+        - className: external
+          label: Internet-facing
+          domain: apps.example.net
+          tlsSecret: public-preview-tls
+```
+
+With alternatives configured, an owner can select **Add port → Advanced
+settings → Ingress class**. With only a default class the selector is hidden.
+For an existing port, choose **Change class** and confirm. The panel and MCP
+report the resulting URL. MCP's `expose_port` accepts an optional
+`ingress_class` from `list_exposed_ports.ingress_classes` when adding a port.
+
+The class determines which controller serves the app. **Sharing** determines
+who may use it. Changing class preserves the port's sharing policy, including
+**Anyone with the link**. CAIPE removes the old owned Ingress before creating the
+new one. Allow for a brief interruption and for controller, DNS and TLS updates.
+If the classes use different zones, the URL changes and the portal rejects
+the previous hostname once the edit is saved.
+
+An alternative inherits the default zone and TLS Secret unless it specifies
+overrides. For distinct internal and external load balancers, point a wildcard
+in each zone at the corresponding controller and provision a matching TLS Secret
+in the portal namespace. When sharing a zone, arrange per-host DNS routing if
+the controllers have different addresses. Reachability changes then depend on
+the old controller removing its rule. CAIPE does not create IngressClass
+resources, DNS zones or TLS Secrets.
+
+Ports without an explicit selection follow the deployment default, including
+ports created before this feature. Removing an explicitly selected class
+disables access and schedules removal of its Ingress. The owner can choose a
+remaining class to restore the route. Before downgrading to a portal version
+without class selection, move alternative-class ports back to the default or
+remove those exposures and verify the corresponding Ingress changes.
+
 ## Open two applications
 
 1. Create a sandbox using the example profile. In its terminal, run:

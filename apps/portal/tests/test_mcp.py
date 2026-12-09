@@ -481,7 +481,7 @@ def test_explicit_distinct_scopes_remain_supported():
 
 def test_owner_manages_allowed_ports_through_mcp(monkeypatch):
     from portal.integrations.exposed_ports import kubernetes_ingress, reconcile
-    from test_exposed_ports import PLATFORM
+    from test_exposed_ports import MULTI_CLASS
 
     profiles = json.loads(SETTINGS.profiles)
     offered = next(p for p in profiles if p["id"] == SETTINGS.default_profile)
@@ -493,7 +493,7 @@ def test_owner_manages_allowed_ports_through_mcp(monkeypatch):
         browser_mode="oidc",
         settings_overrides={
             "profiles": json.dumps(profiles),
-            "exposed_ports": json.dumps(PLATFORM),
+            "exposed_ports": json.dumps(MULTI_CLASS),
         },
     )
     (cr,) = kube.items.values()
@@ -532,9 +532,10 @@ def test_owner_manages_allowed_ports_through_mcp(monkeypatch):
             assert (
                 await client.call_tool("expose_port", {**target, "port": port})
             ).is_error
+        assert [c["name"] for c in listing.structured_content["ingress_classes"]] == ["internal", "external"]
         for port in (3000, 8080):
             assert not (
-                await client.call_tool("expose_port", {**target, "port": port})
+                await client.call_tool("expose_port", {**target, "port": port, "ingress_class": "external" if port == 8080 else "internal"})
             ).is_error
         original = store.metadata.attachments(identity, "exposedPorts")
         assert not (
@@ -550,10 +551,11 @@ def test_owner_manages_allowed_ports_through_mcp(monkeypatch):
             (exposed,) = removed.structured_content["exposures"]
             assert exposed == {
                 "port": 8080,
+                "ingress_class": "external",
                 "ready": True,
                 "status": "Route observed",
                 "sharing": "private",
-                "url": f"https://s-{UUID(identity).hex}-p8080.{PLATFORM['domain']}/",
+                "url": f"https://s-{UUID(identity).hex}-p8080.apps.example.net/",
             }
         assert (
             store.metadata.attachments(identity, "exposedPorts")["8080"]

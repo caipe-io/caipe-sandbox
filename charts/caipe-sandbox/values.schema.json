@@ -451,7 +451,21 @@
             "domain": {"type": "string"},
             "ingress": {
               "type": "object", "additionalProperties": false,
-              "properties": {"className": {"type": "string"}, "tlsSecret": {"type": "string"}}
+              "properties": {
+                "className": {"type": "string"}, "tlsSecret": {"type": "string"},
+                "alternatives": {
+                  "type": "array", "maxItems": 32,
+                  "items": {
+                    "type": "object", "additionalProperties": false, "required": ["className"],
+                    "properties": {
+                      "className": {"type": "string", "minLength": 1, "maxLength": 253},
+                      "label": {"type": "string", "maxLength": 80},
+                      "domain": {"type": "string", "maxLength": 210},
+                      "tlsSecret": {"type": "string", "maxLength": 253}
+                    }
+                  }
+                }
+              }
             },
             "sessionSeconds": {"type": "integer", "minimum": 60, "maximum": 86400},
             "allowedPorts": {"$ref": "#/definitions/PreviewPorts"}

@@ -867,6 +867,12 @@
       "default": ""
     },
     {
+      "path": "settings.exposedPorts.ingress.alternatives",
+      "type": "array",
+      "default": [],
+      "maxItems": 32
+    },
+    {
       "path": "settings.exposedPorts.allowedPorts",
       "type": "array",
       "default": [],

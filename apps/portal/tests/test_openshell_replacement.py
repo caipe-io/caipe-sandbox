@@ -168,7 +168,8 @@ def test_separate_replica_resumes_with_existing_route(resize):
     route = {
         "enabled": True,
         "port": 8080,
-        "sharing": {"mode": "specific", "members": ["viewer@example.com"]},
+        "sharing": {"mode": "people", "people": ["viewer@example.com"]},
+        "ingressClass": "external",
     }
     store.metadata.save_attachment(
         key,
