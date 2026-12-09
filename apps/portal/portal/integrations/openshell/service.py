@@ -46,6 +46,27 @@ def integration_badge(row, state, detail):
     return row
 
 
+def main_process_result(status):
+    failed = (
+        status.phase == pb.SANDBOX_PHASE_ERROR
+        and status.HasField("exit_code")
+        and any(
+            c.type == "Ready"
+            and c.status.lower() == "false"
+            and c.reason == "MainProcessFailed"
+            for c in status.conditions
+        )
+    )
+    if not failed and status.phase != pb.SANDBOX_PHASE_COMPLETED:
+        return None
+    message = (
+        f"Startup command exited with code {status.exit_code}"
+        if status.HasField("exit_code")
+        else "Startup command completed"
+    )
+    return ("Error" if failed else "Completed"), message
+
+
 def admitted(sandbox, config):
     status = sandbox.status
     admission = status.configuration_admission
@@ -126,8 +147,12 @@ class Integration:
     @native_errors
     def observe(self, saved):
         cr = self.bound_resource(saved)
-        self.native(cr)
-        return self.describe(cr)
+        status = self.native(cr).status
+        observed = self.describe(cr)
+        if not observed.deleting and (result := main_process_result(status)):
+            state, message = result
+            return replace(observed, state=state, message=message, requested_mode="Suspended")
+        return observed
 
     @native_errors
     def find_created(self, manifest, request_id):
@@ -383,6 +408,16 @@ class Integration:
         try:
             sandbox = self.native(cr)
             status = sandbox.status
+            if result := main_process_result(status):
+                state, message = result
+                row.update(
+                    state=state,
+                    message=message,
+                    capabilities={"start": True, "suspend": False, "resize": False},
+                )
+                return integration_badge(
+                    row, "error" if state == "Error" else "inactive", message
+                )
             phase = pb.SandboxPhase.Name(status.phase).removeprefix("SANDBOX_PHASE_")
             row["state"] = {
                 "READY": "Running",
@@ -390,7 +425,6 @@ class Integration:
                 "STOPPING": "Suspending",
                 "ERROR": "Error",
                 "DELETING": "Deleting",
-                "COMPLETED": "Error",
             }.get(phase, "Provisioning")
             active = phase == "READY" and admitted(sandbox, self.config(sandbox))
             integration_state = (
@@ -399,7 +433,7 @@ class Integration:
                 else "inactive"
                 if phase == "STOPPED"
                 else "error"
-                if phase in {"ERROR", "COMPLETED"}
+                if phase == "ERROR"
                 else "pending"
             )
             if phase == "READY" and not active:
@@ -608,9 +642,7 @@ class Integration:
 
     def can_replace(self, resource):
         return bool(
-            resource
-            and volumes.enabled(self.settings)
-            and volumes.managed(resource)
+            resource and volumes.enabled(self.settings) and volumes.managed(resource)
         )
 
     def plan_configure(self, cr, size, *, manifest):

@@ -2,6 +2,7 @@
 
 import json
 from copy import deepcopy
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -10,6 +11,7 @@ import pytest
 from fastapi import HTTPException
 from kubernetes import client
 from kubernetes.client import ApiException
+from openshell._proto import openshell_pb2 as pb
 from portal.integrations.openshell.workspace_handoff import HANDOFF
 from test_openshell import runtime_class  # noqa: F401
 from test_openshell_resize_preflight import stopped  # noqa: F401
@@ -19,6 +21,7 @@ from test_portal import OWNER
 @pytest.fixture
 def resize(stopped, monkeypatch):  # noqa: F811 (shared pytest fixture)
     store, vm, kube, native, _, pvc = stopped
+    store.settings = replace(store.settings, reconcile_interval_seconds=0)
     backend = store._backend(vm.record)
     create = kube.create_namespaced_custom_object
 
@@ -74,10 +77,11 @@ def resize(stopped, monkeypatch):  # noqa: F811 (shared pytest fixture)
 
 def begin(resize):
     store, vm, _, _, _, size = resize
-    # Simulate a worker restart after intent is saved and before reconciliation.
-    with patch.object(store, "_perform", store._observe):
+    with patch.object(
+        store, "settings", replace(store.settings, reconcile_interval_seconds=30)
+    ):
         result = store.configure(vm.name, OWNER, size)
-    assert result.state == "Resizing"
+    assert result.state == "Resizing" and result.message == "Resize requested"
     assert result.record.binding == vm.record.binding
 
 
@@ -231,3 +235,108 @@ def test_missing_original_disk_never_provisions_an_empty_replacement(
     assert pending.binding == vm.record.binding
     assert pending.operation.parameters["source"]["workspace_uid"] == original_uid
     assert native.create_calls == 1
+
+
+def test_retry_returns_to_background_reconciliation(resize, monkeypatch):
+    store, vm, _, native, pvc, _ = resize
+    begin(resize)
+    create = native.CreateSandbox
+    with monkeypatch.context() as m:
+
+        def unavailable(*a, **k):
+            raise HTTPException(503, "Gateway unavailable")
+
+        m.setattr(native, "CreateSandbox", unavailable)
+        with pytest.raises(HTTPException, match="Gateway unavailable"):
+            store.retry(vm.name, OWNER)
+
+    def provisioning(*a, **k):
+        create(*a, **k)
+        target = native.sandboxes[vm.scope, vm.name]
+        target.status.phase = pb.SANDBOX_PHASE_PROVISIONING
+        return pb.SandboxResponse(sandbox=target)
+
+    monkeypatch.setattr(native, "CreateSandbox", provisioning)
+    waiting = store.retry(vm.name, OWNER).record.operation
+    assert waiting.state == "pending" and waiting.error is None
+    assert waiting.parameters["source"]["workspace_uid"] == pvc["metadata"]["uid"]
+    native.sandboxes[vm.scope, vm.name].status.phase = pb.SANDBOX_PHASE_READY
+    assert not store.reconcile_resources()
+    assert store.get(vm.name, OWNER).record.operation is None
+    assert native.create_calls == 2
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "pod_phase", "foreign", "allowed"),
+    [
+        (0, None, False, True),
+        (0, "Succeeded", False, True),
+        (7, "Failed", False, True),
+        (0, "Running", False, False),
+        (7, "Unknown", False, False),
+        (0, "Succeeded", True, False),
+    ],
+)
+def test_command_exits_during_resize(
+    resize, monkeypatch, exit_code, pod_phase, foreign, allowed
+):
+    store, vm, kube, native, pvc, _ = resize
+    begin(resize)
+    create = native.CreateSandbox
+
+    def completed(*a, **k):
+        create(*a, **k)
+        target = native.sandboxes[vm.scope, vm.name]
+        target.status.phase = (
+            pb.SANDBOX_PHASE_ERROR if exit_code else pb.SANDBOX_PHASE_COMPLETED
+        )
+        target.status.exit_code = exit_code
+        if exit_code:
+            target.status.conditions.add(
+                type="Ready", status="False", reason="MainProcessFailed"
+            )
+        if pod_phase:
+            cr = kube.items[vm.scope, vm.name]
+            pod = {
+                "metadata": {
+                    "name": vm.name,
+                    "ownerReferences": [
+                        {
+                            "apiVersion": cr["apiVersion"],
+                            "kind": "Sandbox",
+                            "controller": True,
+                            "uid": str(uuid4()) if foreign else cr["metadata"]["uid"],
+                        }
+                    ],
+                },
+                "spec": cr["spec"]["podTemplate"]["spec"],
+                "status": {"phase": pod_phase},
+            }
+            monkeypatch.setattr(
+                kube,
+                "list_namespaced_pod",
+                lambda *a, **k: SimpleNamespace(items=[pod]),
+            )
+        return pb.SandboxResponse(sandbox=target)
+
+    monkeypatch.setattr(native, "CreateSandbox", completed)
+    monkeypatch.setattr(
+        native,
+        "StopSandbox",
+        lambda *a, **k: pb.SandboxResponse(sandbox=native.sandboxes[vm.scope, vm.name]),
+    )
+    if not allowed:
+        with pytest.raises(HTTPException, match="still references the workspace"):
+            store.retry(vm.name, OWNER)
+        assert store.get(vm.name, OWNER).record.operation.state == "needs_attention"
+        assert pvc["metadata"]["annotations"][HANDOFF]
+        return
+    final = store.retry(vm.name, OWNER)
+    assert final.record.operation is None and final.uid != vm.uid
+    assert pvc["metadata"]["ownerReferences"][0]["uid"] == final.uid
+    row = store.status_view(final)
+    assert row["state"] == ("Error" if exit_code else "Completed")
+    assert row["capabilities"]["start"]
+    assert native.sandboxes[vm.scope, vm.name].status.exit_code == exit_code
+    store.mode(vm.name, OWNER, "Running")
+    assert native.sandboxes[vm.scope, vm.name].status.phase == pb.SANDBOX_PHASE_READY

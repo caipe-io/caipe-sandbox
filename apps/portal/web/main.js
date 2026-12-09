@@ -447,17 +447,18 @@ async function checkTools(s, fresh = false) {
 }
 function sandboxCard(s) {
   const running = s.state === "Running", a = s.allocation;
-  const stateClass = ({Running:"running", Suspended:"suspended", Provisioning:"provisioning", Suspending:"provisioning", Deleting:"deleting", Error:"error", Unknown:"provisioning"})[s.state] || "suspended";
+  const stateClass = ({Running:"running", Suspended:"suspended", Resizing:"provisioning", Provisioning:"provisioning", Suspending:"provisioning", Deleting:"deleting", Error:"error", Unknown:"provisioning"})[s.state] || "suspended";
   const button = (action, text, glyph, disabled = false, className = "secondary", content = "") => {
     const denied = ["configuration", "integration-panel"].includes(action) ? false : s.disabled || (action === "sharing" ? !s.can_share : (action === "terminal" || action === "workspace") ? !s.can_shell : action !== "chat" && !s.can_manage);
     return `<button class="${className}" data-action="${action}" data-id="${esc(s.id)}" aria-label="${esc(text)}" title="${esc(text)}" ${disabled || denied || busy.has(s.id) ? "disabled" : ""}>${icon(glyph)}${content || `<span>${esc(text)}</span>`}</button>`;
   };
   const retry = s.operation?.state === "needs_attention";
   const cancel = failedCreation(s) && s.operation.creation_rejected;
-  const powerAction = cancel ? "delete" : retry ? "retry" : s.state === "Suspended" ? "resume" : "suspend";
-  const powerText = cancel ? "Cancel creation" : retry ? (s.operation.kind === "create" ? "Retry creation" : "Retry action") : s.state === "Suspended" ? "Resume" : "Suspend";
-  const powerContent = `<span class="power-label"><strong>${esc(retry && !running ? "Needs attention" : s.state)}</strong><small>${s.disabled ? "Access locked" : !s.can_manage ? "Owner only" : retry || ["Running","Suspended","Error"].includes(s.state) ? powerText : "Please wait"}</small></span>`;
-  const stateButton = button(powerAction,`${s.state} — ${powerText}`,cancel ? "trash" : retry ? "refresh" : "power",!retry && (!!s.operation || !["Running","Suspended","Error"].includes(s.state) || (s.state !== "Suspended" && s.capabilities?.suspend === false)),"power-button " + stateClass,powerContent);
+  const canStart = s.state === "Suspended" || s.capabilities?.start;
+  const powerAction = cancel ? "delete" : retry ? "retry" : canStart ? "resume" : "suspend";
+  const powerText = s.state === "Resizing" && !retry ? "Please wait" : cancel ? "Cancel creation" : retry ? (s.operation.kind === "create" ? "Retry creation" : "Retry action") : s.capabilities?.start ? "Start" : canStart ? "Resume" : "Suspend";
+  const powerContent = `<span class="power-label"><strong>${esc(retry && !running ? "Needs attention" : s.state)}</strong><small>${s.disabled ? "Access locked" : !s.can_manage ? "Owner only" : retry || canStart || ["Running","Error"].includes(s.state) ? powerText : "Please wait"}</small></span>`;
+  const stateButton = button(powerAction,`${s.state} — ${powerText}`,cancel ? "trash" : retry ? "refresh" : "power",!retry && (!!s.operation || (!canStart && (!["Running","Error"].includes(s.state) || s.capabilities?.suspend === false))),"power-button " + stateClass,powerContent);
   const overflow = `<details class="card-menu"><summary aria-label="Sandbox actions" title="Sandbox actions">Actions${icon("chevron")}</summary><div class="overflow-actions">${s.operation && s.can_manage && !cancel ? button("retry","Retry operation","refresh") : ""}${button("configuration","View/Edit configuration","file",false,"secondary",`<span>View/Edit configuration</span>${s.profile_update ? '<small class="badge">Profile update</small>' : ""}`)}${s.profile_options ? button("profile-options","Edit other options","settings") : ""}${mcpAction(s,mcpConfiguration,currentRole === "admin" || (s.owner === currentUser && currentRole === "user"))}${integrationActions(s,`data-id="${esc(s.id)}"`)}${s.can_shell ? button("workspace","Startup & services","code",s.state!=="Running") : ""}${s.can_share ? button("sharing",namespaceSharingLabel,"share") : ""}${s.can_manage ? `${button("resources","Edit CPU / memory","settings",!a || s.state!=="Suspended" || !!s.operation || s.capabilities?.resize === false)}${button("delete",failedCreation(s) ? "Cancel creation" : "Delete sandbox","trash",s.state==="Deleting","secondary danger")}<small>${s.capabilities?.resize === false ? "Resources are set at creation" : "Suspend to edit resources"}</small>` : ""}</div></details>`;
 
   const note = s.admin_control?.notice;
@@ -487,8 +488,9 @@ function adminInventory(rows) {
   const filtered = filterSandboxes(rows, byId("admin-filter").value, byId("admin-profile-filter").value);
   return `<div class="admin-inventory"><table><thead><tr><th>Select</th><th>Sandbox</th><th>Owner</th><th>Profile</th><th>Namespace</th><th>Status</th><th>CPU / RAM / disk</th><th>Actions</th></tr></thead><tbody>${filtered.map(s => {
     const key = s.namespace + "/" + s.id;
+    const canStart = s.state === "Suspended" || s.capabilities?.start;
     const action = (name, label, glyph, disabled = false, className = "") => `<button class="secondary ${className}" type="button" data-action="admin-${name}" data-id="${esc(s.id)}" data-namespace="${esc(s.namespace)}" ${disabled ? "disabled" : ""}>${icon(glyph)}${label}</button>`;
-    return `<tr data-sandbox="${esc(key)}"><td><input type="checkbox" data-select-sandbox="${esc(key)}" aria-label="Select ${esc(s.title)}" ${selectedSandboxes.has(key) ? "checked" : ""}></td><td><strong>${esc(s.title)}</strong>${sandboxRestartWarning(key)}<small>${esc(s.native_id || s.id)}</small>${sandboxPolicyBadges(s, adminControls)}${s.admin_control?.notice ? `<small class="admin-message-marker">${icon("message")}${esc(s.admin_control.notice.title)}</small>` : ""}</td><td>${esc(s.owner || "Unassigned")}${s.owner ? action("user", "User restrictions", "shield") : ""}</td><td>${s.profile ? `<span class="profile-badge" title="${esc(s.profile.id)} · ${esc(s.profile.revision)}">${esc(s.profile.title)}</span>` : "—"}</td><td><span class="admin-namespace"><code>${esc(s.namespace)}</code>${namespaceLockBadge(s.namespace_locked,s.id)}</span></td><td><span class="admin-status ${esc(s.state.toLowerCase())}"><i class="led ${s.state === "Running" ? "running" : s.state === "Error" ? "error" : "provisioning"}"></i>${esc(s.state)}</span>${integrationBadges(s.integrations,{key:`admin-${key}/${s.uid || ""}`,assetBase:base + "/assets/integrations",limit:1})}${sandboxPortBadges(s,`data-id="${esc(s.id)}" data-namespace="${esc(s.namespace)}"`)}${s.disabled ? `<small class="access-lock-label">${icon("shield")}Access disabled</small>` : ""}<small>${esc(s.disabled ? s.disabled_reason : s.state === "Error" ? "Needs attention" : s.reason || "")}</small>${runtimeError(s)}</td><td>${s.allocation ? `${esc(s.allocation.cpu_limit_millicores/1000)} cores · ${esc(s.allocation.memory_limit_mib/1024)} GiB · ${esc(s.allocation.workspace_gib)} GiB` : "—"}</td><td><div class="admin-actions"><div class="admin-tools-actions" role="group" aria-label="Sandbox tools">${action("terminal", "Terminal", "terminal", s.state !== "Running")}<button class="secondary admin-more" type="button" data-action="admin-menu" data-id="${esc(s.id)}" data-namespace="${esc(s.namespace)}" aria-label="More actions for ${esc(s.title)}" aria-haspopup="true" aria-controls="admin-row-actions" title="Sandbox actions">Actions${icon("chevron")}</button></div><div class="admin-lifecycle-actions" role="group" aria-label="Sandbox lifecycle">${action(s.state === "Suspended" ? "resume" : "suspend", s.state === "Suspended" ? "Resume" : "Suspend", "power", s.state === "Deleting" || s.state === "Suspending" || (s.state !== "Suspended" && s.capabilities?.suspend === false) || (s.disabled && s.state === "Suspended"), s.state === "Suspended" ? "action-resume" : "action-suspend")}${action("delete", failedCreation(s) ? "Cancel creation" : "Delete", "trash", s.state === "Deleting", "action-delete")}</div></div></td></tr>`;
+    return `<tr data-sandbox="${esc(key)}"><td><input type="checkbox" data-select-sandbox="${esc(key)}" aria-label="Select ${esc(s.title)}" ${selectedSandboxes.has(key) ? "checked" : ""}></td><td><strong>${esc(s.title)}</strong>${sandboxRestartWarning(key)}<small>${esc(s.native_id || s.id)}</small>${sandboxPolicyBadges(s, adminControls)}${s.admin_control?.notice ? `<small class="admin-message-marker">${icon("message")}${esc(s.admin_control.notice.title)}</small>` : ""}</td><td>${esc(s.owner || "Unassigned")}${s.owner ? action("user", "User restrictions", "shield") : ""}</td><td>${s.profile ? `<span class="profile-badge" title="${esc(s.profile.id)} · ${esc(s.profile.revision)}">${esc(s.profile.title)}</span>` : "—"}</td><td><span class="admin-namespace"><code>${esc(s.namespace)}</code>${namespaceLockBadge(s.namespace_locked,s.id)}</span></td><td><span class="admin-status ${esc(s.state.toLowerCase())}"><i class="led ${s.state === "Running" ? "running" : s.state === "Error" ? "error" : "provisioning"}"></i>${esc(s.state)}</span>${integrationBadges(s.integrations,{key:`admin-${key}/${s.uid || ""}`,assetBase:base + "/assets/integrations",limit:1})}${sandboxPortBadges(s,`data-id="${esc(s.id)}" data-namespace="${esc(s.namespace)}"`)}${s.disabled ? `<small class="access-lock-label">${icon("shield")}Access disabled</small>` : ""}<small>${esc(s.disabled ? s.disabled_reason : s.state === "Error" ? "Needs attention" : s.reason || "")}</small>${runtimeError(s)}</td><td>${s.allocation ? `${esc(s.allocation.cpu_limit_millicores/1000)} cores · ${esc(s.allocation.memory_limit_mib/1024)} GiB · ${esc(s.allocation.workspace_gib)} GiB` : "—"}</td><td><div class="admin-actions"><div class="admin-tools-actions" role="group" aria-label="Sandbox tools">${action("terminal", "Terminal", "terminal", s.state !== "Running")}<button class="secondary admin-more" type="button" data-action="admin-menu" data-id="${esc(s.id)}" data-namespace="${esc(s.namespace)}" aria-label="More actions for ${esc(s.title)}" aria-haspopup="true" aria-controls="admin-row-actions" title="Sandbox actions">Actions${icon("chevron")}</button></div><div class="admin-lifecycle-actions" role="group" aria-label="Sandbox lifecycle">${action(canStart ? "resume" : "suspend", s.capabilities?.start ? "Start" : canStart ? "Resume" : "Suspend", "power", !!s.operation || s.state === "Deleting" || s.state === "Suspending" || (!canStart && s.capabilities?.suspend === false) || (s.disabled && canStart), canStart ? "action-resume" : "action-suspend")}${action("delete", failedCreation(s) ? "Cancel creation" : "Delete", "trash", s.state === "Deleting", "action-delete")}</div></div></td></tr>`;
   }).join("") || `<tr><td colspan="8">No matching sandboxes.</td></tr>`}</tbody></table></div>`;
 }
 function renderAdminInventory(rows) {
@@ -1305,6 +1307,9 @@ byId("cancel-resources").onclick = () => byId("integration-dialog").querySelecto
 byId("resource-form").onsubmit = async (event) => {
   event.preventDefault();
   const id = editingId;
+  const dialog = byId("integration-dialog");
+  const session = dialog.panelSession;
+  const current = () => dialog.open && dialog.panelSession === session && !byId("resource-form").closest("[hidden]");
   byId("save-resources").disabled = true;
   busy.add(id);
   try {
@@ -1314,12 +1319,21 @@ byId("resource-form").onsubmit = async (event) => {
       `Resize ${row.title}?\n\nCPU limit: ${row.allocation.cpu_limit_millicores} → ${target.cpu_limit_millicores} mCPU. Memory limit: ${row.allocation.memory_limit_mib} → ${target.memory_limit_mib} MiB.\n\nOpenShell will reconnect ${row.resize_workspace_home} to a replacement VM. Files outside that workspace can be lost. The app command may run briefly during replacement. CAIPE stops the new VM before completing the resize.`
     )) return;
     await api(`/sandboxes/${encodeURIComponent(id)}/resources`, "PUT", target);
-    if (editingId === id) byId("resource-error").textContent = row?.resize_workspace_home ? "Resize requested. Check the sandbox card for progress." : "Resources saved.";
-    byId("resource-error").hidden=false;
+    if (current()) {
+      dialog.querySelector("[data-integration-close]").click();
+      if (!dialog.open && configurationTarget?.id === id && byId("configuration-dialog").open) byId("close-configuration").click();
+    }
+    busy.delete(id);
     await refresh();
   } catch (err) {
-    byId("resource-error").hidden = false; byId("resource-error").textContent = err.message;
-  } finally { busy.delete(id); byId("save-resources").disabled = false; }
+    if (current()) {
+      byId("resource-error").textContent = err.message;
+      byId("resource-error").hidden = false;
+    } else error(err);
+  } finally {
+    busy.delete(id);
+    if (dialog.panelSession === session) byId("save-resources").disabled = false;
+  }
 };
 setInterval(async () => {
   if (!signedIn) return;

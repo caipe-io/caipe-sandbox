@@ -116,11 +116,19 @@ uses the same claim. CAIPE verifies the new VM's identity, configuration and
 workspace, stops it, and updates the saved binding. Start the sandbox when
 ready. Its portal ID, port URLs and sharing grants carry over.
 
-The reconciler resumes pending work. Use **Retry operation** after addressing a
+The editor closes once CAIPE accepts the resize. The card shows **Resize requested**
+while the operation is pending. With background reconciliation disabled, the
+request performs its first attempt inline. The reconciler resumes pending work. Use **Retry operation** after addressing a
 reported error. If the original claim is missing or its identity changes, resize
 stops for operator inspection. Additional disks, native services or custom
 provider settings may require operator-assisted migration. Storage reclaim and
 backup policies are managed independently by the platform.
+
+If the replacement's startup command exits before CAIPE stops it, the card
+shows **Completed** or the command failure and offers **Start** to run it again.
+CAIPE can finish the handoff when the disk has no consumers or only the verified
+replacement's finished Pod references it. A running, unknown or unrelated Pod
+blocks the handoff. Inspect the reported Pod before using **Retry operation**.
 
 #### Inspect the stopped source
 

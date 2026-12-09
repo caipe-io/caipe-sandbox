@@ -178,7 +178,7 @@ class Store:
         if record.deleted_at:
             return replace(sandbox, state="Deleted", message="Sandbox deleted")
         if self._replacing(record):
-            message = "Replacing the stopped OpenShell VM"
+            message = "Resize requested"
             return replace(
                 sandbox, state="Resizing", message=record.operation.error or message
             )
@@ -858,6 +858,11 @@ class Store:
 
                 binding = replacement.run(backend, record, check)
                 if binding is None:
+                    if operation.state == "needs_attention":
+                        check()
+                        record = self.metadata.resume_replacement(
+                            record.id, expected_revision=record.revision, **fence
+                        )
                     return self._observe(record)
                 check()
                 record = self.metadata.finish_replacement(
@@ -1000,16 +1005,13 @@ class Store:
             if backend.allocation(sandbox.record.manifest) == size:
                 return sandbox
             parameters = replacement.plan(backend, sandbox.record)
-        return self._perform(
-            self._begin(
-                sandbox,
-                "configure",
-                backend.manifest(planned),
-                sandbox.requested_mode,
-                owner,
-                parameters=parameters,
-            )
+        record = self._begin(
+            sandbox, "configure", backend.manifest(planned), sandbox.requested_mode,
+            owner, parameters=parameters,
         )
+        if self._replacing(record) and self.settings.reconcile_interval_seconds:
+            return self._observe(record)
+        return self._perform(record)
 
     def _panel_backend(self, sandbox, panel):
         backend = self._backend(sandbox.record)

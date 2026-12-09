@@ -15,6 +15,7 @@ from ..kubernetes.metadata import native_errors
 from . import volumes
 from .client import scope
 from .resize_preflight import inspect_bound_source, verify_mount
+from .service import main_process_result
 from .workspace_handoff import HANDOFF, WorkspaceHandoff
 
 RESIZE = volumes.PREFIX + "resize-operation"
@@ -155,9 +156,20 @@ def run(backend, record, check):
     stopped = backend.mode(
         cr, "Suspended", gateway_request_id=uuid5(op.request_id, "stop-target")
     )
-    if backend.native(stopped).status.phase != pb.SANDBOX_PHASE_STOPPED:
+    status = backend.native(stopped).status
+    if main_process_result(status):
+        volumes.verify_inactive_consumers(
+            stopped, backend.volumes.workspace_pods(stopped)
+        )
+    elif status.phase == pb.SANDBOX_PHASE_STOPPED:
+        backend.volumes.require_unmounted(stopped)
+    elif status.phase == pb.SANDBOX_PHASE_ERROR:
+        raise HTTPException(
+            409,
+            "OpenShell could not stop the replacement; inspect its runtime status before retrying",
+        )
+    else:
         return None
-    backend.volumes.require_unmounted(stopped)
     verify_mount(stopped, src["workspace_claim"], src["home"])
     backend.validate_created(stopped, record.manifest)
     if backend.drift(record.manifest, stopped):

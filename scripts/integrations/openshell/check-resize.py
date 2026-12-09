@@ -22,7 +22,11 @@ from openshell._proto import (
 from openshell._proto import (
     openshell_pb2_grpc as rpc,
 )
-from portal.integrations.openshell.volumes import workspace_driver_config
+from portal.integrations.openshell.service import main_process_result
+from portal.integrations.openshell.volumes import (
+    verify_inactive_consumers,
+    workspace_driver_config,
+)
 from portal.integrations.openshell.workspace_handoff import WorkspaceHandoff
 
 CONTEXT = "kind-caipe-resize-proof"
@@ -126,7 +130,7 @@ def proof(stub, core, custom):
             },
         )
 
-    def start(cpu, memory, handoff=None):
+    def start(cpu, memory, handoff=None, *, command=None):
         resources = {
             "requests": {"cpu": cpu, "memory": memory},
             "limits": {"cpu": cpu, "memory": memory},
@@ -142,12 +146,19 @@ def proof(stub, core, custom):
                     "version": 1,
                     "landlock": {"compatibility": "hard_requirement"},
                     "filesystem": {
-                        "read_only": ["/bin", "/usr", "/lib", "/lib64", "/etc", "/proc"],
+                        "read_only": [
+                            "/bin",
+                            "/usr",
+                            "/lib",
+                            "/lib64",
+                            "/etc",
+                            "/proc",
+                        ],
                         "read_write": [HOME, "/tmp", "/dev/null"],
                     },
                 },
                 "environment": {"HOME": HOME},
-                "command": ["sleep", "infinity"],
+                "command": command or ["sleep", "infinity"],
             },
             pb.SandboxSpec(),
         )
@@ -198,9 +209,9 @@ def proof(stub, core, custom):
             "name": sandbox_ref.name,
             "uid": sandbox_ref.uid,
         }
-        if handoff:
+        if handoff and command is None:
             handoff.transfer(core, custom, replacement_uid=owner["uid"])
-        else:
+        elif handoff is None:
             bind_initial(owner)
         print(
             f"Verified new native allocation at {cpu} CPU, {memory} memory", flush=True
@@ -279,6 +290,58 @@ def proof(stub, core, custom):
         assert source["name"] == handoff.sandbox_name
         assert json.loads(exec_python(stub, name, probe, marker)) == expected
         print("Verified HOME checksum, file mode and ownership", flush=True)
+
+    # This generation exits on a marker; an explicit later Start runs it again.
+    handoff = stop_and_retain(source)
+    trigger = HOME + "/finish-command"
+    command = [
+        "python3",
+        "-c",
+        "import os,sys,time; p=sys.argv[1]\nwhile not os.path.exists(p): time.sleep(0.1)\nos.unlink(p)",
+        trigger,
+    ]
+    owner = start("500m", "384Mi", handoff, command=command)
+    query = pb.GetSandboxRequest(workspace_scope=SELECTOR, name=name)
+    exec_python(
+        stub, name, "import pathlib,sys; pathlib.Path(sys.argv[1]).touch()", trigger
+    )
+    until(
+        "completed main process",
+        lambda: main_process_result(stub.GetSandbox(query, timeout=10).sandbox.status),
+    )
+    stopped = stub.StopSandbox(
+        pb.StopSandboxRequest(workspace_scope=SELECTOR, name=name), timeout=90
+    )
+    assert stopped.sandbox.status.phase == pb.SANDBOX_PHASE_COMPLETED
+    cr = custom.get_namespaced_custom_object(
+        "agents.x-k8s.io", "v1beta1", NAMESPACE, "sandboxes", owner["name"]
+    )
+    assert cr["metadata"]["uid"] == owner["uid"]
+
+    def consumers_finished():
+        pods = pods_using_claim()
+        if any(p.status.phase not in {"Failed", "Succeeded"} for p in pods):
+            return False
+        with client.ApiClient() as api:
+            verify_inactive_consumers(
+                cr, [api.sanitize_for_serialization(p) for p in pods]
+            )
+        return True
+
+    until("replacement Pod to finish", consumers_finished, timeout=90)
+    handoff.transfer(core, custom, replacement_uid=owner["uid"])
+    stub.StartSandbox(
+        pb.StartSandboxRequest(workspace_scope=SELECTOR, name=name), timeout=90
+    )
+    until(
+        "explicit restart after command exit",
+        lambda: stub.GetSandbox(query, timeout=10).sandbox.status.phase
+        == pb.SANDBOX_PHASE_READY,
+    )
+    assert json.loads(exec_python(stub, name, probe, marker)) == expected
+    print(
+        "Verified terminal handoff, explicit Start and original HOME data", flush=True
+    )
 
 
 if __name__ == "__main__":
