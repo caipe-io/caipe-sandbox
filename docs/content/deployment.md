@@ -128,7 +128,14 @@ If the replacement's startup command exits before CAIPE stops it, the card
 shows **Completed** or the command failure and offers **Start** to run it again.
 CAIPE can finish the handoff when the disk has no consumers or only the verified
 replacement's finished Pod references it. A running, unknown or unrelated Pod
-blocks the handoff. Inspect the reported Pod before using **Retry operation**.
+blocks the handoff. The original PVC remains reserved for the resize.
+
+If OpenShell retains the replacement's running Pod after the command exits,
+a platform operator can use the gateway to start the verified replacement
+with the owner's approval. Starting runs the application command again.
+Once it is ready, stop it through the gateway and verify the Pod has released
+the workspace. **Retry operation** then completes the handoff. For an unrelated
+Pod, first identify its owner and resolve its use of the claim.
 
 #### Inspect the stopped source
 

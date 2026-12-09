@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import grpc
 import yaml
+from fastapi import HTTPException
 from google.protobuf.json_format import ParseDict
 from kubernetes import client, config
 from kubernetes.utils.quantity import parse_quantity
@@ -27,7 +28,7 @@ from portal.integrations.openshell.volumes import (
     verify_inactive_consumers,
     workspace_driver_config,
 )
-from portal.integrations.openshell.workspace_handoff import WorkspaceHandoff
+from portal.integrations.openshell.workspace_handoff import HANDOFF, WorkspaceHandoff
 
 CONTEXT = "kind-caipe-resize-proof"
 NAMESPACE = "resize-proof"
@@ -318,30 +319,46 @@ def proof(stub, core, custom):
     )
     assert cr["metadata"]["uid"] == owner["uid"]
 
-    def consumers_finished():
-        pods = pods_using_claim()
-        if any(p.status.phase not in {"Failed", "Succeeded"} for p in pods):
-            return False
-        with client.ApiClient() as api:
-            verify_inactive_consumers(
-                cr, [api.sanitize_for_serialization(p) for p in pods]
-            )
-        return True
+    def restart():
+        stub.StartSandbox(
+            pb.StartSandboxRequest(workspace_scope=SELECTOR, name=name), timeout=90
+        )
+        until(
+            "explicit restart",
+            lambda: stub.GetSandbox(query, timeout=10).sandbox.status.phase
+            == pb.SANDBOX_PHASE_READY,
+        )
 
-    until("replacement Pod to finish", consumers_finished, timeout=90)
+    pods = pods_using_claim()
+    with client.ApiClient() as api:
+        consumers = [api.sanitize_for_serialization(p) for p in pods]
+    try:
+        verify_inactive_consumers(cr, consumers)
+    except HTTPException as error:
+        # The gateway may retain a running Pod after the main process exits.
+        assert error.status_code == 409 and len(pods) == 1
+        pod = pods[0]
+        assert pod.status.phase == "Running" and pod.metadata.name in error.detail
+        assert any(ref.uid == owner["uid"] for ref in pod.metadata.owner_references)
+        pvc = core.read_namespaced_persistent_volume_claim(claim, NAMESPACE)
+        assert pvc.metadata.uid == pvc_uid and not pvc.metadata.owner_references
+        assert pvc.metadata.annotations[HANDOFF] == handoff.marker
+        print("Verified blocked handoff and original retained workspace", flush=True)
+        restart()
+        assert json.loads(exec_python(stub, name, probe, marker)) == expected
+        stub.StopSandbox(
+            pb.StopSandboxRequest(workspace_scope=SELECTOR, name=name), timeout=90
+        )
+        until(
+            "operator stop",
+            lambda: stub.GetSandbox(query, timeout=10).sandbox.status.phase
+            == pb.SANDBOX_PHASE_STOPPED,
+        )
+        until("operator stop to release workspace", lambda: not pods_using_claim())
     handoff.transfer(core, custom, replacement_uid=owner["uid"])
-    stub.StartSandbox(
-        pb.StartSandboxRequest(workspace_scope=SELECTOR, name=name), timeout=90
-    )
-    until(
-        "explicit restart after command exit",
-        lambda: stub.GetSandbox(query, timeout=10).sandbox.status.phase
-        == pb.SANDBOX_PHASE_READY,
-    )
+    restart()
     assert json.loads(exec_python(stub, name, probe, marker)) == expected
-    print(
-        "Verified terminal handoff, explicit Start and original HOME data", flush=True
-    )
+    print("Verified recovery, explicit Start and original HOME data", flush=True)
 
 
 if __name__ == "__main__":
