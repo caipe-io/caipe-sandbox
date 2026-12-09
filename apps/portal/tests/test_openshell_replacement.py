@@ -2,15 +2,14 @@
 
 import json
 from copy import deepcopy
-from dataclasses import replace
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
 from kubernetes import client
 from kubernetes.client import ApiException
-from portal.integrations.openshell import volumes
 from portal.integrations.openshell.workspace_handoff import HANDOFF
 from test_openshell import runtime_class  # noqa: F401
 from test_openshell_resize_preflight import stopped  # noqa: F401
@@ -21,40 +20,16 @@ from test_portal import OWNER
 def resize(stopped, monkeypatch):  # noqa: F811 (shared pytest fixture)
     store, vm, kube, native, _, pvc = stopped
     backend = store._backend(vm.record)
-    backend.settings = replace(backend.settings, openshell_resize_snapshot_class="keep")
-    snapshots = {}
-    read, create = (
-        kube.get_namespaced_custom_object,
-        kube.create_namespaced_custom_object,
-    )
-
-    def read_object(group, version, ns, plural, name, **kwargs):
-        if plural != "volumesnapshots":
-            return read(group, version, ns, plural, name, **kwargs)
-        if name not in snapshots:
-            raise ApiException(404)
-        return deepcopy(snapshots[name])
+    create = kube.create_namespaced_custom_object
 
     def create_object(group, version, ns, plural, body, **kwargs):
-        if plural != "volumesnapshots":
-            result = create(group, version, ns, plural, body, **kwargs)
-            result["metadata"]["uid"] = str(uuid4())
-            kube.items[ns, body["metadata"]["name"]] = deepcopy(result)
-            return result
-        assert not snapshots
-        snap = deepcopy(body)
-        snap["metadata"]["uid"] = str(uuid4())
-        snapshots[snap["metadata"]["name"]] = snap
-        return deepcopy(snap)
+        assert plural == "sandboxes"
+        result = create(group, version, ns, plural, body, **kwargs)
+        result["metadata"]["uid"] = str(uuid4())
+        kube.items[ns, body["metadata"]["name"]] = deepcopy(result)
+        return result
 
-    monkeypatch.setattr(kube, "get_namespaced_custom_object", read_object)
     monkeypatch.setattr(kube, "create_namespaced_custom_object", create_object)
-    monkeypatch.setattr(
-        kube,
-        "get_cluster_custom_object",
-        lambda *a, **k: {"metadata": {}, "deletionPolicy": "Retain"},
-        raising=False,
-    )
     read_pvc, patch_pvc = (
         kube.read_namespaced_persistent_volume_claim,
         kube.patch_namespaced_persistent_volume_claim,
@@ -80,34 +55,42 @@ def resize(stopped, monkeypatch):  # noqa: F811 (shared pytest fixture)
                 metadata[key] = deepcopy(item["value"])
         metadata["resourceVersion"] = str(int(metadata["resourceVersion"]) + 1)
 
+    def unexpected_claim_change(*args, **kwargs):
+        pytest.fail("Resize must reuse the bound workspace claim")
+
+    monkeypatch.setattr(
+        kube, "create_namespaced_persistent_volume_claim", unexpected_claim_change
+    )
+    monkeypatch.setattr(
+        kube, "delete_namespaced_persistent_volume_claim", unexpected_claim_change
+    )
     monkeypatch.setattr(kube, "read_namespaced_persistent_volume_claim", typed)
     monkeypatch.setattr(kube, "patch_namespaced_persistent_volume_claim", patch)
     target = backend.allocation(vm.record.manifest).model_copy(
         update={"cpu_limit_millicores": 3000}
     )
-    return store, vm, kube, native, pvc, snapshots, target
+    return store, vm, kube, native, pvc, target
 
 
 def begin(resize):
-    store, vm, _, native, pvc, snapshots, size = resize
-    result = store.configure(vm.name, OWNER, size)
+    store, vm, _, _, _, size = resize
+    # Simulate a worker restart after intent is saved and before reconciliation.
+    with patch.object(store, "_perform", store._observe):
+        result = store.configure(vm.name, OWNER, size)
     assert result.state == "Resizing"
     assert result.record.binding == vm.record.binding
-    assert native.create_calls == 1
-    assert pvc["metadata"]["ownerReferences"][0]["uid"] == vm.uid
-    (snap,) = snapshots.values()
-    snap["status"] = {"readyToUse": True, "boundVolumeSnapshotContentName": "content-1"}
-    return snap
 
 
-@pytest.mark.parametrize("crash", ["delete", "create", "cutover", "none"])
+@pytest.mark.parametrize(
+    "crash", ["before-delete", "delete", "create", "cutover", "none"]
+)
 def test_resume_preserves_disk_and_logical_identity(resize, crash, monkeypatch):
-    store, vm, _, native, pvc, _, size = resize
+    store, vm, _, native, pvc, size = resize
     disk_uid = pvc["metadata"]["uid"]
-    begin(resize)
     before = store.metadata.get_sandbox(vm.record.id)
     if crash != "none":
         obj, method = {
+            "before-delete": (native, "DeleteSandbox"),
             "delete": (native, "DeleteSandbox"),
             "create": (native, "CreateSandbox"),
             "cutover": (store.metadata, "finish_replacement"),
@@ -115,19 +98,21 @@ def test_resume_preserves_disk_and_logical_identity(resize, crash, monkeypatch):
         original = getattr(obj, method)
 
         def lost(*a, **kw):
-            if crash != "cutover":
+            if crash in {"create", "delete"}:
                 original(*a, **kw)
             raise HTTPException(504, "Simulated interruption")
 
         with monkeypatch.context() as m:
             m.setattr(obj, method, lost)
             with pytest.raises(HTTPException, match="interruption"):
-                store.retry(vm.name, OWNER)
+                store.configure(vm.name, OWNER, size)
         pending = store.metadata.get_sandbox(vm.record.id)
-        assert pending.operation.parameters["backup"]["content"] == "content-1"
+        assert pending.operation.parameters["source"]["workspace_uid"] == disk_uid
         assert pending.binding == vm.record.binding
         assert pvc["metadata"]["uid"] == disk_uid
-    result = store.retry(vm.name, OWNER)
+        result = store.retry(vm.name, OWNER)
+    else:
+        result = store.configure(vm.name, OWNER, size)
     assert result.record.operation is None and result.record.id == vm.record.id
     assert result.record.binding.key != vm.uid and native.create_calls == 2
     assert result.record.mcp == before.mcp and result.record.grants == before.grants
@@ -138,53 +123,8 @@ def test_resume_preserves_disk_and_logical_identity(resize, crash, monkeypatch):
     assert HANDOFF not in pvc["metadata"]["annotations"]
 
 
-def test_snapshot_error_preserves_original(resize):
-    store, vm, kube, native, pvc, _, _ = resize
-    snap = begin(resize)
-    snap["status"]["error"] = {"message": "CSI failed"}
-    with pytest.raises(HTTPException, match="snapshot"):
-        store.retry(vm.name, OWNER)
-    assert (vm.scope, vm.name) in kube.items and native.create_calls == 1
-    assert pvc["metadata"]["ownerReferences"] == [volumes.sandbox_owner(vm.reference)]
-
-
-def test_changed_snapshot_after_source_removal_never_creates_target(
-    resize, monkeypatch
-):
-    store, vm, _, native, pvc, _, _ = resize
-    snap = begin(resize)
-    delete = native.DeleteSandbox
-
-    def lost(*a, **kw):
-        delete(*a, **kw)
-        raise HTTPException(504, "response lost")
-
-    with monkeypatch.context() as m:
-        m.setattr(native, "DeleteSandbox", lost)
-        with pytest.raises(HTTPException, match="response lost"):
-            store.retry(vm.name, OWNER)
-    snap["metadata"]["uid"] = str(uuid4())
-    with pytest.raises(HTTPException, match="snapshot identity changed"):
-        store.retry(vm.name, OWNER)
-    assert native.create_calls == 1 and not pvc["metadata"]["ownerReferences"]
-    assert pvc["metadata"]["annotations"][HANDOFF]
-
-
-def test_snapshot_class_must_retain_data_before_operation(resize, monkeypatch):
-    store, vm, kube, native, pvc, snapshots, size = resize
-    monkeypatch.setattr(
-        kube,
-        "get_cluster_custom_object",
-        lambda *a, **k: {"metadata": {}, "deletionPolicy": "Delete"},
-    )
-    with pytest.raises(HTTPException, match="retained CSI"):
-        store.configure(vm.name, OWNER, size)
-    assert not snapshots and not store.metadata.get_sandbox(vm.record.id).operation
-    assert native.create_calls == 1 and pvc["metadata"]["ownerReferences"]
-
-
-def test_reconciler_completes_pending_snapshot(resize):
-    store, vm, _, _, _, _, _ = resize
+def test_reconciler_completes_pending_resize(resize):
+    store, vm, _, _, _, _ = resize
     begin(resize)
     assert not store.reconcile_resources()
     final = store.get(vm.name, OWNER)
@@ -192,7 +132,7 @@ def test_reconciler_completes_pending_snapshot(resize):
 
 
 def test_hidden_second_disk_requires_manual_migration(resize):
-    store, vm, kube, _, pvc, _, size = resize
+    store, vm, kube, _, pvc, size = resize
     second = deepcopy(pvc)
     second["metadata"].update(name="other-disk", uid=str(uuid4()))
     kube.pvcs[vm.scope, "other-disk"] = second
@@ -201,8 +141,8 @@ def test_hidden_second_disk_requires_manual_migration(resize):
     assert store.metadata.get_sandbox(vm.record.id).operation is None
 
 
-def test_namespace_revocation_preserves_source_and_snapshot(resize, monkeypatch):
-    store, vm, _, native, pvc, _, _ = resize
+def test_namespace_revocation_preserves_source_and_workspace(resize, monkeypatch):
+    store, vm, _, native, pvc, _ = resize
     begin(resize)
     monkeypatch.setattr(store.namespace_access, "allowed", lambda *a, **k: False)
     with pytest.raises(HTTPException) as error:
@@ -219,7 +159,7 @@ def test_separate_replica_resumes_with_existing_route(resize):
     from portal.storage import open_store
     from portal.storage.database import DatabaseSettings
 
-    store, vm, kube, native, pvc, _, _ = resize
+    store, vm, kube, native, pvc, _ = resize
     key = vm.record.id
     route = {
         "enabled": True,
@@ -268,8 +208,9 @@ def test_separate_replica_resumes_with_existing_route(resize):
 def test_missing_original_disk_never_provisions_an_empty_replacement(
     resize, monkeypatch, change
 ):
-    store, vm, kube, native, pvc, _, _ = resize
+    store, vm, kube, native, pvc, _ = resize
     begin(resize)
+    original_uid = pvc["metadata"]["uid"]
     original_delete = native.DeleteSandbox
 
     def interrupt(*args, **kwargs):
@@ -288,5 +229,5 @@ def test_missing_original_disk_never_provisions_an_empty_replacement(
         store.retry(vm.name, OWNER)
     pending = store.metadata.get_sandbox(vm.record.id)
     assert pending.binding == vm.record.binding
-    assert pending.operation.parameters["backup"]["content"] == "content-1"
+    assert pending.operation.parameters["source"]["workspace_uid"] == original_uid
     assert native.create_calls == 1

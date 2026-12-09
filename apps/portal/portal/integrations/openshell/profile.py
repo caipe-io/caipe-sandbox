@@ -68,9 +68,7 @@ allocation_pointers = ("/template/resources",)
 
 def capabilities(settings=None):
     return {
-        "resize": bool(
-            settings and enabled(settings) and settings.openshell_resize_snapshot_class
-        ),
+        "resize": bool(settings and enabled(settings)),
         "storage_source": "profile" if settings and enabled(settings) else "platform",
     }
 

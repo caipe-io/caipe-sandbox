@@ -81,7 +81,7 @@ export const groups = [
     "Profile administrator",
     ["portal", "kubernetes", "openshell"],
     "The API checks profile bounds and platform resourcePolicy. Selected resources are written to native fields; admin.resources itself is not interpreted by Kubernetes.",
-    "Engineers choose permitted sizes. Direct Agent Sandbox can resize CPU/memory only after complete suspension. OpenShell can replace a stopped PVC-backed VM when the platform enables snapshot-protected resize.",
+    "Engineers choose permitted sizes. Direct Agent Sandbox can resize CPU/memory only after complete suspension. OpenShell can replace a stopped PVC-backed VM while preserving the portal-managed workspace.",
     "Disk is creation-time for direct Agent Sandbox; OpenShell disk is fixed by gateway configuration.",
   ),
   group(
@@ -558,8 +558,6 @@ const notes = {
     "Name of the existing gateway mTLS Secret: ca.crt, tls.crt and tls.key are mounted read-only at /etc/portal-openshell.",
   "settings.openShell.storageGiB":
     "Fixed disk size in gateway mode, matching gateway-native configuration. In persistentVolumeClaim mode this is only a fallback for profiles without admin.resources; it never resizes existing disks.",
-  "settings.openShell.resizeSnapshotClass":
-    "CSI snapshot class with Retain deletion policy. Enables stopped CPU and memory replacement for a verified portal-owned workspace.",
   "settings.openShell.storageMode":
     "gateway uses the native fixed-size workspace. persistentVolumeClaim lets the portal provision a profile-bounded PVC and attach it through OpenShell; enable native allowDriverConfig and resource admission. Existing disks retain their attachment.",
   "settings.openShell.namespaceLabel":
@@ -684,7 +682,6 @@ const envValues = {
   OPENSHELL_GATEWAY_SERVICE_ACCOUNT: "settings.openShell.gatewayServiceAccount",
   OPENSHELL_RUNNER_SERVICE_ACCOUNT: "settings.openShell.sandboxServiceAccount",
   OPENSHELL_STORAGE_GIB: "settings.openShell.storageGiB",
-  OPENSHELL_RESIZE_SNAPSHOT_CLASS: "settings.openShell.resizeSnapshotClass",
   OPENSHELL_STORAGE_MODE: "settings.openShell.storageMode",
   OPENSHELL_GATEWAY_POD_SELECTOR: "settings.openShell.gatewayPodSelector",
   OPENSHELL_NAMESPACE_LABEL: "settings.openShell.namespaceLabel",

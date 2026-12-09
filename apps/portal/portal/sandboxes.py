@@ -178,11 +178,7 @@ class Store:
         if record.deleted_at:
             return replace(sandbox, state="Deleted", message="Sandbox deleted")
         if self._replacing(record):
-            message = (
-                "Replacing the stopped OpenShell VM"
-                if record.operation.parameters.get("backup")
-                else "Preparing workspace recovery snapshot"
-            )
+            message = "Replacing the stopped OpenShell VM"
             return replace(
                 sandbox, state="Resizing", message=record.operation.error or message
             )
@@ -860,15 +856,7 @@ class Store:
                     owner.check()
                     self._check_operation_access(record)
 
-                def checkpoint(backup):
-                    nonlocal record
-                    check()
-                    record = self.metadata.save_replacement_backup(
-                        record.id, backup, expected_revision=record.revision, **fence
-                    )
-                    return record
-
-                binding = replacement.run(backend, record, check, checkpoint)
+                binding = replacement.run(backend, record, check)
                 if binding is None:
                     return self._observe(record)
                 check()

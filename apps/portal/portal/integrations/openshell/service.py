@@ -609,7 +609,6 @@ class Integration:
     def can_replace(self, resource):
         return bool(
             resource
-            and self.settings.openshell_resize_snapshot_class
             and volumes.enabled(self.settings)
             and volumes.managed(resource)
         )

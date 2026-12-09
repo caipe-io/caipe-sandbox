@@ -64,7 +64,7 @@ def test_disk_choice_controls_pvc_and_native_attachment():
     profile = store.profiles.get()
     assert store.profiles.bounds(profile)["workspace_gib"] == {"min": 5, "max": 100}
     assert profile.public(settings)["capabilities"] == {
-        "resize": False,
+        "resize": True,
         "storage_source": "profile",
     }
 

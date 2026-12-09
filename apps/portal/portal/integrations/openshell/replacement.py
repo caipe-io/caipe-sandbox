@@ -1,4 +1,4 @@
-"""Stopped, snapshot-protected replacement for the OpenShell Kubernetes driver."""
+"""Stopped, same-volume replacement for the OpenShell Kubernetes driver."""
 
 import hashlib
 from copy import deepcopy
@@ -11,14 +11,12 @@ from openshell._proto import openshell_pb2 as pb
 from openshell._proto import sandbox_pb2 as spb
 
 from ...storage import OPENSHELL_WORKSPACE_REPLACEMENT
-from ...telemetry import event
 from ..kubernetes.metadata import native_errors
 from . import volumes
 from .client import scope
 from .resize_preflight import inspect_bound_source, verify_mount
 from .workspace_handoff import HANDOFF, WorkspaceHandoff
 
-SNAPSHOTS = ("snapshot.storage.k8s.io", "v1")
 RESIZE = volumes.PREFIX + "resize-operation"
 
 
@@ -28,14 +26,12 @@ def plan(backend, record):
         raise HTTPException(
             409, "Wait for suspension and other sandbox operations to finish"
         )
-    verify_class(backend, backend.settings.openshell_resize_snapshot_class)
     source = inspect_bound_source(backend, record)
     check_configuration(backend, record, record.manifest)
     return {
         "method": OPENSHELL_WORKSPACE_REPLACEMENT,
         "source": source,
         "source_resources": record.manifest["spec"]["template"]["resources"],
-        "snapshot_class": backend.settings.openshell_resize_snapshot_class,
     }
 
 
@@ -71,82 +67,6 @@ def check_configuration(backend, record, expected):
         )
 
 
-def verify_class(backend, snapshot_class):
-    custom = backend.catalog.custom
-    cls = custom.get_cluster_custom_object(
-        *SNAPSHOTS, "volumesnapshotclasses", snapshot_class, _request_timeout=15
-    )
-    if cls.get("deletionPolicy") != "Retain" or cls["metadata"].get(
-        "deletionTimestamp"
-    ):
-        raise HTTPException(409, "Resize requires a retained CSI snapshot class")
-
-
-def backup(backend, record, *, create):
-    op = record.operation
-    src = op.parameters["source"]
-    snapshot_class = op.parameters["snapshot_class"]
-    custom = backend.catalog.custom
-    verify_class(backend, snapshot_class)
-    name = "resize-" + op.request_id.hex
-    args = (*SNAPSHOTS, record.scope, "volumesnapshots")
-    labels = {
-        RESIZE: str(op.request_id),
-        volumes.UID: src["workspace_uid"],
-        volumes.PREFIX + "sandbox-id": str(record.id),
-    }
-    spec = {
-        "volumeSnapshotClassName": snapshot_class,
-        "source": {"persistentVolumeClaimName": src["workspace_claim"]},
-    }
-    try:
-        snap = custom.get_namespaced_custom_object(*args, name, _request_timeout=15)
-    except ApiException as exc:
-        if exc.status != 404 or not create:
-            raise
-        try:
-            snap = custom.create_namespaced_custom_object(
-                *args,
-                {
-                    "apiVersion": "snapshot.storage.k8s.io/v1",
-                    "kind": "VolumeSnapshot",
-                    "metadata": {"name": name, "labels": labels},
-                    "spec": spec,
-                },
-                _request_timeout=15,
-            )
-        except ApiException as conflict:
-            if conflict.status != 409:
-                raise
-            snap = custom.get_namespaced_custom_object(*args, name, _request_timeout=15)
-    meta, status = snap["metadata"], snap.get("status", {})
-    if (
-        snap["spec"] != spec
-        or any(meta.get("labels", {}).get(k) != v for k, v in labels.items())
-        or meta.get("ownerReferences")
-        or meta.get("deletionTimestamp")
-        or status.get("error")
-    ):
-        raise HTTPException(
-            409,
-            "Workspace recovery snapshot changed or failed; operator inspection required",
-        )
-    if status.get("readyToUse") is not True or not status.get(
-        "boundVolumeSnapshotContentName"
-    ):
-        if create:
-            return None
-        raise HTTPException(409, "Recorded workspace snapshot is no longer ready")
-    receipt = {
-        "uid": meta["uid"],
-        "name": name,
-        "content": status["boundVolumeSnapshotContentName"],
-    }
-    if not create and op.parameters.get("backup") != receipt:
-        raise HTTPException(409, "Workspace recovery snapshot identity changed")
-    return receipt
-
-
 def gateway_allocation(backend, record):
     try:
         return backend.client.get(record.scope, record.name)
@@ -171,17 +91,11 @@ def workspace(backend, record):
 
 
 @native_errors
-def run(backend, record, check, checkpoint):
+def run(backend, record, check):
     op = record.operation
     src = op.parameters["source"]
-    if (
-        not backend.can_replace(record.manifest)
-        or op.parameters["snapshot_class"]
-        != backend.settings.openshell_resize_snapshot_class
-    ):
-        raise HTTPException(
-            409, "Restore the configured resize snapshot class to continue"
-        )
+    if not backend.can_replace(record.manifest):
+        raise HTTPException(409, "A portal-managed workspace is required for resize")
     handoff = WorkspaceHandoff(
         record.scope,
         src["workspace_claim"],
@@ -205,24 +119,6 @@ def run(backend, record, check, checkpoint):
         raise HTTPException(409, "OpenShell gateway workspace ownership changed")
     original = deepcopy(record.manifest)
     original["spec"]["template"]["resources"] = op.parameters["source_resources"]
-    if not op.parameters.get("backup"):
-        observed = inspect_bound_source(backend, record)
-        if any(observed[k] != src[k] for k in src if k != "sandbox_revision"):
-            raise HTTPException(409, "Workspace changed before snapshot")
-        check_configuration(backend, record, original)
-        check()
-        receipt = backup(backend, record, create=True)
-        if receipt is None:
-            return None
-        record = checkpoint(receipt)
-        event(
-            "resize_backup_confirmed",
-            category="audit",
-            snapshot=receipt["name"],
-            snapshot_uid=receipt["uid"],
-            workspace_uid=src["workspace_uid"],
-        )
-    backup(backend, record, create=False)
     native = gateway_allocation(backend, record)
     source_id = record.binding.reference["sandbox_id"]
     if native and native.metadata.id == source_id:
@@ -245,7 +141,7 @@ def run(backend, record, check, checkpoint):
     ):
         raise HTTPException(
             409,
-            "Replacement identity is unconfirmed; original workspace and recovery snapshot are retained",
+            "Cannot confirm the replacement VM identity",
         )
     if native.status.phase in {
         pb.SANDBOX_PHASE_STARTING,
@@ -267,7 +163,7 @@ def run(backend, record, check, checkpoint):
     if backend.drift(record.manifest, stopped):
         raise HTTPException(
             409,
-            "Replacement configuration differs; workspace recovery snapshot retained",
+            "Replacement configuration differs from the requested configuration",
         )
     check()
     handoff.transfer(core, custom, replacement_uid=cr["metadata"]["uid"])
@@ -277,16 +173,23 @@ def run(backend, record, check, checkpoint):
 
 def retire_source(backend, record, original, handoff, check):
     cr = backend.bound_resource(record.binding)
-    if (
-        cr["metadata"]["generation"]
-        != record.operation.parameters["source"]["native_generation"]
-    ):
-        raise HTTPException(
-            409, "Source VM changed since the workspace snapshot was requested"
-        )
     backend.require_stopped(cr)
     check_configuration(backend, record, original)
-    inspect_bound_source(backend, record, retained_marker=handoff.marker)
+    observed = inspect_bound_source(backend, record, retained_marker=handoff.marker)
+    source = record.operation.parameters["source"]
+    if any(
+        observed[key] != source[key]
+        for key in (
+            "native_generation",
+            "workspace_uid",
+            "persistent_volume",
+            "workspace_claim",
+            "home",
+        )
+    ):
+        raise HTTPException(
+            409, "Source VM or workspace changed since resize was requested"
+        )
     check()
     handoff.transfer(backend.catalog.core, backend.catalog.custom)
     # Read back the committed retention before issuing the name-based deletion.

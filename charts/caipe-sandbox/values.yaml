@@ -181,8 +181,6 @@ settings:
     storageGiB: 20
     # gateway: fixed upstream size; persistentVolumeClaim: profile-bounded disk choices.
     # PVC mode also needs openShell.server.drivers.kubernetes.allowDriverConfig=true.
-    # A CSI VolumeSnapshotClass with deletionPolicy Retain enables stopped replacement.
-    resizeSnapshotClass: ""
     storageMode: gateway
     # Native CPU/memory requests and limits for the trusted supervisor.
     supervisorResources: {}

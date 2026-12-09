@@ -187,16 +187,6 @@ class MetadataStore(Protocol):
         """Bind one native identity; an identical confirmed binding is retry-safe."""
         ...
 
-    def save_replacement_backup(
-        self,
-        sandbox_id: UUID,
-        backup: dict,
-        *,
-        expected_revision: int,
-        lease: Lease,
-        operation_id: UUID,
-    ) -> SandboxRecord: ...
-
     def finish_replacement(self, sandbox_id: UUID, binding: NativeBinding, resource_usage: dict[str, str], *, expected_revision: int, lease: Lease, operation_id: UUID) -> SandboxRecord: ...
 
     def revise_manifest(

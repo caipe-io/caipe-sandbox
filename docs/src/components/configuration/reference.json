@@ -948,11 +948,6 @@
       "minimum": 1
     },
     {
-      "path": "settings.openShell.resizeSnapshotClass",
-      "type": "string",
-      "default": ""
-    },
-    {
       "path": "settings.openShell.storageMode",
       "type": "string",
       "default": "gateway",
@@ -1445,11 +1440,6 @@
       "path": "PORTAL_OPENSHELL_STORAGE_GIB",
       "type": "int",
       "default": 20
-    },
-    {
-      "path": "PORTAL_OPENSHELL_RESIZE_SNAPSHOT_CLASS",
-      "type": "str",
-      "default": ""
     },
     {
       "path": "PORTAL_OPENSHELL_STORAGE_MODE",

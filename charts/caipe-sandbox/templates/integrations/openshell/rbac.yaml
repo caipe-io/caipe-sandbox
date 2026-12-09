@@ -2,9 +2,6 @@
 {{- $identity := printf "system:serviceaccount:%s:%s" .Release.Namespace .Release.Name }}
 
 {{- if .Values.settings.openShell.endpoint }}
-{{- if and .Values.settings.openShell.resizeSnapshotClass (ne .Values.settings.openShell.storageMode "persistentVolumeClaim") }}
-{{- fail "OpenShell resizeSnapshotClass requires persistentVolumeClaim storageMode" }}
-{{- end }}
 {{- $classes := without (include "agent-sandbox-portal.runtimeClasses" . | fromJsonArray) "" }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -45,11 +42,6 @@ rules:
   - apiGroups: [""]
     resources: [persistentvolumeclaims]
     verbs: [get, create, patch, delete]
-  {{- if .Values.settings.openShell.resizeSnapshotClass }}
-  - apiGroups: [snapshot.storage.k8s.io]
-    resources: [volumesnapshots]
-    verbs: [get, create]
-  {{- end }}
 {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -57,18 +49,12 @@ kind: ClusterRole
 metadata:
   name: {{ $base }}-openshell-runtime-metadata
 rules:
-  {{- if .Values.settings.openShell.resizeSnapshotClass }}
-  - apiGroups: [snapshot.storage.k8s.io]
-    resources: [volumesnapshotclasses]
-    resourceNames: [{{ .Values.settings.openShell.resizeSnapshotClass | quote }}]
-    verbs: [get]
-  {{- end }}
   {{- if $classes }}
   - apiGroups: [node.k8s.io]
     resources: [runtimeclasses]
     resourceNames: {{ $classes | toJson }}
     verbs: [get]
-  {{- else if not .Values.settings.openShell.resizeSnapshotClass }}
+  {{- else }}
   []
   {{- end }}
 ---

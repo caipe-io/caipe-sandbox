@@ -56,48 +56,4 @@ metadata:
 spec:
   policyName: {{ $base }}-openshell-storage
   validationActions: [Deny]
-{{- if .Values.settings.openShell.resizeSnapshotClass }}
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicy
-metadata:
-  name: {{ $base }}-openshell-resize-snapshots
-  annotations:
-    argocd.argoproj.io/sync-wave: "-2"
-spec:
-  failurePolicy: Fail
-  matchConditions:
-    - name: portal-service-account
-      expression: "request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:{{ .Release.Name }}'"
-  matchConstraints:
-    resourceRules:
-      - apiGroups: [snapshot.storage.k8s.io]
-        apiVersions: [v1]
-        operations: [CREATE]
-        resources: [volumesnapshots]
-  validations:
-    - expression: >-
-        namespaceObject != null &&
-        namespaceObject.metadata.labels['sandbox.caipe.io/instance'] == '{{ $base }}-access' &&
-        namespaceObject.metadata.labels['sandbox.caipe.io/backend'] == 'openShell' &&
-        object.metadata.name.startsWith('resize-') &&
-        object.spec.volumeSnapshotClassName == {{ .Values.settings.openShell.resizeSnapshotClass | toJson }} &&
-        object.spec.source.persistentVolumeClaimName.startsWith('portal-workspace-') &&
-        !has(object.spec.source.volumeSnapshotContentName) &&
-        (!has(object.metadata.ownerReferences) || size(object.metadata.ownerReferences) == 0) &&
-        'sandbox.caipe.io/resize-operation' in object.metadata.labels &&
-        'sandbox.caipe.io/workspace-pvc-uid' in object.metadata.labels &&
-        'sandbox.caipe.io/sandbox-id' in object.metadata.labels
-      message: Resize snapshots require a managed workspace claim and the configured recovery class.
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicyBinding
-metadata:
-  name: {{ $base }}-openshell-resize-snapshots
-  annotations:
-    argocd.argoproj.io/sync-wave: "-2"
-spec:
-  policyName: {{ $base }}-openshell-resize-snapshots
-  validationActions: [Deny]
-{{- end }}
 {{- end }}

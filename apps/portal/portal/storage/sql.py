@@ -761,29 +761,6 @@ class SQLMetadataStore:
             )
         return current, revision
 
-    def save_replacement_backup(
-        self, sandbox_id, backup, *, expected_revision, lease, operation_id
-    ):
-        with self._transaction(write=True) as connection:
-            current, revision = self._replacement(
-                connection, sandbox_id, expected_revision, lease, operation_id
-            )
-            parameters = current.operation.parameters
-            if "backup" in parameters:
-                if parameters["backup"] != backup:
-                    raise Conflict("Resize recovery snapshot changed")
-                return current
-            operation = current.operation.model_copy(
-                update={"parameters": {**parameters, "backup": backup}}
-            )
-            self._revise(
-                connection,
-                sandbox_id,
-                revision,
-                operation=operation.model_dump(mode="json"),
-            )
-            return self._record(connection, sandbox_id)
-
     def finish_replacement(
         self,
         sandbox_id,
@@ -799,8 +776,7 @@ class SQLMetadataStore:
                 connection, sandbox_id, expected_revision, lease, operation_id
             )
             if (
-                not current.operation.parameters.get("backup")
-                or binding.key == current.binding.key
+                binding.key == current.binding.key
                 or binding.reference.get("uid") != binding.key
                 or binding.reference.get("sandbox_id")
                 == current.binding.reference.get("sandbox_id")
