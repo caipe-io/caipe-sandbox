@@ -44,6 +44,7 @@ module.exports = {
         },
         "packaging",
         "scaling",
+        "lockdown",
         {
           type: "category",
           label: "MCP",
