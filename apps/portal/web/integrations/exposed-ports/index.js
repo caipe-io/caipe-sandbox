@@ -47,6 +47,7 @@ export async function openPanel(dialog, request, row, host=null) {
     <div data-list aria-label="Expose ports and apps"></div>
     <form class="ports-form" hidden>
       <label>Application port<span class="select-field"><select name="port" required></select></span><input type="number" name="customPort" min="1" max="65535" step="1" placeholder="5173" hidden disabled></label>
+      <label data-class-field hidden>Ingress class<span class="select-field"><select name="ingressClass" aria-label="Ingress class"></select></span></label>
       <div class="ports-actions"><button type="button" class="secondary" data-cancel>Cancel</button>
       <button type="submit">Expose port</button></div>
     </form>
@@ -55,6 +56,7 @@ export async function openPanel(dialog, request, row, host=null) {
   const list = root.querySelector("[data-list]");
   const form = root.querySelector("form");
   const select = form.elements.port;
+  const classSelect = form.elements.ingressClass;
   const custom = form.elements.customPort;
   const portControl = () => state.any_port ? custom : select;
   const add = root.querySelector("[data-add]");
@@ -69,7 +71,7 @@ export async function openPanel(dialog, request, row, host=null) {
   function rowFor(exposure) {
     const item = document.createElement("li");
     item.innerHTML = `<div class="port-number">${icon("server")}<strong></strong></div>
-      <div class="port-destination"><span class="port-state"></span><code></code><small>Sharing with: <strong data-access></strong></small></div>
+      <div class="port-destination"><span class="port-state"></span><code></code><span class="port-class" hidden></span><small>Sharing with: <strong data-access></strong></small></div>
       <div class="ports-actions"><button type="button" class="secondary button-compact" data-open>Open app ${icon("external")}</button>
       <button type="button" class="secondary button-compact icon-button" data-copy title="Copy link">${icon("copy")}</button>
       <button type="button" class="secondary button-compact" data-share>Sharing</button>
@@ -79,6 +81,11 @@ export async function openPanel(dialog, request, row, host=null) {
     badge.textContent = exposure.status;
     badge.classList.toggle("configured", exposure.ready === true);
     item.querySelector("code").textContent = exposure.url || "HTTPS unavailable";
+    const classes = state.ingress_classes || [];
+    const selected = classes.find(choice => choice.name === exposure.ingress_class);
+    const classText = item.querySelector(".port-class");
+    classText.hidden = classes.length < 2 && (!exposure.ingress_class || !!selected);
+    classText.textContent = selected?.label || exposure.ingress_class || "";
     const open = item.querySelector("[data-open]");
     open.hidden = !request.launch;
     open.disabled = !exposure.url || row.state !== "Running" || exposure.ready !== true;
@@ -128,6 +135,11 @@ export async function openPanel(dialog, request, row, host=null) {
     select.parentElement.hidden = select.disabled = !!state.any_port;
     custom.hidden = custom.disabled = !state.any_port;
     custom.required = !!state.any_port;
+    const classes = state.ingress_classes || [];
+    const previousClass = classSelect.value;
+    classSelect.replaceChildren(...classes.map(choice => new Option(choice.label, choice.name)));
+    if (classes.some(choice => choice.name === previousClass)) classSelect.value = previousClass;
+    form.querySelector("[data-class-field]").hidden = classSelect.disabled = classes.length < 2;
     const previous = select.value;
     select.replaceChildren(...state.available.map(({port}) => new Option(String(port), String(port))));
     if (state.available.some(({port}) => String(port) === previous)) select.value = previous;
@@ -167,7 +179,8 @@ export async function openPanel(dialog, request, row, host=null) {
     for (const button of root.querySelectorAll("button")) button.disabled = true;
     let message;
     try {
-      await request.apply({uid:state.uid, revision:state.revision, native_revision:exposure.revision, configuration:{action, port:exposure.port}});
+      await request.apply({uid:state.uid, revision:state.revision, native_revision:exposure.revision, configuration:{action, port:exposure.port,
+        ...(action === "add" && !classSelect.disabled ? {ingressClass:classSelect.value} : {})}});
       message = action === "remove" ? `Port ${exposure.port} removed.` : `Port ${exposure.port} added.`;
       form.hidden = true;
     } catch (error) { message = error.message; }
@@ -186,7 +199,7 @@ export async function openPanel(dialog, request, row, host=null) {
     }
   }
 
-  add.onclick = () => { form.hidden = false; portControl().focus(); };
+  add.onclick = () => { classSelect.selectedIndex = 0; form.hidden = false; portControl().focus(); };
   root.querySelector("[data-cancel]").onclick = () => { form.hidden = true; add.focus(); };
   refresh.onclick = () => load();
   form.onsubmit = event => {

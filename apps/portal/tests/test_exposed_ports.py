@@ -27,6 +27,16 @@ PLATFORM = {
     "ingress": {"className": "internal", "tlsSecret": "sandbox-preview-tls"},
     "allowedPorts": [3000, 8000, 8080],
 }
+ALTERNATE = {
+    "className": "external",
+    "label": "Internet-facing",
+    "domain": "apps.example.net",
+    "tlsSecret": "external-tls",
+}
+MULTI_CLASS = {
+    **PLATFORM,
+    "ingress": {**PLATFORM["ingress"], "alternatives": [ALTERNATE]},
+}
 API = CAIPE.base_path + "/api"
 
 
@@ -38,7 +48,9 @@ def setup(monkeypatch, request):
         "agentSandbox": offered.pop("agentSandbox"),
         "exposedPorts": {"allowedPorts": [3000, 8080, 9999]},
     }
-    platform = PLATFORM.copy()
+    platform = (
+        MULTI_CLASS if getattr(request, "param", None) == "classes" else PLATFORM.copy()
+    )
     if getattr(request, "param", None) == "unrestricted":
         del offered["integrations"]["exposedPorts"]
         platform["allowedPorts"] = []
@@ -82,7 +94,16 @@ def setup(monkeypatch, request):
         yield browser, store, api, pod, sandbox
 
 
-def edit(browser, path, port, *, revision=None, action="add", sharing=None):
+def edit(
+    browser,
+    path,
+    port,
+    *,
+    revision=None,
+    action="add",
+    sharing=None,
+    ingress_class=None,
+):
     form = browser.get(path, headers=headers()).json()
     current = next(
         (
@@ -102,6 +123,9 @@ def edit(browser, path, port, *, revision=None, action="add", sharing=None):
             "configuration": {
                 "action": action,
                 "port": port,
+                **(
+                    {"ingressClass": ingress_class} if ingress_class is not None else {}
+                ),
                 **({"sharing": sharing} if sharing is not None else {}),
             },
         },
@@ -362,6 +386,7 @@ def test_reconcile_after_lost_create_response(setup):
     live.metadata.labels = api.create_namespaced_ingress.call_args.args[1]["metadata"][
         "labels"
     ]
+    live.metadata.deletion_timestamp = None
     live.metadata.uid = "late-object"
     live.metadata.resource_version = "2"
     reconcile.sync(
@@ -548,6 +573,57 @@ def test_agent_upgrade_timeout_releases_capacity_for_next_request(setup, monkeyp
         assert requests == [(sandbox.scope, sandbox.name, "8080", "Bearer test")] * 2
 
 
+@pytest.mark.parametrize("setup", ["classes"], indirect=True)
+def test_effective_manifest_owns_ports_and_mcp_and_respects_port_audiences(setup):
+    from portal.storage import MCPConfiguration
+
+    browser, store, _, _, sandbox = setup
+    record = sandbox.record
+    base = f"{API}/sandboxes/{sandbox.name}"
+    panel_path = base + "/integrations/exposedPorts"
+    store.configure_mcp(
+        str(record.id), OWNER, MCPConfiguration(enabled=True), record.revision
+    )
+    assert edit(browser, panel_path, 3000).is_success
+    assert edit(browser, panel_path, 8080, ingress_class="external").is_success
+    assert edit(
+        browser,
+        panel_path,
+        8080,
+        action="share",
+        sharing={"mode": "people", "people": [OTHER, "someone@example.org"]},
+    ).is_success
+    record = store.metadata.get_sandbox(record.id)
+    store.metadata.set_scope_grants(
+        record.id, {OTHER: "view"}, expected_revision=record.revision
+    )
+    config = browser.get(base + "/configuration", headers=headers()).json()
+    assert config["desired"] == record.manifest
+    assert config["desired"]["integrations"]["mcp"] == {"enabled": True}
+    ports = config["desired"]["integrations"]["exposedPorts"]["ports"]
+    assert [(p["port"], p["ingressClass"]) for p in ports] == [
+        (3000, "internal"),
+        (8080, "external"),
+    ]
+    assert "integrations" not in config["native_configuration"]
+    assert "exposedPorts" not in config["profile_changes"]["current"].get(
+        "integrations", {}
+    )
+    shared = browser.get(
+        base + "/configuration", params={"owner": OWNER}, headers=headers(email=OTHER)
+    ).json()
+    assert shared["desired"]["integrations"]["exposedPorts"]["ports"] == [
+        {"port": 8080, "ingressClass": "external", "sharing": {"mode": "people"}}
+    ]
+    assert edit(browser, panel_path, 8080, action="remove").is_success
+    saved = store.metadata.get_sandbox(record.id)
+    assert saved.manifest["integrations"] == {
+        "mcp": {"enabled": True},
+        "exposedPorts": {"ports": ports[:1]},
+    }
+    assert saved.provider_manifest == sandbox.record.provider_manifest
+
+
 def test_per_port_sharing_and_browser_return(setup, monkeypatch):
     from html.parser import HTMLParser
     from portal.integrations.exposed_ports import proxy
@@ -585,6 +661,7 @@ def test_per_port_sharing_and_browser_return(setup, monkeypatch):
         == []
     )
     assert browser.get(path, headers=headers(email=OTHER)).status_code in {403, 404}
+    sandbox = store.get(str(sandbox.record.id), OWNER)
     assert [
         b["mode"] for b in panel.badges(store, [sandbox], OWNER)[str(sandbox.record.id)]
     ] == ["private", "people"]
@@ -656,3 +733,154 @@ def test_per_port_sharing_and_browser_return(setup, monkeypatch):
     finally:
         for sock in socks:
             sock.close()
+
+
+@pytest.mark.parametrize("setup", ["classes"], indirect=True)
+def test_move_one_port_between_controllers(setup):
+    browser, store, api, _, sandbox = setup
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
+    assert edit(browser, path, 8080, ingress_class="unlisted").status_code == 422
+    assert edit(browser, path, 8080, ingress_class="external").is_success
+    assert edit(browser, path, 3000).is_success
+    audience = {"mode": "people", "people": [OTHER]}
+    assert edit(browser, path, 8080, action="share", sharing=audience).is_success
+    first, second = browser.get(path, headers=headers()).json()["exposures"]
+    assert (
+        first["ingress_class"] == "internal" and second["ingress_class"] == "external"
+    )
+    key = sandbox.record.id
+    routing = kubernetes_ingress.KubernetesIngress()
+
+    def sync():
+        reconcile.sync(routing, store, key, "8080")
+
+    sync()
+    _, external = api.create_namespaced_ingress.call_args.args
+    host = f"s-{key.hex}-p8080.{ALTERNATE['domain']}"
+    assert second["url"] == f"https://{host}/"
+    assert external["spec"]["ingressClassName"] == "external"
+    assert external["spec"]["tls"] == [
+        {"hosts": [host], "secretName": ALTERNATE["tlsSecret"]}
+    ]
+    ticket = browser.post(path + "/ports/8080/launch", headers=headers()).json()
+    assert ticket["action"].startswith(second["url"])
+    assert (
+        browser.post(
+            ticket["action"],
+            data={"ticket": ticket["ticket"]},
+            headers={"origin": CAIPE.origin},
+            follow_redirects=False,
+        ).status_code
+        == 303
+    )
+    nav = {"sec-fetch-dest": "document", "sec-fetch-mode": "navigate"}
+    internal_host = host.replace(ALTERNATE["domain"], PLATFORM["domain"])
+    assert (
+        browser.get(
+            "https://" + internal_host, headers=nav, follow_redirects=False
+        ).status_code
+        == 403
+    )
+    assert (
+        edit(browser, path, 8080, action="route", ingress_class="internal").status_code
+        == 422
+    )
+    assert edit(browser, path, 8080, ingress_class="internal").status_code == 409
+    assert (
+        edit(
+            browser,
+            path,
+            8080,
+            action="share",
+            ingress_class="internal",
+            sharing=audience,
+        ).status_code
+        == 422
+    )
+    assert (
+        edit(browser, path, 8080, action="remove", revision="stale").status_code == 409
+    )
+    assert edit(browser, path, 8080, action="remove").is_success
+    assert edit(browser, path, 8080, ingress_class="internal").is_success
+    first_again, changed = browser.get(path, headers=headers()).json()["exposures"]
+    assert first_again == first
+    assert (
+        changed["sharing"] == {"mode": "private", "people": []}
+        and changed["url"] == "https://" + internal_host + "/"
+    )
+    assert (
+        browser.get(second["url"], headers=nav, follow_redirects=False).status_code
+        == 403
+    )
+
+    live = api.read_namespaced_ingress.return_value
+    live.metadata.labels = external["metadata"]["labels"]
+    live.metadata.uid = "ingress-one"
+    live.metadata.resource_version = "7"
+    live.metadata.deletion_timestamp = None
+    api.read_namespaced_ingress.side_effect = None
+    api.api_client.sanitize_for_serialization.return_value = external["spec"]
+    sync()
+    assert api.delete_namespaced_ingress.call_args.kwargs["body"]["preconditions"] == {
+        "uid": "ingress-one",
+        "resourceVersion": "7",
+    }
+    api.replace_namespaced_ingress.assert_not_called()
+    live.metadata.deletion_timestamp = "2026-01-01T00:00:00Z"
+    sync()
+    assert api.create_namespaced_ingress.call_count == 1
+    api.read_namespaced_ingress.side_effect = ApiException(404)
+    sync()
+    assert (
+        api.create_namespaced_ingress.call_args.args[1]["spec"]["ingressClassName"]
+        == "internal"
+    )
+
+
+@pytest.mark.parametrize("setup", ["classes"], indirect=True)
+def test_withdrawn_class_blocks_public_access_and_allows_owner_recovery(
+    setup, monkeypatch
+):
+    from portal.integrations.exposed_ports.access import Access
+
+    browser, store, api, _, sandbox = setup
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
+    assert edit(browser, path, 8080, ingress_class="external").is_success
+    assert edit(
+        browser, path, 8080, action="share", sharing={"mode": "link"}
+    ).is_success
+    monkeypatch.setattr(
+        store, "settings", replace(store.settings, exposed_ports=json.dumps(PLATFORM))
+    )
+    (row,) = browser.get(path, headers=headers()).json()["exposures"]
+    assert (
+        row["ingress_class"] == "external" and row["url"] is None and not row["ready"]
+    )
+    access = Access(store.settings)
+    with pytest.raises(HTTPException, match="route is unavailable"):
+        access.target(
+            store, None, f"s-{sandbox.record.id.hex}-p8080.{PLATFORM['domain']}"
+        )
+    reconcile.sync(
+        kubernetes_ingress.KubernetesIngress(), store, sandbox.record.id, "8080"
+    )
+    api.create_namespaced_ingress.assert_not_called()
+    assert edit(browser, path, 8080, action="remove").is_success
+    assert edit(browser, path, 8080, ingress_class="internal").is_success
+
+
+def test_ingress_class_policy_validates_operators_choices():
+    platform = Platform.model_validate(MULTI_CLASS)
+    assert platform.selected({"desired": {}}).className == "internal"
+    with pytest.raises(ValueError, match="separate"):
+        platform.validate_origin("https://portal.apps.example.net")
+    with pytest.raises(ValidationError, match="unique"):
+        Platform.model_validate(
+            {
+                **MULTI_CLASS,
+                "ingress": {
+                    **PLATFORM["ingress"],
+                    "alternatives": [{"className": "internal"}],
+                },
+            }
+        )

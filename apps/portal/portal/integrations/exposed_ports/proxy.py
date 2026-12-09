@@ -168,10 +168,7 @@ class PreviewHosts:
         ws = WebSocket(scope, receive, send) if scope["type"] == "websocket" else None
         request = ws if ws is not None else Request(scope, receive)
         try:
-            if not self.access.platform.enabled or not host.endswith(
-                "." + self.access.platform.domain
-            ):
-                raise HTTPException(404, "Preview unavailable")
+            self.access.route(host)
             if self.slots.locked():
                 raise HTTPException(503, "Preview capacity reached")
             async with self.slots:

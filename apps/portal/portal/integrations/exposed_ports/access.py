@@ -52,7 +52,7 @@ class Access:
             signer_kwargs={"digest_method": hashlib.sha256},
         )
 
-    def resolve(self, store, sandbox_id, visitor, port, revision=None):
+    def resolve(self, store, sandbox_id, visitor, port, revision=None, *, host=None):
         try:
             sandbox_uuid = UUID(str(sandbox_id))
         except ValueError:
@@ -61,11 +61,16 @@ class Access:
             record = store.metadata.get_sandbox(sandbox_uuid)
         if not record or record.deleted_at:
             raise HTTPException(404, "Preview unavailable")
-        entry = store.metadata.attachments(record.id, "exposedPorts", port).get(
+        entry = store.metadata.exposed_port_entries(record.id, port).get(
             str(port)
         )
         if not entry or not entry["desired"]["enabled"]:
             raise HTTPException(403, "The port is no longer exposed")
+        route = self.platform.selected(entry)
+        if route is None or (
+            host is not None and host != profile.hostname(record, route, port)
+        ):
+            raise HTTPException(403, "Preview route is unavailable")
         if not sharing(entry).allows(visitor, record.owner):
             if visitor is None:
                 raise SignInRequired()
@@ -88,7 +93,7 @@ class Access:
     def issue(self, store, name, visitor, port, expires, path="/"):
         sandbox, entry = self.resolve(store, name, visitor, port)
         record = sandbox.record
-        host = profile.hostname(record, self.platform, port)
+        host = profile.hostname(record, self.platform.selected(entry), port)
         nonce = secrets.token_urlsafe(32)
         token = self.signer.dumps(
             {
@@ -125,7 +130,7 @@ class Access:
                 or c["kind"] != kind
                 or c["exp"] <= time.time()
                 or c["host"] != host
-                or host != f"s-{UUID(c['id']).hex}-p{c['port']}.{self.platform.domain}"
+                or self.route(host) != (UUID(c["id"]), c["port"])
             ):
                 raise ValueError
             return c
@@ -135,7 +140,12 @@ class Access:
     def redeem(self, store, token, host):
         claims = self.claims(token, host, "launch")
         self.resolve(
-            store, claims["id"], claims["owner"], claims["port"], claims["rev"]
+            store,
+            claims["id"],
+            claims["owner"],
+            claims["port"],
+            claims["rev"],
+            host=host,
         )
         digest = self.digest(claims.pop("nonce"))
         if not store.metadata.preview_launch(
@@ -154,11 +164,11 @@ class Access:
         try:
             claims = self.claims(token, host, "session")
             sandbox, entry = self.resolve(
-                store, sandbox_id, claims["owner"], port, claims["rev"]
+                store, sandbox_id, claims["owner"], port, claims["rev"], host=host
             )
         except SignInRequired:
             claims = None
-            sandbox, entry = self.resolve(store, sandbox_id, None, port)
+            sandbox, entry = self.resolve(store, sandbox_id, None, port, host=host)
         target = store._backend(sandbox.record).preview_target(sandbox)
         if claims and claims["workload"] != target.identity:
             raise SignInRequired()
@@ -167,6 +177,10 @@ class Access:
     def route(self, host):
         label, _, domain = host.partition(".")
         match = re.fullmatch(r"s-([a-f0-9]{32})-p([1-9][0-9]{0,4})", label)
-        if not match or domain != self.platform.domain or int(match[2]) > 65535:
+        if (
+            not match
+            or domain not in {route.domain for route in self.platform.routes.values()}
+            or int(match[2]) > 65535
+        ):
             raise HTTPException(404, "Preview unavailable")
         return UUID(hex=match[1]), int(match[2])

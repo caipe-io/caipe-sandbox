@@ -325,6 +325,7 @@ class MCPService:
                     actor.owner,
                     arguments["port"],
                     enabled=action == "expose_port",
+                    ingress_class=arguments.get("ingress_class"),
                 )
                 event(
                     "mcp_port_update",

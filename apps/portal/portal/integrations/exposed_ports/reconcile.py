@@ -17,7 +17,7 @@ def sync(routing, store, sandbox_id, slot):
         if not lease:
             return
         record = store.metadata.get_sandbox(sandbox_id)
-        entry = store.metadata.attachments(sandbox_id, "exposedPorts", slot).get(
+        entry = store.metadata.exposed_port_entries(sandbox_id, slot).get(
             str(slot)
         )
         if not record or not entry:
@@ -26,6 +26,7 @@ def sync(routing, store, sandbox_id, slot):
         enabled = (
             not record.deleted_at
             and profile.supports_sandbox(record)
+            and platform.selected(entry) is not None
             and entry["desired"]["enabled"]
             and int(slot) in platform.ports(profile.options(record))
         )
@@ -46,7 +47,7 @@ def sync(routing, store, sandbox_id, slot):
         )
         if absent and not enabled:
             store.metadata.defer_attachment_check(
-                sandbox_id, "exposedPorts", slot, entry["revision"]
+                sandbox_id, "exposedPorts", slot, entry["revision"], by_policy=entry["desired"]["enabled"] and not record.deleted_at
             )
 
 

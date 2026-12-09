@@ -58,6 +58,55 @@ and gateway settings. The port manager and allowlist work the same way.
 
 Owners who enable [MCP access](mcp.md#tools) can also ask their agent to list, expose or remove these ports.
 
+## Offer a choice of Ingress classes
+
+The existing `ingress.className` is the default. To offer another installed
+class, add it to `ingress.alternatives`. Profiles continue to control port
+eligibility. Only the operator configures controllers, DNS zones and TLS Secrets.
+
+```yaml
+settings:
+  exposedPorts:
+    enabled: true
+    domain: preview.internal.example.net
+    ingress:
+      className: internal
+      tlsSecret: internal-preview-tls
+      alternatives:
+        - className: external
+          label: Internet-facing
+          domain: apps.example.net
+          tlsSecret: public-preview-tls
+```
+
+Choose **Expose ports and apps → Add port**. When the operator offers multiple
+classes, the **Ingress class** dropdown appears next to **Application port**,
+with the deployment default selected. The port row shows the selected class.
+MCP's `expose_port` also accepts an optional `ingress_class` from
+`list_exposed_ports.ingress_classes` when adding a port.
+
+To use another class, **remove the exposure**, then **add the same port again**
+and select the new class. The sandbox and its application keep running.
+Re-exposing starts at **Only me**, even if the previous exposure was shared.
+If the classes use different zones, copy the new URL before sharing. CAIPE
+reconciles the old Ingress before creating its replacement. Allow time for
+controller, DNS and TLS updates.
+
+An alternative inherits the default zone and TLS Secret unless it specifies
+overrides. For distinct internal and external load balancers, point a wildcard
+in each zone at the corresponding controller and provision a matching TLS Secret
+in the portal namespace. When sharing a zone, arrange per-host DNS routing if
+the controllers have different addresses. Reachability changes then depend on
+the old controller removing its rule. CAIPE does not create IngressClass
+resources, DNS zones or TLS Secrets.
+
+New exposures save the effective class. Legacy port records with no saved class
+use the deployment default. Withdrawing a saved class disables access and
+schedules removal of its Ingress. Owners can remove those exposures and expose
+them again with an offered class. Before downgrading to a portal version without
+class selection, remove alternative-class exposures and verify their Ingress
+rules have been removed.
+
 ## Open two applications
 
 1. Create a sandbox using the example profile. In its terminal, run:
@@ -176,13 +225,23 @@ are limited to 8 MiB per request or response. A portal replica accepts
 up to 16 concurrent preview requests or connections. WebSockets and slow
 requests recheck access and workload binding during the connection. Reload the app after expiry or workload replacement.
 
-An additive database migration creates `object_attachments`. Each port has a
-row keyed by VM UUID, integration and port. It records desired exposure,
-revision, an ownership marker and the native Ingress UID. Existing VMs start
-with zero attachments. Removal and VM deletion revoke access before background
-cleanup. Retried operations check ownership and UID. A replaced Ingress
-requires operator attention. Re-adding a port reuses its hostname and
-requires a new owner session.
+**View/Edit configuration → Current sandbox configuration** shows the saved port
+requests under `integrations.exposedPorts.ports`. Each entry records its port,
+Ingress class and sharing settings. Owners see every entry. Other sandbox viewers
+see only ports shared with them and the sharing mode. The **Expose ports and apps**
+panel also shows the URL and reconciliation status.
+
+CAIPE saves this intent in `sandboxes.manifest` alongside the provider workload.
+Only the workload is sent to the provider. Profile sync, resize, and stop/start
+preserve port intent. Each `object_attachments` row records the revision, ownership
+marker, native Ingress UID and cleanup schedule. Removing a port revokes access
+before the controller removes the owned Ingress. Re-exposing starts at **Only me**.
+
+The schema upgrade to `0011_manifest_integrations` clears previous port exposures
+and per-sandbox MCP opt-ins. Existing sandboxes and workspaces are preserved.
+Run the upgrade with old portal replicas stopped. After rollout, owners can
+expose their ports again and enable MCP. The controller uses the retained
+ownership records to clean up old routes.
 
 To retire previews, set `enabled: false` while keeping the domain configured
 until the generated Ingresses are gone. This keeps cleanup permissions in place.

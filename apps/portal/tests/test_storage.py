@@ -623,6 +623,57 @@ def test_controls_migration_preserves_existing_sandbox_records(database):
         store.close()
 
 
+def test_manifest_upgrade_resets_old_opt_ins_and_keeps_route_cleanup_receipts(database):
+    from alembic import command
+
+    store = SQLMetadataStore(database)
+    try:
+        with store.engine.begin() as connection:
+            command.upgrade(
+                store._migration_config(connection), "0010_preview_launches"
+            )
+        record = previous_schema_record(store)
+        with store.engine.begin() as connection:
+            old = sa.MetaData()
+            vm = sa.Table("sandboxes", old, autoload_with=connection)
+            receipts = sa.Table("object_attachments", old, autoload_with=connection)
+            connection.execute(
+                vm.update()
+                .where(vm.c.id == str(record.id))
+                .values(mcp={"enabled": True})
+            )
+            connection.execute(
+                receipts.insert().values(
+                    sandbox_id=str(record.id),
+                    integration="exposedPorts",
+                    slot="8080",
+                    desired={
+                        "enabled": True,
+                        "sharing": {"mode": "link", "people": []},
+                    },
+                    revision=str(uuid4()),
+                    ownership=str(uuid4()),
+                    object_uid="previous-ingress",
+                )
+            )
+        store.migrate()
+        saved = store.get_sandbox(record.id)
+        assert not saved.mcp.enabled and saved.manifest == record.manifest
+        assert store.exposed_port_ids(None) == [(str(record.id), "8080")]
+        entry = store.exposed_port_entries(record.id, 8080)["8080"]
+        assert (
+            entry["object_uid"] == "previous-ingress"
+            and not entry["desired"]["enabled"]
+        )
+        inspector = sa.inspect(store.engine)
+        assert "desired" not in {
+            c["name"] for c in inspector.get_columns("object_attachments")
+        }
+        assert "mcp" not in {c["name"] for c in inspector.get_columns("sandboxes")}
+    finally:
+        store.close()
+
+
 def test_mcp_migration_defaults_off_and_persists_revision_checked_opt_in(database):
     from alembic import command
 
@@ -639,7 +690,7 @@ def test_mcp_migration_defaults_off_and_persists_revision_checked_opt_in(databas
             record.id, MCPConfiguration(enabled=True), expected_revision=record.revision
         )
         assert (
-            saved.manifest == record.manifest and saved.revision == record.revision + 1
+            saved.provider_manifest == record.manifest and saved.manifest["integrations"]["mcp"] == {"enabled": True} and saved.revision == record.revision + 1
         )
         with pytest.raises(Conflict):
             store.save_mcp(
@@ -1173,10 +1224,14 @@ def test_failed_creation_cancellation_requires_fence_and_confirmed_rejection(
 
 def test_port_attachment_revisions_and_cleanup_are_independent(store):
     record = create(store)
-    assert store.attachments(record.id, "exposedPorts") == {}
+    assert store.exposed_port_entries(record.id) == {}
     for port in (3000, 8080):
-        store.save_attachment(
-            record.id, "exposedPorts", port, "none", {"enabled": True}, record.revision
+        store.save_exposed_port(
+            record.id,
+            port,
+            "none",
+            {"enabled": True},
+            store.get_sandbox(record.id).revision,
         )
     first, second = (
         store.exposed_port_ids([3000, 8080], limit=1)[0],
@@ -1184,27 +1239,30 @@ def test_port_attachment_revisions_and_cleanup_are_independent(store):
     )
     assert tuple(first) == (str(record.id), "3000")
     assert store.exposed_port_ids([3000, 8080], after=first) == [second]
-    rows = store.attachments(record.id, "exposedPorts")
+    rows = store.exposed_port_entries(record.id)
     rev = rows["3000"]["revision"]
-    store.save_attachment(
-        record.id, "exposedPorts", 3000, rev, {"enabled": False}, record.revision
+    store.save_exposed_port(
+        record.id, 3000, rev, {"enabled": False}, store.get_sandbox(record.id).revision
     )
     with pytest.raises(Conflict):
-        store.save_attachment(
-            record.id, "exposedPorts", 3000, rev, {"enabled": True}, record.revision
+        store.save_exposed_port(
+            record.id,
+            3000,
+            rev,
+            {"enabled": True},
+            store.get_sandbox(record.id).revision,
         )
-    updated = store.attachments(record.id, "exposedPorts")
+    updated = store.exposed_port_entries(record.id)
     assert updated["8080"] == rows["8080"]
     store.defer_attachment_check(
         record.id, "exposedPorts", 3000, updated["3000"]["revision"]
     )
     assert store.exposed_port_ids([3000, 8080]) == [second]
-    store.save_attachment(
+    store.save_exposed_port(
         record.id,
-        "exposedPorts",
         3000,
         updated["3000"]["revision"],
         {"enabled": True},
-        record.revision,
+        store.get_sandbox(record.id).revision,
     )
     assert len(store.exposed_port_ids([3000, 8080])) == 2

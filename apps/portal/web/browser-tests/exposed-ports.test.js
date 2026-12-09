@@ -102,6 +102,70 @@ test("route readiness controls launch and removing one port keeps the other app 
   assert.equal(await second.locator("body").innerText(), "Application 8080");
 });
 
+test("owners choose a class only when adding or re-exposing a port", async t => {
+  const bundle = await build({
+    entryPoints:["web/integrations/exposed-ports/index.js"], bundle:true, write:false,
+    format:"iife", globalName:"panel", loader:{".css":"empty"},
+  });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const exposures = [];
+  const classes = [{name:"internal", label:"internal"}];
+  await page.exposeFunction("readPanel", () => ({
+    uid:"vm", revision:1, editable:true, can_edit:true, any_port:true,
+    ingress_classes:classes, available:[], exposures,
+  }));
+  await page.exposeFunction("savePort", ({configuration, native_revision}) => {
+    const {action, port, ingressClass} = configuration;
+    if (action === "remove") {
+      assert.equal(native_revision, "r1");
+      assert.equal(ingressClass, undefined);
+      exposures.pop();
+      return;
+    }
+    assert.equal(action, "add");
+    assert.equal(native_revision, "none");
+    exposures.push({port, ready:true, status:"Ingress configured", revision:"r1",
+                    sharing:{mode:"private", people:[]}});
+    const row = exposures[0];
+    row.ingress_class = ingressClass;
+    row.url = `https://s-0123456789abcdef0123456789abcdef-p8080.${ingressClass}.example.net/`;
+  });
+  await page.setContent(dialogs);
+  await page.addStyleTag({content:styles});
+  await page.addScriptTag({content:bundle.outputFiles[0].text});
+  await page.evaluate(() => window.panel.openPanel(document.querySelector("dialog"), {
+    read:window.readPanel, apply:window.savePort, launch:() => {},
+  }, {state:"Running"}));
+
+  const add = page.getByRole("button", {name:"Add port"});
+  const select = page.getByLabel("Ingress class", {exact:true});
+  await add.click();
+  assert.ok(await select.isHidden());
+  await page.getByRole("button", {name:"Cancel"}).click();
+  classes.push({name:"external", label:"Internet-facing"});
+  await page.getByRole("button", {name:"Refresh port status"}).click();
+  await add.click();
+  await select.waitFor();
+  assert.equal(await select.inputValue(), "internal");
+  await select.selectOption("external");
+  await page.getByRole("spinbutton").fill("8080");
+  await page.getByRole("button", {name:"Expose port", exact:true}).click();
+  const row = page.getByRole("listitem");
+  await row.getByText("Internet-facing").waitFor();
+  assert.equal(await row.getByRole("combobox").count(), 0);
+  assert.equal(await row.getByRole("button", {name:/change class/i}).count(), 0);
+  await row.getByRole("button", {name:"Remove port 8080"}).click();
+  await row.waitFor({state:"detached"});
+  await add.click();
+  assert.equal(await select.inputValue(), "internal");
+  await page.getByRole("spinbutton").fill("8080");
+  await page.getByRole("button", {name:"Expose port", exact:true}).click();
+  await row.getByText("internal", {exact:true}).waitFor();
+  assert.equal(exposures[0].sharing.mode, "private");
+});
+
 test("ports start private and the people badge follows only the port whose access was saved", async t => {
   const bundle = await build({
     entryPoints: ["web/integrations/exposed-ports/index.js"], bundle: true, write: false,

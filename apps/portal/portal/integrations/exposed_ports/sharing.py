@@ -34,3 +34,14 @@ class PortSharing(BaseModel):
 
 def sharing(entry):
     return PortSharing.model_validate(entry["desired"].get("sharing", {}))
+
+
+def visible_ports(ports, owner, viewer):
+    if viewer == owner:
+        return ports
+    visible = []
+    for port in ports:
+        access = PortSharing.model_validate(port.get("sharing", {}))
+        if access.allows(viewer, owner):
+            visible.append({**port, "sharing": {"mode": access.mode}})
+    return visible
