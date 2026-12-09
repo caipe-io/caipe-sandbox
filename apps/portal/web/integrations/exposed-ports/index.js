@@ -36,7 +36,6 @@ export async function openPanel(dialog, request, row, host=null) {
   let state;
   let working = false;
   let pendingRead = 0;
-  let editingRoute = null;
   let timer;
 
   root.innerHTML = `<section class="ports-panel">
@@ -47,10 +46,8 @@ export async function openPanel(dialog, request, row, host=null) {
     </header>
     <div data-list aria-label="Expose ports and apps"></div>
     <form class="ports-form" hidden>
-      <label data-port-field>Application port<span class="select-field"><select name="port" required></select></span><input type="number" name="customPort" min="1" max="65535" step="1" placeholder="5173" hidden disabled></label>
-      <details data-routing hidden><summary>Advanced settings</summary>
-        <label>Ingress class<span class="select-field"><select name="ingressClass" aria-label="Ingress class"></select></span></label>
-      </details>
+      <label>Application port<span class="select-field"><select name="port" required></select></span><input type="number" name="customPort" min="1" max="65535" step="1" placeholder="5173" hidden disabled></label>
+      <label data-class-field hidden>Ingress class<span class="select-field"><select name="ingressClass" aria-label="Ingress class"></select></span></label>
       <div class="ports-actions"><button type="button" class="secondary" data-cancel>Cancel</button>
       <button type="submit">Expose port</button></div>
     </form>
@@ -59,10 +56,9 @@ export async function openPanel(dialog, request, row, host=null) {
   const list = root.querySelector("[data-list]");
   const form = root.querySelector("form");
   const select = form.elements.port;
+  const classSelect = form.elements.ingressClass;
   const custom = form.elements.customPort;
   const portControl = () => state.any_port ? custom : select;
-  const routing = form.querySelector("[data-routing]");
-  const classSelect = form.elements.ingressClass;
   const add = root.querySelector("[data-add]");
   const refresh = root.querySelector("[data-refresh]");
   const feedback = root.querySelector("[role=status]");
@@ -78,7 +74,6 @@ export async function openPanel(dialog, request, row, host=null) {
       <div class="port-destination"><span class="port-state"></span><code></code><span class="port-class" hidden></span><small>Sharing with: <strong data-access></strong></small></div>
       <div class="ports-actions"><button type="button" class="secondary button-compact" data-open>Open app ${icon("external")}</button>
       <button type="button" class="secondary button-compact icon-button" data-copy title="Copy link">${icon("copy")}</button>
-      <button type="button" class="secondary button-compact" data-route hidden>Change class</button>
       <button type="button" class="secondary button-compact" data-share>Sharing</button>
       <button type="button" class="secondary button-compact icon-button danger" data-remove>${icon("trash")}</button></div>`;
     item.querySelector(".port-number strong").textContent = exposure.port;
@@ -86,16 +81,11 @@ export async function openPanel(dialog, request, row, host=null) {
     badge.textContent = exposure.status;
     badge.classList.toggle("configured", exposure.ready === true);
     item.querySelector("code").textContent = exposure.url || "HTTPS unavailable";
-    const choices = state.ingress_classes || [];
-    const offered = choices.find(choice => choice.name === exposure.ingress_class);
-    const showClass = choices.length > 1 || (exposure.ingress_class && !offered);
+    const classes = state.ingress_classes || [];
+    const selected = classes.find(choice => choice.name === exposure.ingress_class);
     const classText = item.querySelector(".port-class");
-    classText.hidden = !showClass;
-    classText.textContent = offered?.label || exposure.ingress_class || "";
-    const edit = item.querySelector("[data-route]");
-    edit.hidden = !showClass || !state.can_edit || !choices.length;
-    edit.setAttribute("aria-label", `Change Ingress class for port ${exposure.port}`);
-    edit.onclick = () => showForm(exposure);
+    classText.hidden = classes.length < 2 && (!exposure.ingress_class || !!selected);
+    classText.textContent = selected?.label || exposure.ingress_class || "";
     const open = item.querySelector("[data-open]");
     open.hidden = !request.launch;
     open.disabled = !exposure.url || row.state !== "Running" || exposure.ready !== true;
@@ -145,11 +135,15 @@ export async function openPanel(dialog, request, row, host=null) {
     select.parentElement.hidden = select.disabled = !!state.any_port;
     custom.hidden = custom.disabled = !state.any_port;
     custom.required = !!state.any_port;
+    const classes = state.ingress_classes || [];
+    const previousClass = classSelect.value;
+    classSelect.replaceChildren(...classes.map(choice => new Option(choice.label, choice.name)));
+    if (classes.some(choice => choice.name === previousClass)) classSelect.value = previousClass;
+    form.querySelector("[data-class-field]").hidden = classSelect.disabled = classes.length < 2;
     const previous = select.value;
     select.replaceChildren(...state.available.map(({port}) => new Option(String(port), String(port))));
     if (state.available.some(({port}) => String(port) === previous)) select.value = previous;
-    if (editingRoute) portControl().disabled = true;
-    if (add.disabled && !editingRoute) form.hidden = true;
+    if (add.disabled) form.hidden = true;
     if (state.exposures.length) {
       const items = document.createElement("ul");
       items.className = "ports-list";
@@ -176,7 +170,7 @@ export async function openPanel(dialog, request, row, host=null) {
     } catch (error) { report(error.message); }
   }
 
-  async function apply(action, exposure, fields = {}) {
+  async function apply(action, exposure) {
     if (working) return;
     working = true;
     ++pendingRead;
@@ -185,10 +179,10 @@ export async function openPanel(dialog, request, row, host=null) {
     for (const button of root.querySelectorAll("button")) button.disabled = true;
     let message;
     try {
-      await request.apply({uid:state.uid, revision:state.revision, native_revision:exposure.revision, configuration:{action, port:exposure.port, ...fields}});
-      message = action === "route" ? `Ingress class updated for port ${exposure.port}.` : action === "remove" ? `Port ${exposure.port} removed.` : `Port ${exposure.port} added.`;
+      await request.apply({uid:state.uid, revision:state.revision, native_revision:exposure.revision, configuration:{action, port:exposure.port,
+        ...(action === "add" && !classSelect.disabled ? {ingressClass:classSelect.value} : {})}});
+      message = action === "remove" ? `Port ${exposure.port} removed.` : `Port ${exposure.port} added.`;
       form.hidden = true;
-      editingRoute = null;
     } catch (error) { message = error.message; }
     finally {
       working = false;
@@ -198,48 +192,21 @@ export async function openPanel(dialog, request, row, host=null) {
         root.querySelectorAll("form button").forEach(button => { button.disabled = false; });
         await load();
         report(message);
-        if (!form.hidden) (editingRoute ? classSelect : portControl()).focus();
+        if (!form.hidden) portControl().focus();
         else if (!add.disabled) add.focus();
         else refresh.focus();
       }
     }
   }
 
-  function showForm(exposure) {
-    editingRoute = exposure;
-    const choices = state.ingress_classes || [];
-    classSelect.replaceChildren(...choices.map(choice => new Option(choice.label, choice.name)));
-    const offered = choices.some(choice => choice.name === exposure?.ingress_class);
-    if (offered) classSelect.value = exposure.ingress_class;
-    routing.hidden = !exposure && choices.length < 2;
-    routing.open = !!exposure;
-    form.hidden = false;
-    form.querySelector("[data-port-field]").hidden = !!exposure;
-    portControl().disabled = !!exposure;
-    form.querySelector('[type="submit"]').textContent = exposure ? `Save class for :${exposure.port}` : "Expose port";
-    (exposure ? classSelect : portControl()).focus();
-  }
-  add.onclick = () => showForm(null);
-  root.querySelector("[data-cancel]").onclick = () => {
-    const trigger = editingRoute && list.querySelector(`[aria-label="Change Ingress class for port ${editingRoute.port}"]`);
-    editingRoute = null;
-    form.hidden = true;
-    (trigger || add).focus();
-  };
+  add.onclick = () => { classSelect.selectedIndex = 0; form.hidden = false; portControl().focus(); };
+  root.querySelector("[data-cancel]").onclick = () => { form.hidden = true; add.focus(); };
   refresh.onclick = () => load();
   form.onsubmit = event => {
     event.preventDefault();
-    if (editingRoute) {
-      if (classSelect.value === editingRoute.ingress_class) {
-        root.querySelector("[data-cancel]").click();
-      } else if (window.confirm(`Move port ${editingRoute.port} to ${classSelect.selectedOptions[0].text}? Network reachability and the app URL may change. The port’s sharing settings will stay the same.`)) {
-        apply("route", editingRoute, {ingressClass:classSelect.value});
-      }
-      return;
-    }
     const port = Number(portControl().value);
     const exposure = state.available.find(item => item.port === port) || (state.any_port && {port, revision:"none"});
-    if (exposure) apply("add", exposure, classSelect.selectedIndex > 0 ? {ingressClass:classSelect.value} : {});
+    if (exposure) apply("add", exposure);
   };
   await load();
 }

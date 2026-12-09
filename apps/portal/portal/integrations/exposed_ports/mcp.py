@@ -124,7 +124,7 @@ def set_port(store, sandbox, actor, port, *, enabled, ingress_class=None):
     ):
         raise HTTPException(
             409,
-            "This port is already exposed with another Ingress class. Change its route in the portal.",
+            "This port is already exposed with another Ingress class. Remove the exposure and expose the port again to choose a new class.",
         )
     if bool(active) == enabled:
         return summary(state)

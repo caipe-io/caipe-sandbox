@@ -79,18 +79,18 @@ settings:
           tlsSecret: public-preview-tls
 ```
 
-With alternatives configured, an owner can select **Add port → Advanced
-settings → Ingress class**. With only a default class the selector is hidden.
-For an existing port, choose **Change class** and confirm. The panel and MCP
-report the resulting URL. MCP's `expose_port` accepts an optional
-`ingress_class` from `list_exposed_ports.ingress_classes` when adding a port.
+Choose **Expose ports and apps → Add port**. When the operator offers multiple
+classes, the **Ingress class** dropdown appears next to **Application port**,
+with the deployment default selected. The port row shows the selected class.
+MCP's `expose_port` also accepts an optional `ingress_class` from
+`list_exposed_ports.ingress_classes` when adding a port.
 
-The class determines which controller serves the app. **Sharing** determines
-who may use it. Changing class preserves the port's sharing policy, including
-**Anyone with the link**. CAIPE removes the old owned Ingress before creating the
-new one. Allow for a brief interruption and for controller, DNS and TLS updates.
-If the classes use different zones, the URL changes and the portal rejects
-the previous hostname once the edit is saved.
+To use another class, **remove the exposure**, then **add the same port again**
+and select the new class. The sandbox and its application keep running.
+Re-exposing starts at **Only me**, even if the previous exposure was shared.
+If the classes use different zones, copy the new URL before sharing. CAIPE
+reconciles the old Ingress before creating its replacement. Allow time for
+controller, DNS and TLS updates.
 
 An alternative inherits the default zone and TLS Secret unless it specifies
 overrides. For distinct internal and external load balancers, point a wildcard
@@ -100,12 +100,12 @@ the controllers have different addresses. Reachability changes then depend on
 the old controller removing its rule. CAIPE does not create IngressClass
 resources, DNS zones or TLS Secrets.
 
-Ports without an explicit selection follow the deployment default, including
-ports created before this feature. Removing an explicitly selected class
-disables access and schedules removal of its Ingress. The owner can choose a
-remaining class to restore the route. Before downgrading to a portal version
-without class selection, move alternative-class ports back to the default or
-remove those exposures and verify the corresponding Ingress changes.
+New exposures save the effective class. Legacy port records with no saved class
+use the deployment default. Withdrawing a saved class disables access and
+schedules removal of its Ingress. Owners can remove those exposures and expose
+them again with an offered class. Before downgrading to a portal version without
+class selection, remove alternative-class exposures and verify their Ingress
+rules have been removed.
 
 ## Open two applications
 

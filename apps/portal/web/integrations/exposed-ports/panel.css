@@ -45,6 +45,4 @@
   .port-destination [data-access] { color: #ffb078; }
 }
 
-.port-class, .ports-form summary { color: var(--muted); font-size: 13px; }
-.ports-form summary { cursor: pointer; }
-.ports-form details[open] label { margin-top: 6px; }
+.port-class { color: var(--muted); font-size: 13px; }

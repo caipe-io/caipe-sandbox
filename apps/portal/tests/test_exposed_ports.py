@@ -730,23 +730,30 @@ def test_move_one_port_between_controllers(setup):
         == 403
     )
     assert (
+        edit(browser, path, 8080, action="route", ingress_class="internal").status_code
+        == 422
+    )
+    assert edit(browser, path, 8080, ingress_class="internal").status_code == 409
+    assert (
         edit(
             browser,
             path,
             8080,
-            action="route",
+            action="share",
             ingress_class="internal",
-            revision="stale",
+            sharing=audience,
         ).status_code
-        == 409
+        == 422
     )
-    assert edit(
-        browser, path, 8080, action="route", ingress_class="internal"
-    ).is_success
+    assert (
+        edit(browser, path, 8080, action="remove", revision="stale").status_code == 409
+    )
+    assert edit(browser, path, 8080, action="remove").is_success
+    assert edit(browser, path, 8080, ingress_class="internal").is_success
     first_again, changed = browser.get(path, headers=headers()).json()["exposures"]
     assert first_again == first
     assert (
-        changed["sharing"] == audience
+        changed["sharing"] == {"mode": "private", "people": []}
         and changed["url"] == "https://" + internal_host + "/"
     )
     assert (
@@ -806,9 +813,8 @@ def test_withdrawn_class_blocks_public_access_and_allows_owner_recovery(
         kubernetes_ingress.KubernetesIngress(), store, sandbox.record.id, "8080"
     )
     api.create_namespaced_ingress.assert_not_called()
-    assert edit(
-        browser, path, 8080, action="route", ingress_class="internal"
-    ).is_success
+    assert edit(browser, path, 8080, action="remove").is_success
+    assert edit(browser, path, 8080, ingress_class="internal").is_success
 
 
 def test_ingress_class_policy_validates_operators_choices():
