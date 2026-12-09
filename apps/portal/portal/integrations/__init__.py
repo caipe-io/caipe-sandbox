@@ -89,6 +89,14 @@ def profile_models():
     return models
 
 
+def operation_status(record):
+    if record.operation is None:
+        return None
+    provider = next((p for p in PROVIDERS if p.key == record.provider), None)
+    report = getattr(provider, "operation_status", None)
+    return report(record) if report else None
+
+
 def scope_reconcilers(record):
     return (
         (key, controller)

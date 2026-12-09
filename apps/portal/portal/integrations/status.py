@@ -1,8 +1,17 @@
 """Presentation contract for integrations at any sandbox layer."""
 
+from dataclasses import dataclass
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+
+@dataclass(frozen=True)
+class OperationStatus:
+    """Sandbox state and message while a provider operation is outstanding."""
+
+    state: str
+    message: str
 
 
 class IntegrationStatus(BaseModel):

@@ -1,6 +1,8 @@
 """Native OpenShell gateway integration."""
 
 from ...names import sandbox_name as sandbox_name
+from ...storage import OPENSHELL_WORKSPACE_REPLACEMENT, SandboxRecord
+from ..status import OperationStatus
 from . import policy as policy
 from . import profile
 from .namespaces import bootstrap
@@ -14,6 +16,21 @@ title = "OpenShell"
 badge_id = policy.descriptor["id"]
 profile_model = profile.OpenShell
 reserved_prefixes = ("openshell.ai/",)
+
+
+def is_workspace_replacement(record: SandboxRecord) -> bool:
+    return bool(
+        record.provider == key
+        and record.operation
+        and record.operation.kind == "configure"
+        and record.operation.parameters.get("method") == OPENSHELL_WORKSPACE_REPLACEMENT
+    )
+
+
+def operation_status(record: SandboxRecord) -> OperationStatus | None:
+    if is_workspace_replacement(record):
+        return OperationStatus("Resizing", "Resize requested")
+    return None
 
 
 def supports_namespace(settings):

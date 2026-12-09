@@ -25,8 +25,15 @@ from .controls import (
     sandbox_control,
 )
 from .coordination import claim
-from .integrations import Integrations, prepare_creation, sandbox_ui, scope_reconcilers
+from .integrations import (
+    Integrations,
+    operation_status,
+    prepare_creation,
+    sandbox_ui,
+    scope_reconcilers,
+)
 from .integrations.errors import CreationRejected
+from .integrations.openshell import is_workspace_replacement
 from .inventory import Sandbox
 from .namespace_access import NamespaceAccess
 from .namespaces import namespace_config
@@ -35,7 +42,6 @@ from . import profile_fields
 from .profiles import MAX_SNAPSHOT_BYTES, Profile, Profiles, applied, encoded, helper
 from .resources import Allocation
 from .storage import (
-    OPENSHELL_WORKSPACE_REPLACEMENT,
     Conflict,
     PendingOperation,
     SandboxIntent,
@@ -131,15 +137,6 @@ class Store:
             raise HTTPException(404, "Sandbox not found")
         return record
 
-    @staticmethod
-    def _replacing(record):
-        return bool(
-            record.provider == "openShell"
-            and record.operation
-            and record.operation.kind == "configure"
-            and record.operation.parameters.get("method") == OPENSHELL_WORKSPACE_REPLACEMENT
-        )
-
     def _observe(self, record):
         snapshot = record.profile_snapshot
         try:
@@ -177,10 +174,9 @@ class Store:
         )
         if record.deleted_at:
             return replace(sandbox, state="Deleted", message="Sandbox deleted")
-        if self._replacing(record):
-            message = "Resize requested"
+        if status := operation_status(record):
             return replace(
-                sandbox, state="Resizing", message=record.operation.error or message
+                sandbox, state=status.state, message=record.operation.error or status.message
             )
         if record.binding:
             try:
@@ -826,7 +822,7 @@ class Store:
         except ValidationError:
             raise StorageError("Saved sandbox controls are invalid") from None
         reason = disabled(SimpleNamespace(owner=current.owner, control=local), policy)
-        if not reason and (record.operation.kind == "create" or self._replacing(record)):
+        if not reason and (record.operation.kind == "create" or is_workspace_replacement(record)):
             reason = creation_blocked(current.owner, policy)
             if not reason and not self.namespace_access.allowed(
                 current.owner,
@@ -849,7 +845,7 @@ class Store:
         try:
             owner.check()
             self._check_operation_access(record)
-            if self._replacing(record):
+            if is_workspace_replacement(record):
                 from .integrations.openshell import replacement
 
                 def check():
@@ -1009,7 +1005,7 @@ class Store:
             sandbox, "configure", backend.manifest(planned), sandbox.requested_mode,
             owner, parameters=parameters,
         )
-        if self._replacing(record) and self.settings.reconcile_interval_seconds:
+        if is_workspace_replacement(record) and self.settings.reconcile_interval_seconds:
             return self._observe(record)
         return self._perform(record)
 
@@ -1377,7 +1373,7 @@ class Store:
                     break
                 guard.check()
                 try:
-                    if self._replacing(record) and record.operation.state == "pending":
+                    if is_workspace_replacement(record) and record.operation.state == "pending":
                         self._perform(record)
                         continue
                     if (
