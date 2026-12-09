@@ -34,7 +34,14 @@ from .integrations import profile_backend
 from . import profile_fields
 from .profiles import MAX_SNAPSHOT_BYTES, Profile, Profiles, applied, encoded, helper
 from .resources import Allocation
-from .storage import Conflict, PendingOperation, SandboxIntent, StorageError, open_store
+from .storage import (
+    OPENSHELL_WORKSPACE_REPLACEMENT,
+    Conflict,
+    PendingOperation,
+    SandboxIntent,
+    StorageError,
+    open_store,
+)
 from .storage.database import DatabaseSettings
 
 
@@ -124,6 +131,15 @@ class Store:
             raise HTTPException(404, "Sandbox not found")
         return record
 
+    @staticmethod
+    def _replacing(record):
+        return bool(
+            record.provider == "openShell"
+            and record.operation
+            and record.operation.kind == "configure"
+            and record.operation.parameters.get("method") == OPENSHELL_WORKSPACE_REPLACEMENT
+        )
+
     def _observe(self, record):
         snapshot = record.profile_snapshot
         try:
@@ -161,6 +177,11 @@ class Store:
         )
         if record.deleted_at:
             return replace(sandbox, state="Deleted", message="Sandbox deleted")
+        if self._replacing(record):
+            message = "Replacing the stopped OpenShell VM"
+            return replace(
+                sandbox, state="Resizing", message=record.operation.error or message
+            )
         if record.binding:
             try:
                 observed = self._backend(record).observe(record.binding)
@@ -805,7 +826,7 @@ class Store:
         except ValidationError:
             raise StorageError("Saved sandbox controls are invalid") from None
         reason = disabled(SimpleNamespace(owner=current.owner, control=local), policy)
-        if not reason and record.operation.kind == "create":
+        if not reason and (record.operation.kind == "create" or self._replacing(record)):
             reason = creation_blocked(current.owner, policy)
             if not reason and not self.namespace_access.allowed(
                 current.owner,
@@ -828,7 +849,25 @@ class Store:
         try:
             owner.check()
             self._check_operation_access(record)
-            if operation.kind == "create":
+            if self._replacing(record):
+                from .integrations.openshell import replacement
+
+                def check():
+                    owner.check()
+                    self._check_operation_access(record)
+
+                binding = replacement.run(backend, record, check)
+                if binding is None:
+                    return self._observe(record)
+                check()
+                record = self.metadata.finish_replacement(
+                    record.id,
+                    binding,
+                    self._usage(backend, record.manifest),
+                    expected_revision=record.revision,
+                    **fence,
+                )
+            elif operation.kind == "create":
                 native = backend.find_created(record.manifest, operation.request_id)
                 if native is None:
                     if operation.parameters.get("_creation_rejected") is True:
@@ -954,6 +993,13 @@ class Store:
         planned = backend.plan_configure(
             self._native(sandbox), size, manifest=sandbox.record.manifest
         )
+        parameters = {}
+        if sandbox.provider == "openShell":
+            from .integrations.openshell import replacement
+
+            if backend.allocation(sandbox.record.manifest) == size:
+                return sandbox
+            parameters = replacement.plan(backend, sandbox.record)
         return self._perform(
             self._begin(
                 sandbox,
@@ -961,6 +1007,7 @@ class Store:
                 backend.manifest(planned),
                 sandbox.requested_mode,
                 owner,
+                parameters=parameters,
             )
         )
 
@@ -1328,6 +1375,9 @@ class Store:
                     break
                 guard.check()
                 try:
+                    if self._replacing(record) and record.operation.state == "pending":
+                        self._perform(record)
+                        continue
                     if (
                         record.operation
                         or not record.binding

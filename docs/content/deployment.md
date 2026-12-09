@@ -101,3 +101,58 @@ events enabled. The OpenShell gateway defaults to INFO. Collect controller,
 gateway and supervisor output as well as portal logs. Keep command transcripts,
 tokens and credential files out of routine audit collection; control-plane events
 are not a recording of every action inside a shell.
+
+### Resize a stopped OpenShell sandbox
+
+For a sandbox with a portal-managed workspace, stop the VM and open
+**View/Edit configuration → Edit Resources** to change CPU or memory.
+OpenShell can briefly run the startup command while provisioning the replacement.
+Only files on the persistent workspace are carried over.
+
+CAIPE records the resize and the original workspace identity, verifies the
+VM is stopped and the disk is unmounted, then removes the old VM's ownership
+of the claim. It reads back that change before deleting the VM. The replacement
+uses the same claim. CAIPE verifies the new VM's identity, configuration and
+workspace, stops it, and updates the saved binding. Start the sandbox when
+ready. Its portal ID, port URLs and sharing grants carry over.
+
+The reconciler resumes pending work. Use **Retry operation** after addressing a
+reported error. If the original claim is missing or its identity changes, resize
+stops for operator inspection. Additional disks, native services or custom
+provider settings may require operator-assisted migration. Storage reclaim and
+backup policies are managed independently by the platform.
+
+#### Inspect the stopped source
+
+An operator can inspect an existing PVC-backed sandbox from the portal container
+using the deployment's normal configuration and credentials:
+
+```shell
+python -m portal.integrations.openshell.resize_preflight <sandbox-uuid>
+```
+
+The check reads the saved binding, gateway phase, native Sandbox, PVC and pod
+mounts. It prints the observed identities and HOME path as JSON, or exits with
+an error if the source cannot be verified. Use the immutable ID from **Sandbox
+configuration**. The resize operation revalidates the source under its operation lease.
+
+#### Verify the provider replacement in a disposable cluster
+
+The provider integration workflow creates a synthetic workspace on kind and
+uses the pinned OpenShell gateway to request 250m CPU and 256 MiB, then 500m
+and 384 MiB, then the original size. It checks the pod's requests and limits,
+the persistent claim UID, and a file's SHA-256 digest, ownership and mode in
+HOME. The gateway workload needs a Linux kernel with Landlock ABI v3 or newer.
+
+To run the same check, follow the cluster and chart setup in
+[the provider integration workflow](https://github.com/caipe-io/caipe-sandbox/blob/main/.github/workflows/openshell-preview.yml)
+on a disposable Linux host. With its `preview-test` gateway forwarded to
+localhost port 18451, run from `apps/portal`:
+
+```shell
+uv sync --locked --no-install-project --no-build
+PYTHONPATH=. uv run --locked --no-sync python ../../scripts/integrations/openshell/check-resize.py --preview-ci
+```
+
+The check creates test workloads and a PVC in the fixture namespace. Delete
+the disposable kind cluster when finished.

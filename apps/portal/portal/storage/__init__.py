@@ -73,6 +73,9 @@ class SandboxIntent(ManifestUpdate):
         return values
 
 
+OPENSHELL_WORKSPACE_REPLACEMENT = "openshell-workspace-v1"
+
+
 class PendingOperation(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -183,6 +186,8 @@ class MetadataStore(Protocol):
     ) -> SandboxRecord:
         """Bind one native identity; an identical confirmed binding is retry-safe."""
         ...
+
+    def finish_replacement(self, sandbox_id: UUID, binding: NativeBinding, resource_usage: dict[str, str], *, expected_revision: int, lease: Lease, operation_id: UUID) -> SandboxRecord: ...
 
     def revise_manifest(
         self,

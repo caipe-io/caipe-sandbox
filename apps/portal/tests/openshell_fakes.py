@@ -161,6 +161,10 @@ class Native:
                 }
                 for v in driver["volumes"]
             ]
+            cr["spec"]["podTemplate"]["spec"]["containers"][0]["volumeMounts"] = [
+                {"name": m["name"], "mountPath": m["mount_path"]}
+                for m in driver["containers"]["agent"]["volume_mounts"]
+            ]
             self.kube.items[namespace, request.name] = deepcopy(cr)
         annotations = {
             **request.annotations,
@@ -206,6 +210,12 @@ class Native:
             )
         except KeyError:
             raise HTTPException(404, "missing") from None
+
+    def ListServices(self, request, **kwargs):
+        return pb.ListServicesResponse()
+
+    def ListSandboxProviders(self, request, **kwargs):
+        return pb.ListSandboxProvidersResponse()
 
     def ListSandboxes(self, request, **kwargs):
         labels = dict(x.split("=", 1) for x in request.label_selector.split(","))

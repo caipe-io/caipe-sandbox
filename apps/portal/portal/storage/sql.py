@@ -17,6 +17,7 @@ from alembic.util.exc import CommandError
 from pydantic import ValidationError
 
 from . import (
+    OPENSHELL_WORKSPACE_REPLACEMENT,
     Conflict,
     Lease,
     ManifestUpdate,
@@ -732,6 +733,66 @@ class SQLMetadataStore:
                 expected_revision,
                 native_key=binding.key,
                 native_reference=binding.reference,
+                operation=None,
+            )
+            return self._record(connection, sandbox_id)
+
+    def _replacement(self, connection, sandbox_id, expected_revision, lease, operation_id):
+        if not lease or not operation_id:
+            raise Conflict("Replacement requires an active sandbox lease")
+        revision = self._operation_revision(
+            connection, sandbox_id, expected_revision, lease, operation_id
+        )
+        current = self._record(connection, sandbox_id)
+        if (
+            not current
+            or not current.binding
+            or current.deleted_at
+            or current.provider != "openShell"
+            or current.requested_mode != "suspended"
+            or not current.operation
+            or current.operation.kind != "configure"
+            or current.operation.parameters.get("method") != OPENSHELL_WORKSPACE_REPLACEMENT
+            or current.operation.parameters.get("source", {}).get("native_uid")
+            != current.binding.key
+        ):
+            raise Conflict(
+                "Sandbox is no longer bound to the planned replacement source"
+            )
+        return current, revision
+
+    def finish_replacement(
+        self,
+        sandbox_id,
+        binding,
+        resource_usage,
+        *,
+        expected_revision,
+        lease,
+        operation_id,
+    ):
+        with self._transaction(write=True) as connection:
+            current, revision = self._replacement(
+                connection, sandbox_id, expected_revision, lease, operation_id
+            )
+            if (
+                binding.key == current.binding.key
+                or binding.reference.get("uid") != binding.key
+                or binding.reference.get("sandbox_id")
+                == current.binding.reference.get("sandbox_id")
+                or any(
+                    binding.reference.get(k) != current.binding.reference.get(k)
+                    for k in ("name", "namespace", "gateway_id")
+                )
+            ):
+                raise Conflict("Invalid native identity for replacement")
+            self._revise(
+                connection,
+                sandbox_id,
+                revision,
+                native_key=binding.key,
+                native_reference=binding.reference,
+                resource_usage=resource_usage,
                 operation=None,
             )
             return self._record(connection, sandbox_id)

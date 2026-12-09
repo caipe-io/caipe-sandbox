@@ -81,7 +81,7 @@ export const groups = [
     "Profile administrator",
     ["portal", "kubernetes", "openshell"],
     "The API checks profile bounds and platform resourcePolicy. Selected resources are written to native fields; admin.resources itself is not interpreted by Kubernetes.",
-    "Engineers choose permitted sizes. Direct Agent Sandbox can resize CPU/memory only after complete suspension. OpenShell cannot resize an existing sandbox.",
+    "Engineers choose permitted sizes. Direct Agent Sandbox can resize CPU/memory only after complete suspension. OpenShell can replace a stopped PVC-backed VM while preserving the portal-managed workspace.",
     "Disk is creation-time for direct Agent Sandbox; OpenShell disk is fixed by gateway configuration.",
   ),
   group(

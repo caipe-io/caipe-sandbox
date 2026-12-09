@@ -1308,8 +1308,13 @@ byId("resource-form").onsubmit = async (event) => {
   byId("save-resources").disabled = true;
   busy.add(id);
   try {
-    await api(`/sandboxes/${encodeURIComponent(id)}/resources`, "PUT", resourceInput("edit"));
-    if (editingId === id) byId("resource-error").textContent="Resources saved.";
+    const row = sandboxRows.get(id);
+    const target = resourceInput("edit");
+    if (row?.resize_workspace_home && !confirm(
+      `Resize ${row.title}?\n\nCPU limit: ${row.allocation.cpu_limit_millicores} → ${target.cpu_limit_millicores} mCPU. Memory limit: ${row.allocation.memory_limit_mib} → ${target.memory_limit_mib} MiB.\n\nOpenShell will reconnect ${row.resize_workspace_home} to a replacement VM. Files outside that workspace can be lost. The app command may run briefly during replacement. CAIPE stops the new VM before completing the resize.`
+    )) return;
+    await api(`/sandboxes/${encodeURIComponent(id)}/resources`, "PUT", target);
+    if (editingId === id) byId("resource-error").textContent = row?.resize_workspace_home ? "Resize requested. Check the sandbox card for progress." : "Resources saved.";
     byId("resource-error").hidden=false;
     await refresh();
   } catch (err) {
