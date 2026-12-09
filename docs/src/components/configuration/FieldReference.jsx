@@ -59,7 +59,7 @@ const nativeFields = {
     ],
     [
       "template.resources / template.runtime_class_name",
-      "Portal-resolved CPU/memory and deployment-approved runtime. Disk is fixed in gateway storage mode, or chosen at creation with persistentVolumeClaim mode. Existing VM resources cannot be resized through the current integration.",
+      "Portal-resolved CPU/memory and deployment-approved runtime. Disk is fixed in gateway storage mode, or chosen at creation with persistentVolumeClaim mode. Stopped PVC-backed VMs can change CPU and memory when the platform configures a retained snapshot class.",
     ],
     ["policy.version", "Supported native policy version is 1."],
     [

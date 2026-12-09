@@ -106,7 +106,7 @@ during the transition. No database migration or VM recreation is required.
 | Setting                            | Portal behavior                                                                                                                                                                                                          |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Display name and profile           | Chosen during creation; the default profile is preselected.                                                                                                                                                              |
-| CPU and memory requests and limits | Chosen within profile and platform bounds. Direct Agent Sandbox supports later changes only when fully suspended and its Pod has stopped. OpenShell does not currently support resizing an existing micro VM.            |
+| CPU and memory requests and limits | Chosen within profile and platform bounds. Direct Agent Sandbox supports later changes only when fully suspended and its Pod has stopped. OpenShell supports stopped replacement for eligible PVC-backed sandboxes when the platform configures a retained snapshot class.            |
 | Persistent storage size            | Chosen at creation for direct Agent Sandbox and OpenShell's `persistentVolumeClaim` storage mode. OpenShell's default `gateway` mode uses the fixed `settings.openShell.storageGiB`, matching the gateway configuration. |
 | Namespace                          | The platform decides whether engineers can reuse an accessible namespace. Namespace sharing applies to every sandbox in that namespace.                                                                                  |
 | OpenShell policy                   | Creation controls allow supported filesystem/process settings. The owner or an administrator can edit supported network policy through **Network & security**; those saved edits override the starting profile policy.   |
@@ -137,7 +137,7 @@ not also put CPU/memory defaults or claim storage sizing in `integrations.agentS
 the renderer rejects that duplication and writes the selected values itself.
 
 OpenShell maps CPU and memory to `integrations.openShell.spec.template.resources`. Disk
-choices depend on the deployment's storage mode.
+choices depend on the deployment's storage mode. For existing VMs, see the [snapshot-protected resize and recovery procedure](./deployment.md#resize-an-openshell-sandbox-with-a-recoverable-workspace).
 
 ### OpenShell disk choices
 

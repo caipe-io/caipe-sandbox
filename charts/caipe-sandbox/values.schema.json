@@ -597,6 +597,9 @@
               "type": "integer",
               "minimum": 1
             },
+            "resizeSnapshotClass": {
+              "type": "string"
+            },
             "storageMode": {
               "type": "string",
               "enum": [

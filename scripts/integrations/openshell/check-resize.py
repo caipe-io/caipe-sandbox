@@ -1,0 +1,307 @@
+"""Exercise a same-PVC CPU/memory replacement in a disposable local OpenShell cluster."""
+
+import argparse
+import base64
+import hashlib
+import json
+import time
+from pathlib import Path
+from uuid import uuid4
+
+import grpc
+import yaml
+from google.protobuf.json_format import ParseDict
+from kubernetes import client, config
+from kubernetes.utils.quantity import parse_quantity
+from openshell._proto import (
+    datamodel_pb2 as dm,
+)
+from openshell._proto import (
+    openshell_pb2 as pb,
+)
+from openshell._proto import (
+    openshell_pb2_grpc as rpc,
+)
+from portal.integrations.openshell.workspace_handoff import WorkspaceHandoff
+
+CONTEXT = "kind-caipe-resize-proof"
+NAMESPACE = "resize-proof"
+WORKSPACE = "default"
+SELECTOR = dm.WorkspaceSelector(workspace=WORKSPACE)
+PROFILE = (
+    Path(__file__).resolve().parents[3]
+    / "apps/portal/examples/exposed-ports.values.yaml"
+)
+HOME = "/sandbox/home"
+
+
+def until(description, check, timeout=180):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = check()
+        if result:
+            return result
+        time.sleep(1)
+    raise TimeoutError(description)
+
+
+def exec_python(stub, name, program, *args):
+    events = stub.ExecSandbox(
+        pb.ExecSandboxRequest(
+            workspace_scope=SELECTOR,
+            sandbox=name,
+            command=["python3", "-c", program, *args],
+            no_login_shell=True,
+        ),
+        timeout=30,
+    )
+    output = bytearray()
+    exit_code = None
+    for event in events:
+        kind = event.WhichOneof("payload")
+        if kind == "stdout":
+            if len(output) + len(event.stdout.data) > 4096:
+                raise RuntimeError("Unexpected workspace probe output size")
+            output.extend(event.stdout.data)
+        if kind == "exit":
+            exit_code = event.exit.exit_code
+    if exit_code != 0:
+        raise RuntimeError(f"Workspace check failed (exit {exit_code})")
+    return output.decode()
+
+
+def proof(stub, core, custom):
+    name = "resize-" + uuid4().hex[:8]
+    claim = "portal-workspace-" + name
+    image = yaml.safe_load(PROFILE.read_text())["profiles"][0]["integrations"][
+        "agentSandbox"
+    ]["spec"]["podTemplate"]["spec"]["containers"][0]["image"]
+    pvc = core.create_namespaced_persistent_volume_claim(
+        NAMESPACE,
+        {
+            "metadata": {
+                "name": claim,
+                "labels": {
+                    "openshell.ai/sandbox-attachable": "true",
+                    "openshell.ai/sandbox-attachable-workspace": WORKSPACE,
+                },
+            },
+            "spec": {
+                "accessModes": ["ReadWriteOnce"],
+                "resources": {"requests": {"storage": "1Gi"}},
+            },
+        },
+    )
+    pvc_uid = pvc.metadata.uid
+
+    def pods_using_claim():
+        return [
+            p
+            for p in core.list_namespaced_pod(NAMESPACE).items
+            if any(
+                v.persistent_volume_claim
+                and v.persistent_volume_claim.claim_name == claim
+                for v in p.spec.volumes or []
+            )
+        ]
+
+    def bind_initial(owner):
+        live = core.read_namespaced_persistent_volume_claim(claim, NAMESPACE)
+        if live.metadata.uid != pvc_uid or live.metadata.owner_references:
+            raise RuntimeError("Unexpected initial workspace PVC ownership")
+        core.patch_namespaced_persistent_volume_claim(
+            claim,
+            NAMESPACE,
+            {
+                "metadata": {
+                    "uid": pvc_uid,
+                    "resourceVersion": live.metadata.resource_version,
+                    "ownerReferences": [owner],
+                }
+            },
+        )
+
+    def start(cpu, memory, handoff=None):
+        resources = {
+            "requests": {"cpu": cpu, "memory": memory},
+            "limits": {"cpu": cpu, "memory": memory},
+        }
+        spec = ParseDict(
+            {
+                "template": {
+                    "image": image,
+                    "resources": resources,
+                    "driver_config": {
+                        "kubernetes": {
+                            "volumes": [
+                                {
+                                    "name": "home",
+                                    "persistent_volume_claim": {"claim_name": claim},
+                                }
+                            ],
+                            "containers": {
+                                "agent": {
+                                    "volume_mounts": [
+                                        {"name": "home", "mount_path": HOME}
+                                    ]
+                                }
+                            },
+                        }
+                    },
+                },
+                "environment": {"HOME": HOME},
+                "command": ["sleep", "infinity"],
+            },
+            pb.SandboxSpec(),
+        )
+        allocation = stub.CreateSandbox(
+            pb.CreateSandboxRequest(
+                workspace_scope=SELECTOR, name=name, request_id=str(uuid4()), spec=spec
+            ),
+            timeout=90,
+        ).sandbox
+        query = pb.GetSandboxRequest(workspace_scope=SELECTOR, name=name)
+
+        def ready():
+            sandbox = stub.GetSandbox(query, timeout=10).sandbox
+            if sandbox.metadata.id != allocation.metadata.id:
+                raise RuntimeError("Gateway allocation changed")
+            if sandbox.status.phase == pb.SANDBOX_PHASE_ERROR:
+                raise RuntimeError("OpenShell provisioning failed")
+            return sandbox.status.phase == pb.SANDBOX_PHASE_READY
+
+        until("sandbox readiness", ready)
+        pods = pods_using_claim()
+        if len(pods) != 1:
+            raise RuntimeError("Expected exactly one pod mounting the workspace")
+        pod = pods[0]
+        agent = next(c for c in pod.spec.containers if c.name == "agent")
+        for kind, requested in resources.items():
+            actual = getattr(agent.resources, kind)
+            if any(
+                parse_quantity(actual[k]) != parse_quantity(v)
+                for k, v in requested.items()
+            ):
+                raise RuntimeError(f"Pod {kind} differs from requested resources")
+        sandbox_ref = next(
+            r for r in pod.metadata.owner_references if r.kind == "Sandbox"
+        )
+        cr = custom.get_namespaced_custom_object(
+            "agents.x-k8s.io", "v1beta1", NAMESPACE, "sandboxes", sandbox_ref.name
+        )
+        if (
+            cr["metadata"]["uid"] != sandbox_ref.uid
+            or cr["metadata"]["labels"]["openshell.ai/sandbox-id"]
+            != allocation.metadata.id
+        ):
+            raise RuntimeError("Pod is owned by a different native sandbox")
+        owner = {
+            "apiVersion": cr["apiVersion"],
+            "kind": cr["kind"],
+            "name": sandbox_ref.name,
+            "uid": sandbox_ref.uid,
+        }
+        if handoff:
+            handoff.transfer(core, custom, replacement_uid=owner["uid"])
+        else:
+            bind_initial(owner)
+        print(
+            f"Verified new native allocation at {cpu} CPU, {memory} memory", flush=True
+        )
+        return owner
+
+    def stop_and_retain(owner):
+        stopped = stub.StopSandbox(
+            pb.StopSandboxRequest(workspace_scope=SELECTOR, name=name), timeout=90
+        )
+        query = pb.GetSandboxRequest(workspace_scope=SELECTOR, name=name)
+        until(
+            "OpenShell STOPPED",
+            lambda: (
+                stub.GetSandbox(query, timeout=10).sandbox.status.phase
+                == pb.SANDBOX_PHASE_STOPPED
+            ),
+        )
+        until("source pod to release workspace", lambda: not pods_using_claim())
+        handoff = WorkspaceHandoff(
+            NAMESPACE, claim, pvc_uid, owner["name"], owner["uid"], uuid4()
+        )
+        handoff.transfer(core, custom)
+        deleted = stub.DeleteSandbox(
+            pb.DeleteSandboxRequest(workspace_scope=SELECTOR, name=name), timeout=90
+        )
+        if deleted.sandbox_id != stopped.sandbox.metadata.id:
+            raise RuntimeError("Unexpected deleted sandbox identity")
+
+        def absent():
+            try:
+                stub.GetSandbox(query, timeout=10)
+            except grpc.RpcError as error:
+                if error.code() == grpc.StatusCode.NOT_FOUND:
+                    return True
+                raise
+            return False
+
+        until("gateway allocation removal", absent)
+
+        def native_absent():
+            try:
+                custom.get_namespaced_custom_object(
+                    "agents.x-k8s.io", "v1beta1", NAMESPACE, "sandboxes", owner["name"]
+                )
+            except client.ApiException as error:
+                if error.status == 404:
+                    return True
+                raise
+            return False
+
+        until("native allocation removal", native_absent)
+        live = core.read_namespaced_persistent_volume_claim(claim, NAMESPACE)
+        if live.metadata.uid != pvc_uid or live.metadata.deletion_timestamp:
+            raise RuntimeError("Workspace did not survive native deletion")
+        print("Verified stopped handoff and original PVC retention", flush=True)
+
+        return handoff
+
+    source = start("250m", "256Mi")
+    token = uuid4().hex
+    marker = HOME + "/resize-marker"
+    exec_python(
+        stub,
+        name,
+        "import os,sys; p=sys.argv[1]; open(p,'x').write(sys.argv[2]); os.chmod(p,0o640)",
+        marker,
+        token,
+    )
+    probe = "import hashlib,json,os,sys; p=sys.argv[1]; s=os.stat(p); print(json.dumps([hashlib.sha256(open(p,'rb').read()).hexdigest(),s.st_mode&0o777,s.st_uid,s.st_gid]))"
+    expected = json.loads(exec_python(stub, name, probe, marker))
+    assert expected[:2] == [hashlib.sha256(token.encode()).hexdigest(), 0o640]
+    for cpu, memory in (("500m", "384Mi"), ("250m", "256Mi")):
+        handoff = stop_and_retain(source)
+        source = start(cpu, memory, handoff)
+        assert source["name"] == handoff.sandbox_name
+        assert json.loads(exec_python(stub, name, probe, marker)) == expected
+        print("Verified HOME checksum, file mode and ownership", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--preview-ci",
+        action="store_true",
+        help="Use the disposable preview CI cluster",
+    )
+    ci = parser.parse_args().preview_ci
+    if ci:
+        CONTEXT, NAMESPACE = "kind-preview-test", "preview-test"
+    config.load_kube_config(context=CONTEXT)
+    core = client.CoreV1Api()
+    secret = core.read_namespaced_secret("openshell-client-tls", NAMESPACE).data
+    credentials = grpc.ssl_channel_credentials(
+        *(base64.b64decode(secret[k]) for k in ("ca.crt", "tls.key", "tls.crt"))
+    )
+    with grpc.secure_channel(
+        "localhost:18451" if ci else "localhost:19451", credentials
+    ) as channel:
+        grpc.channel_ready_future(channel).result(timeout=15)
+        proof(rpc.OpenShellStub(channel), core, client.CustomObjectsApi())

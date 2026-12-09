@@ -8,6 +8,8 @@ from fastapi import HTTPException
 from kubernetes.client import ApiException
 from kubernetes.utils.quantity import parse_quantity
 
+from .workspace_handoff import require_available
+
 PREFIX = "sandbox.caipe.io/"
 MODE = PREFIX + "workspace-storage"
 SIZE = PREFIX + "workspace-gib"
@@ -27,6 +29,24 @@ def managed(resource):
 
 def claim_name(resource):
     return "portal-workspace-" + resource["metadata"]["name"]
+
+
+def sandbox_owner(cr):
+    meta = cr["metadata"]
+    return {
+        "apiVersion": cr["apiVersion"],
+        "kind": "Sandbox",
+        "name": meta["name"],
+        "uid": meta["uid"],
+    }
+
+
+def require_sandbox_owner(cr, pvc):
+    owners = pvc["metadata"].get("ownerReferences") or []
+    if len(owners) != 1 or any(
+        owners[0].get(k) != v for k, v in sandbox_owner(cr).items()
+    ):
+        raise HTTPException(409, "Workspace disk owner changed")
 
 
 def home_path(spec):
@@ -49,8 +69,8 @@ def home_path(spec):
 def prepare(draft, settings):
     if not enabled(settings):
         return draft
-    from ...resources import Allocation
     from ...profiles import MAX_SNAPSHOT_BYTES, encoded
+    from ...resources import Allocation
 
     size = Allocation.model_validate(draft.allocation)
     body = deepcopy(draft.reference)
@@ -127,7 +147,9 @@ class WorkspaceVolumes:
             PREFIX + "request-id": annotations[PREFIX + "request-id"],
             PREFIX + "owner": meta["labels"][PREFIX + "owner"],
             "openshell.ai/sandbox-attachable": "true",
-            "openshell.ai/sandbox-attachable-workspace": meta.get("workspace", meta.get("namespace")),
+            "openshell.ai/sandbox-attachable-workspace": meta.get(
+                "workspace", meta.get("namespace")
+            ),
         }
         spec = pvc["spec"]
         if (
@@ -194,6 +216,7 @@ class WorkspaceVolumes:
             if exc.status != 409:
                 raise
         pvc = self.verify(resource, self.read(resource))
+        require_available(pvc)
         if pvc["metadata"].get("ownerReferences"):
             raise HTTPException(
                 409,
@@ -205,17 +228,10 @@ class WorkspaceVolumes:
         if not managed(cr):
             return
         pvc = self.verify(cr, self.read(cr))
+        require_available(pvc)
         meta = cr["metadata"]
-        owner = {
-            "apiVersion": cr["apiVersion"],
-            "kind": "Sandbox",
-            "name": meta["name"],
-            "uid": meta["uid"],
-        }
-        owners = pvc["metadata"].get("ownerReferences", [])
-        if owners:
-            if len(owners) != 1 or any(owners[0].get(k) != v for k, v in owner.items()):
-                raise HTTPException(409, "Workspace disk owner changed")
+        if pvc["metadata"].get("ownerReferences"):
+            require_sandbox_owner(cr, pvc)
             return
         self.core.patch_namespaced_persistent_volume_claim(
             claim_name(cr),
@@ -224,7 +240,7 @@ class WorkspaceVolumes:
                 "metadata": {
                     "uid": pvc["metadata"]["uid"],
                     "resourceVersion": pvc["metadata"]["resourceVersion"],
-                    "ownerReferences": [owner],
+                    "ownerReferences": [sandbox_owner(cr)],
                 }
             },
             _request_timeout=15,
@@ -237,22 +253,14 @@ class WorkspaceVolumes:
         if pvc is None:
             return
         self.verify(resource, pvc)
+        require_available(pvc)
         if pvc["metadata"].get("ownerReferences"):
             raise HTTPException(
                 409,
                 "Workspace disk still belongs to a Sandbox; wait for runtime cleanup",
             )
         namespace = resource["metadata"]["workspace"]
-        for item in self.core.list_namespaced_pod(namespace, _request_timeout=15).items:
-            pod = self.catalog.namespaces.data(item)
-            if any(
-                volume.get("persistentVolumeClaim", {}).get("claimName")
-                == claim_name(resource)
-                for volume in pod.get("spec", {}).get("volumes", [])
-            ):
-                raise HTTPException(
-                    409, "Workspace disk is still mounted; wait for runtime cleanup"
-                )
+        self.require_unmounted(resource)
         self.core.delete_namespaced_persistent_volume_claim(
             claim_name(resource),
             namespace,
@@ -264,3 +272,18 @@ class WorkspaceVolumes:
             },
             _request_timeout=15,
         )
+
+    def require_unmounted(self, resource):
+        namespace = (
+            resource["metadata"].get("workspace") or resource["metadata"]["namespace"]
+        )
+        for item in self.core.list_namespaced_pod(namespace, _request_timeout=15).items:
+            pod = self.catalog.namespaces.data(item)
+            if any(
+                volume.get("persistentVolumeClaim", {}).get("claimName")
+                == claim_name(resource)
+                for volume in pod.get("spec", {}).get("volumes", [])
+            ):
+                raise HTTPException(
+                    409, "Workspace disk is still mounted; wait for runtime cleanup"
+                )

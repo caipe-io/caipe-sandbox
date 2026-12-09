@@ -10,14 +10,14 @@ on:
       - "apps/portal/examples/exposed-ports.values.yaml"
       - "apps/portal/uv.lock"
       - "charts/caipe-sandbox/charts/helm-chart-*.tgz"
-      - "scripts/integrations/openshell/check-preview.py"
+      - "scripts/integrations/openshell/check-*.py"
       - "scripts/integrations/agent-sandbox/check-preview.py"
 permissions:
   contents: read
 jobs:
   native-forwarding:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
@@ -31,7 +31,7 @@ jobs:
         run: |
           kind create cluster --name preview-test --image kindest/node:v1.33.1 --wait 90s
           helm install runtime charts/agent-sandbox -n sandbox-system --create-namespace --wait --timeout 2m
-          helm install gateway charts/caipe-sandbox/charts/helm-chart-0.1.6.tgz -n preview-test --create-namespace --set fullnameOverride=gateway --wait --timeout 3m
+          helm install gateway charts/caipe-sandbox/charts/helm-chart-0.1.6.tgz -n preview-test --create-namespace --set fullnameOverride=gateway --set server.drivers.kubernetes.allowDriverConfig=true --set server.drivers.kubernetes.resourceAdmission.enabled=true --wait --timeout 3m
       - name: Open two loopback applications through the mTLS gateway
         run: |
           kubectl -n preview-test port-forward svc/gateway 18451:8080 &
@@ -39,6 +39,12 @@ jobs:
           cd apps/portal
           uv sync --locked --no-install-project --no-build
           PYTHONPATH=. uv run --locked --no-sync python ../../scripts/integrations/openshell/check-preview.py
+      - name: Resize a PVC-backed OpenShell sandbox up and down
+        working-directory: apps/portal
+        run: |
+          kubectl -n preview-test port-forward svc/gateway 18451:8080 &
+          trap 'kill "$!" 2>/dev/null || true' EXIT
+          PYTHONPATH=. uv run --locked --no-sync python ../../scripts/integrations/openshell/check-resize.py --preview-ci
       - name: Open a loopback application through the Agent Sandbox Pod
         working-directory: apps/portal
         run: PYTHONPATH=. uv run --locked --no-sync python ../../scripts/integrations/agent-sandbox/check-preview.py
@@ -47,3 +53,34 @@ jobs:
         run: |
           kubectl -n preview-test get pods,events
           kubectl -n preview-test logs default--preview-ports --all-containers --tail=20 || true
+  workspace-restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: kubernetes-csi/external-snapshotter
+          ref: 0f215370c7ca3eeef4ab7028824d3bc66e1f63bd # v8.2.0
+          path: .fixtures/snapshotter
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: kubernetes-csi/csi-driver-host-path
+          ref: e4cf791adcfcc5b7e9bc35367a6eb8a02e3c526a # v1.16.0
+          path: .fixtures/hostpath
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e
+        with:
+          version: "0.12.17"
+          python-version: "3.12"
+      - name: Restore changed workspace data from its pre-resize snapshot
+        run: |
+          kind create cluster --name caipe-workspace-restore --image kindest/node:v1.33.1 --wait 90s
+          kubectl apply -k .fixtures/snapshotter/client/config/crd
+          kubectl apply -k .fixtures/snapshotter/deploy/kubernetes/snapshot-controller
+          bash .fixtures/hostpath/deploy/kubernetes-latest/deploy.sh
+          kubectl apply -f .fixtures/hostpath/examples/csi-storageclass.yaml
+          cd apps/portal
+          uv sync --locked --no-install-project --no-build
+          PYTHONPATH=. uv run --locked --no-sync python ../../scripts/integrations/openshell/check-workspace-restore.py

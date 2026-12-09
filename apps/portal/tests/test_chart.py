@@ -1206,3 +1206,42 @@ def test_ingress_example_policy_and_permissions(tmp_path):
     assert any("pods/portforward" in rule["resources"] for item in objects if item["kind"] == "ClusterRole" for rule in item["rules"])
     assert "pods/portforward" not in render(tmp_path, {}).stdout
     assert render(tmp_path, {"exposedPorts":{"enabled":True}}).returncode != 0
+
+
+def test_openshell_resize_grants_only_snapshot_creation_and_named_class_read(tmp_path):
+    result = render(
+        tmp_path,
+        {
+            "openShell": {
+                "endpoint": "https://gateway:8080",
+                "clientSecret": "gateway-tls",
+                "gatewayId": "gateway",
+                "gatewayServiceAccount": "gateway",
+                "sandboxServiceAccount": "runner",
+                "storageMode": "persistentVolumeClaim",
+                "resizeSnapshotClass": "retain-workspace",
+            }
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    objects = [o for o in yaml.safe_load_all(result.stdout) if o]
+    rules = [
+        r
+        for o in objects
+        if o["kind"] == "ClusterRole"
+        for r in o["rules"]
+        if "snapshot.storage.k8s.io" in r.get("apiGroups", [])
+    ]
+    assert len(rules) == 2
+    assert {r["resources"][0]: r["verbs"] for r in rules} == {
+        "volumesnapshots": ["get", "create"],
+        "volumesnapshotclasses": ["get"],
+    }
+    assert next(r for r in rules if "volumesnapshotclasses" in r["resources"])[
+        "resourceNames"
+    ] == ["retain-workspace"]
+    assert any(
+        o["kind"] == "ValidatingAdmissionPolicyBinding"
+        and o["spec"]["policyName"].endswith("-openshell-resize-snapshots")
+        for o in objects
+    )

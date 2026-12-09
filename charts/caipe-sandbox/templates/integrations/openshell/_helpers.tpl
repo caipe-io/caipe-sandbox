@@ -9,6 +9,8 @@
   value: {{ .Values.settings.openShell.sandboxServiceAccount | quote }}
 - name: PORTAL_OPENSHELL_STORAGE_GIB
   value: {{ .Values.settings.openShell.storageGiB | quote }}
+- name: PORTAL_OPENSHELL_RESIZE_SNAPSHOT_CLASS
+  value: {{ .Values.settings.openShell.resizeSnapshotClass | quote }}
 - name: PORTAL_OPENSHELL_STORAGE_MODE
   value: {{ .Values.settings.openShell.storageMode | quote }}
 - name: PORTAL_OPENSHELL_SUPERVISOR_RESOURCES

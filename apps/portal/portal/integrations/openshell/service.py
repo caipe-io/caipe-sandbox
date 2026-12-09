@@ -114,13 +114,18 @@ class Integration:
         return value
 
     @native_errors
-    def observe(self, saved):
+    def bound_resource(self, saved):
         ref = saved.reference
         cr = self.catalog.custom.get_namespaced_custom_object(
             GROUP, VERSION, ref["namespace"], PLURAL, ref["name"], _request_timeout=15
         )
         if self.binding(cr) != saved:
             raise HTTPException(409, "OpenShell allocation identity changed")
+        return cr
+
+    @native_errors
+    def observe(self, saved):
+        cr = self.bound_resource(saved)
         self.native(cr)
         return self.describe(cr)
 
@@ -205,7 +210,7 @@ class Integration:
                 409, "OpenShell allocation identity changed; refresh before retrying"
             )
 
-    def record(self, sandbox):
+    def record(self, sandbox, *, bind_workspace=True):
         meta = sandbox.metadata
         cr = self.catalog.custom.get_namespaced_custom_object(
             GROUP, VERSION, meta.workspace, PLURAL, meta.name
@@ -256,7 +261,8 @@ class Integration:
                     }
                 },
             )
-        self.volumes.bind(cr)
+        if bind_workspace:
+            self.volumes.bind(cr)
         return cr
 
     @native_errors
@@ -317,7 +323,7 @@ class Integration:
         return cr
 
     @native_errors
-    def mode(self, cr, mode, *, request_id=None):
+    def mode(self, cr, mode, *, request_id=None, gateway_request_id=None):
         sandbox = self.native(cr)
         accepted = {
             "Running": {pb.SANDBOX_PHASE_READY, pb.SANDBOX_PHASE_STARTING},
@@ -333,6 +339,7 @@ class Integration:
         )(
             workspace_scope=scope(sandbox.metadata.workspace),
             name=sandbox.metadata.name,
+            request_id=str(gateway_request_id) if gateway_request_id else "",
         )
         result = self.client.call(
             "StartSandbox" if mode == "Running" else "StopSandbox",
@@ -346,7 +353,7 @@ class Integration:
         )
 
     @native_errors
-    def delete(self, cr, *, request_id=None):
+    def delete(self, cr, *, request_id=None, gateway_request_id=None):
         sandbox = self.native(cr)
         if sandbox.status.phase == pb.SANDBOX_PHASE_DELETING:
             return {"status": "deleting"}
@@ -355,6 +362,7 @@ class Integration:
             pb.DeleteSandboxRequest(
                 workspace_scope=scope(sandbox.metadata.workspace),
                 name=sandbox.metadata.name,
+                request_id=str(gateway_request_id) if gateway_request_id else "",
             ),
             timeout=LIFECYCLE_TIMEOUT,
         )
@@ -418,8 +426,10 @@ class Integration:
                     or "OpenShell rejected the runtime policy",
                 )
                 integration_state, detail = "error", row["message"]
+            if self.can_replace(cr):
+                row["resize_workspace_home"] = sandbox.spec.environment.get("HOME")
             row["capabilities"] = {
-                "resize": False,
+                "resize": self.can_replace(cr),
                 "suspend": phase in {"READY", "ERROR"},
             }
         except HTTPException:
@@ -596,7 +606,23 @@ class Integration:
             "OpenShell resource changes require a supported native recreation operation",
         )
 
-    plan_configure = configure
+    def can_replace(self, resource):
+        return bool(
+            resource
+            and self.settings.openshell_resize_snapshot_class
+            and volumes.enabled(self.settings)
+            and volumes.managed(resource)
+        )
+
+    def plan_configure(self, cr, size, *, manifest):
+        if not self.can_replace(cr):
+            return self.configure(cr, size)
+        if self.allocation(cr).workspace_gib != size.workspace_gib:
+            raise HTTPException(409, "Workspace disk size is fixed after creation")
+        self.require_stopped(cr)
+        planned = deepcopy(manifest)
+        planned["spec"]["template"]["resources"] = size.container_resources()
+        return planned
 
     def drift(self, saved, reference):
         sandbox, _, status = policy.snapshot(self, reference)
@@ -622,7 +648,7 @@ class Integration:
     def configuration(self, cr, result):
         snapshot = result.get("creation")
         result["profile_spec"] = profile_spec(snapshot, self.key)
-        result["capabilities"] = {"resize": False}
+        result["capabilities"] = {"resize": self.can_replace(cr)}
         if cr is None:
             return {**result, "observation_error": "Native allocation is unavailable"}
         sandbox = self.native(cr)

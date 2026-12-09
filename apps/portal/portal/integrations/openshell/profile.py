@@ -63,14 +63,14 @@ def validate_size(allocation, settings):
         raise ValueError("OpenShell disk size is fixed by the gateway configuration")
 
 
-allocation_pointers = (
-    "/template/resources",
-)
+allocation_pointers = ("/template/resources",)
 
 
 def capabilities(settings=None):
     return {
-        "resize": False,
+        "resize": bool(
+            settings and enabled(settings) and settings.openshell_resize_snapshot_class
+        ),
         "storage_source": "profile" if settings and enabled(settings) else "platform",
     }
 
