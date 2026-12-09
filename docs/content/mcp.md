@@ -7,6 +7,12 @@ the agent stays outside the micro VM. Commands follow its existing runtime and n
 
 For client setup, follow [Connect your agent](mcp-clients.md).
 
+The sandbox manifest stores the opt-in at `integrations.mcp.enabled`. An omitted
+setting means disabled. **View/Edit configuration** shows saved choices.
+Upgrading to metadata schema `0011_manifest_integrations` resets previous MCP
+opt-ins. Owners can enable access again after rollout.
+
+
 ## Enable a sandbox
 
 MCP must first be enabled by the platform operator with an OAuth provider that can issue access

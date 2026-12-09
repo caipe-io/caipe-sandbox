@@ -43,13 +43,13 @@ def inspect_bound_source(backend, record, *, retained_marker=None):
         raise HTTPException(
             409, "Both OpenShell and its native sandbox must be stopped"
         )
-    if not volumes.managed(cr) or not volumes.managed(record.manifest):
+    if not volumes.managed(cr) or not volumes.managed(record.provider_manifest):
         raise HTTPException(409, "This sandbox has no portal-managed workspace PVC")
     if (
         meta["namespace"] != record.scope
         or meta["annotations"].get(volumes.PREFIX + "owner") != record.owner
         or meta["annotations"].get(volumes.PREFIX + "request-id")
-        != record.manifest["metadata"]["annotations"].get(volumes.PREFIX + "request-id")
+        != record.provider_manifest["metadata"]["annotations"].get(volumes.PREFIX + "request-id")
     ):
         raise HTTPException(409, "Saved and live workspace ownership differ")
     pvc = backend.volumes.verify(cr, backend.volumes.read(cr))
@@ -65,7 +65,7 @@ def inspect_bound_source(backend, record, *, retained_marker=None):
         "volumeName"
     ):
         raise HTTPException(409, "Workspace disk is not bound to a persistent volume")
-    home = volumes.home_path(record.manifest["spec"])
+    home = volumes.home_path(record.provider_manifest["spec"])
     verify_mount(cr, pvc["metadata"]["name"], home)
     for item in backend.catalog.core.list_namespaced_persistent_volume_claim(
         record.scope

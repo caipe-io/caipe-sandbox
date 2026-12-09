@@ -1714,12 +1714,6 @@
       "required": false
     },
     {
-      "path": "record.mcp.enabled",
-      "type": "boolean",
-      "required": false,
-      "default": false
-    },
-    {
       "path": "record.binding.key",
       "type": "string",
       "required": true,
@@ -1801,6 +1795,15 @@
       ],
       "required": false,
       "default": null
+    },
+    {
+      "path": "record.manifest.integrations.mcp.enabled",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "path": "record.manifest.integrations.exposedPorts.ports",
+      "type": "array"
     },
     {
       "path": "admin.creation_disabled",

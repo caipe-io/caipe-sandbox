@@ -225,13 +225,23 @@ are limited to 8 MiB per request or response. A portal replica accepts
 up to 16 concurrent preview requests or connections. WebSockets and slow
 requests recheck access and workload binding during the connection. Reload the app after expiry or workload replacement.
 
-An additive database migration creates `object_attachments`. Each port has a
-row keyed by VM UUID, integration and port. It records desired exposure,
-revision, an ownership marker and the native Ingress UID. Existing VMs start
-with zero attachments. Removal and VM deletion revoke access before background
-cleanup. Retried operations check ownership and UID. A replaced Ingress
-requires operator attention. Re-adding a port reuses its hostname and
-requires a new owner session.
+**View/Edit configuration → Current sandbox configuration** shows the saved port
+requests under `integrations.exposedPorts.ports`. Each entry records its port,
+Ingress class and sharing settings. Owners see every entry. Other sandbox viewers
+see only ports shared with them and the sharing mode. The **Expose ports and apps**
+panel also shows the URL and reconciliation status.
+
+CAIPE saves this intent in `sandboxes.manifest` alongside the provider workload.
+Only the workload is sent to the provider. Profile sync, resize, and stop/start
+preserve port intent. Each `object_attachments` row records the revision, ownership
+marker, native Ingress UID and cleanup schedule. Removing a port revokes access
+before the controller removes the owned Ingress. Re-exposing starts at **Only me**.
+
+The schema upgrade to `0011_manifest_integrations` clears previous port exposures
+and per-sandbox MCP opt-ins. Existing sandboxes and workspaces are preserved.
+Run the upgrade with old portal replicas stopped. After rollout, owners can
+expose their ports again and enable MCP. The controller uses the retained
+ownership records to clean up old routes.
 
 To retire previews, set `enabled: false` while keeping the domain configured
 until the generated Ingresses are gone. This keeps cleanup permissions in place.

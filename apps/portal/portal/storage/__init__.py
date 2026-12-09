@@ -99,7 +99,6 @@ class NativeBinding(BaseModel):
 
 
 class SandboxRecord(SandboxIntent):
-    mcp: MCPConfiguration = Field(default_factory=MCPConfiguration)
     binding: NativeBinding | None = None
     revision: int
     created_at: datetime
@@ -108,6 +107,18 @@ class SandboxRecord(SandboxIntent):
     control: dict[str, JsonValue] = Field(default_factory=dict)
     operation: PendingOperation | None = None
     deleted_at: datetime | None = None
+
+    @property
+    def provider_manifest(self):
+        return {
+            key: value for key, value in self.manifest.items() if key != "integrations"
+        }
+
+    @property
+    def mcp(self):
+        return MCPConfiguration.model_validate(
+            self.manifest.get("integrations", {}).get("mcp", {})
+        )
 
 
 class PortalControls(BaseModel):

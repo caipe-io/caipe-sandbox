@@ -243,6 +243,14 @@ def reference():
                 environment.append({"path": name, "type": "chart wiring"})
                 env_names.add(name)
     generated = model_entries(SandboxRecord, "record")
+    generated += [
+        {
+            "path": "record.manifest.integrations.mcp.enabled",
+            "type": "boolean",
+            "default": False,
+        },
+        {"path": "record.manifest.integrations.exposedPorts.ports", "type": "array"},
+    ]
     generated += model_entries(GlobalPolicy, "admin")
     generated += model_entries(SandboxControl, "sandboxControl")
     generated += model_entries(NamespaceControl, "namespaceControl")

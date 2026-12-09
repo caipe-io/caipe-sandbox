@@ -171,9 +171,8 @@ def test_separate_replica_resumes_with_existing_route(resize):
         "sharing": {"mode": "people", "people": ["viewer@example.com"]},
         "ingressClass": "external",
     }
-    store.metadata.save_attachment(
+    store.metadata.save_exposed_port(
         key,
-        "exposedPorts",
         "8080",
         "none",
         route,
@@ -197,7 +196,7 @@ def test_separate_replica_resumes_with_existing_route(resize):
         final = replica.retry(str(key), OWNER)
         assert not final.record.operation and final.uid != vm.uid
         assert (
-            replica.metadata.attachments(key, "exposedPorts", 8080)["8080"]["desired"]
+            replica.metadata.exposed_port_entries(key, 8080)["8080"]["desired"]
             == route
         )
         assert (

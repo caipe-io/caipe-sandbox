@@ -59,6 +59,22 @@ def shares(sandbox):
     return sandbox.grants
 
 
+def effective_manifest(record, viewer):
+    from .integrations.exposed_ports.sharing import visible_ports
+
+    integrations = record.manifest.get("integrations", {})
+    if viewer == record.owner or "exposedPorts" not in integrations:
+        return record.manifest
+    ports = integrations["exposedPorts"]["ports"]
+    return {
+        **record.manifest,
+        "integrations": {
+            **integrations,
+            "exposedPorts": {"ports": visible_ports(ports, record.owner, viewer)},
+        },
+    }
+
+
 class Store:
     def __init__(
         self,
@@ -141,7 +157,7 @@ class Store:
         snapshot = record.profile_snapshot
         try:
             allocation = self._backend(record).allocation(
-                record.manifest, snapshot=snapshot
+                record.provider_manifest, snapshot=snapshot
             )
         except HTTPException:
             allocation = None
@@ -191,7 +207,7 @@ class Store:
                     deleting=observed.deleting or sandbox.deleting,
                 )
                 if not record.operation and self._backend(record).drift(
-                    record.manifest, observed.reference
+                    record.provider_manifest, observed.reference
                 ):
                     sandbox = replace(
                         sandbox,
@@ -485,7 +501,7 @@ class Store:
             record.id, snapshot, expected_revision=request.revision
         ).revision
 
-    def configuration(self, sandbox):
+    def configuration(self, sandbox, viewer=None):
         record = sandbox.record
         snapshot = applied(sandbox)
         changes, _ = self._profile_sync_plan(sandbox)
@@ -494,7 +510,7 @@ class Store:
             "creation": snapshot,
             "profile": snapshot["definition"] if snapshot else None,
             "namespace": sandbox.scope,
-            "desired": record.manifest,
+            "desired": effective_manifest(record, viewer or record.owner),
             "requested_mode": record.requested_mode,
             "observed": {},
             "configuration_drift": sandbox.configuration_drift,
@@ -864,12 +880,12 @@ class Store:
                 record = self.metadata.finish_replacement(
                     record.id,
                     binding,
-                    self._usage(backend, record.manifest),
+                    self._usage(backend, record.provider_manifest),
                     expected_revision=record.revision,
                     **fence,
                 )
             elif operation.kind == "create":
-                native = backend.find_created(record.manifest, operation.request_id)
+                native = backend.find_created(record.provider_manifest, operation.request_id)
                 if native is None:
                     if operation.parameters.get("_creation_rejected") is True:
                         raise Conflict(
@@ -877,9 +893,9 @@ class Store:
                         )
                     owner.check()
                     self._check_operation_access(record)
-                    native = backend.create(record.manifest, operation.request_id)
+                    native = backend.create(record.provider_manifest, operation.request_id)
                 backend.validate_created(
-                    native, record.manifest, snapshot=record.profile_snapshot
+                    native, record.provider_manifest, snapshot=record.profile_snapshot
                 )
                 record = self.metadata.confirm_binding(
                     record.id,
@@ -905,7 +921,7 @@ class Store:
                 owner.check()
                 self._check_operation_access(record)
                 if operation.kind == "configure":
-                    size = backend.allocation(record.manifest)
+                    size = backend.allocation(record.provider_manifest)
                     backend.configure(observed.reference, size)
                 elif operation.kind == "mode":
                     backend.mode(
@@ -928,7 +944,7 @@ class Store:
                     controller.apply(
                         backend,
                         observed.reference,
-                        record.manifest,
+                        record.provider_manifest,
                         operation.parameters["configuration"],
                         operation.request_id,
                     )
@@ -936,7 +952,7 @@ class Store:
                     record.id,
                     expected_revision=record.revision,
                     **fence,
-                    resource_usage=self._usage(backend, record.manifest)
+                    resource_usage=self._usage(backend, record.provider_manifest)
                     if operation.kind == "configure"
                     else record.resource_usage,
                 )
@@ -992,13 +1008,13 @@ class Store:
         size = self.profiles.validate_size(profile, size)
         backend = self._backend(sandbox.record)
         planned = backend.plan_configure(
-            self._native(sandbox), size, manifest=sandbox.record.manifest
+            self._native(sandbox), size, manifest=sandbox.record.provider_manifest
         )
         parameters = {}
         if sandbox.provider == "openShell":
             from .integrations.openshell import replacement
 
-            if backend.allocation(sandbox.record.manifest) == size:
+            if backend.allocation(sandbox.record.provider_manifest) == size:
                 return sandbox
             parameters = replacement.plan(backend, sandbox.record)
         record = self._begin(
@@ -1089,7 +1105,7 @@ class Store:
             raise Conflict(
                 "This micro VM has an unfinished action. Use its Retry button before starting another action."
             )
-        manifest = self._backend(record).plan_mode(record.manifest, mode)
+        manifest = self._backend(record).plan_mode(record.provider_manifest, mode)
         return self._perform(self._begin(sandbox, "mode", manifest, mode, owner))
 
     def _cancel_creation(self, sandbox):
@@ -1116,7 +1132,7 @@ class Store:
                 owner.check()
                 scope_owner.check()
                 native = backend.find_created(
-                    current.manifest, current.operation.request_id
+                    current.provider_manifest, current.operation.request_id
                 )
                 if native is not None:
                     current = self.metadata.confirm_binding(
@@ -1127,7 +1143,7 @@ class Store:
                     )
                 else:
                     backend.verify_creation_absent(
-                        current.manifest,
+                        current.provider_manifest,
                         rejected=current.operation.parameters.get("_creation_rejected")
                         is True,
                     )
@@ -1165,7 +1181,7 @@ class Store:
             )
         self._native(sandbox)
         record = self._begin(
-            sandbox, "delete", record.manifest, sandbox.requested_mode, record.owner
+            sandbox, "delete", record.provider_manifest, sandbox.requested_mode, record.owner
         )
         self._perform(record)
         return {"status": "deleting"}
@@ -1211,7 +1227,7 @@ class Store:
             and record.binding
             and sandbox.observed_mode != mode
         ):
-            manifest = self._backend(record).plan_mode(record.manifest, mode)
+            manifest = self._backend(record).plan_mode(record.provider_manifest, mode)
             return self._perform(self._begin(sandbox, "mode", manifest, mode, actor))
         return sandbox
 
@@ -1256,7 +1272,7 @@ class Store:
                         self._perform(record)
                         continue
                     raise Conflict("Resolve the pending operation before suspending")
-                manifest = self._backend(record).plan_mode(record.manifest, "Suspended")
+                manifest = self._backend(record).plan_mode(record.provider_manifest, "Suspended")
                 self._perform(
                     self._begin(sandbox, "mode", manifest, "Suspended", "administrator")
                 )
@@ -1329,7 +1345,7 @@ class Store:
 
             check()
             observed = backend.observe(current.binding)
-            changed = reconcile(current.manifest, observed.reference, check=check)
+            changed = reconcile(current.provider_manifest, observed.reference, check=check)
             if changed:
                 logging.getLogger(__name__).info(
                     "configuration_synced provider=%s sandbox=%s",

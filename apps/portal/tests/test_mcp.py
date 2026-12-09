@@ -537,11 +537,11 @@ def test_owner_manages_allowed_ports_through_mcp(monkeypatch):
             assert not (
                 await client.call_tool("expose_port", {**target, "port": port, "ingress_class": "external" if port == 8080 else "internal"})
             ).is_error
-        original = store.metadata.attachments(identity, "exposedPorts")
+        original = store.metadata.exposed_port_entries(identity)
         assert not (
             await client.call_tool("expose_port", {**target, "port": 3000})
         ).is_error
-        assert store.metadata.attachments(identity, "exposedPorts") == original
+        assert store.metadata.exposed_port_entries(identity) == original
         for _ in range(2):
             removed = await client.call_tool(
                 "remove_exposed_port", {**target, "port": 3000}
@@ -558,7 +558,7 @@ def test_owner_manages_allowed_ports_through_mcp(monkeypatch):
                 "url": f"https://s-{UUID(identity).hex}-p8080.apps.example.net/",
             }
         assert (
-            store.metadata.attachments(identity, "exposedPorts")["8080"]
+            store.metadata.exposed_port_entries(identity)["8080"]
             == original["8080"]
         )
 
@@ -587,7 +587,7 @@ def test_owner_manages_allowed_ports_through_mcp(monkeypatch):
                 identity, OWNER, MCPConfiguration(enabled=False), record.revision
             )
             await call_client(app, access(), denied)
-            assert store.metadata.attachments(identity, "exposedPorts")["8080"][
+            assert store.metadata.exposed_port_entries(identity)["8080"][
                 "desired"
             ]["enabled"]
 

@@ -143,7 +143,7 @@ def active(integration, sandbox, config, status):
 def read(integration, cr, record):
     sandbox, config, status = snapshot(integration, cr)
     base = data(status.revision.policy)
-    saved = record.manifest["spec"]["policy"]
+    saved = record.provider_manifest["spec"]["policy"]
     drift = different(saved, base)
     admission = sandbox.status.configuration_admission
     rejected = (
@@ -216,7 +216,7 @@ def plan(integration, cr, record, configuration, native_revision):
         raise HTTPException(
             422, "Filesystem, Landlock and process settings require sandbox recreation"
         )
-    manifest = deepcopy(record.manifest)
+    manifest = deepcopy(record.provider_manifest)
     manifest["spec"]["policy"] = candidate
     return manifest, {
         "base_version": current["policy_version"],

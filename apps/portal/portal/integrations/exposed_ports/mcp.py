@@ -146,7 +146,7 @@ def set_port(store, sandbox, actor, port, *, enabled, ingress_class=None):
         },
     )
     try:
-        store.update_integration(sandbox, "exposedPorts", update, actor)
+        sandbox = store.update_integration(sandbox, "exposedPorts", update, actor)
     except Conflict:
         raise HTTPException(
             409,

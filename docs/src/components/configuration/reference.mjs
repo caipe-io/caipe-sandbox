@@ -358,7 +358,7 @@ export const groups = [
 ];
 
 const notes = {
-  "record.mcp.enabled":
+  "record.manifest.integrations.mcp.enabled":
     "Owner/admin opt-in for MCP access, disabled initially. Existing sharing, role and shell permissions still apply; this is not a native Pod field.",
   "mcp.enabled":
     "Enable the authenticated Streamable HTTP MCP server. Each sandbox still requires separate owner/admin opt-in.",
@@ -721,7 +721,7 @@ const envValues = {
 };
 
 const stateNotes = {
-  "record.mcp.enabled":
+  "record.manifest.integrations.mcp.enabled":
     "Owner/admin opt-in for MCP access. Disabled initially; existing sharing, role and shell permissions still apply.",
   "record.id":
     "Portal UUID for a logical sandbox. Distinct from its friendly name, Kubernetes UID and in-guest Linux UID.",
@@ -736,7 +736,8 @@ const stateNotes = {
   "record.provider_instance":
     "Deployment/provider instance identity used to prevent cross-instance associations.",
   "record.manifest":
-    "Saved intended native manifest including accepted user choices and policy edits. Reconciliation compares supported owned fields against native state.",
+    "Saved provider workload and sandbox integration intent, including exposed ports and MCP opt-in. The provider receives only its workload.",
+  "record.manifest.integrations.exposedPorts.ports": "Developer-selected ports, Ingress classes and sharing settings. The port panel reports route readiness.",
   "record.requested_mode":
     "Saved requested running/suspended mode, not current readiness.",
   "record.profile_snapshot":

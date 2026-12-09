@@ -28,11 +28,11 @@ def plan(backend, record):
             409, "Wait for suspension and other sandbox operations to finish"
         )
     source = inspect_bound_source(backend, record)
-    check_configuration(backend, record, record.manifest)
+    check_configuration(backend, record, record.provider_manifest)
     return {
         "method": OPENSHELL_WORKSPACE_REPLACEMENT,
         "source": source,
-        "source_resources": record.manifest["spec"]["template"]["resources"],
+        "source_resources": record.provider_manifest["spec"]["template"]["resources"],
     }
 
 
@@ -78,7 +78,7 @@ def gateway_allocation(backend, record):
 
 
 def workspace(backend, record):
-    pvc = backend.volumes.verify(record.manifest, backend.volumes.read(record.manifest))
+    pvc = backend.volumes.verify(record.provider_manifest, backend.volumes.read(record.provider_manifest))
     src = record.operation.parameters["source"]
     if (
         pvc["metadata"]["uid"] != src["workspace_uid"]
@@ -95,7 +95,7 @@ def workspace(backend, record):
 def run(backend, record, check):
     op = record.operation
     src = op.parameters["source"]
-    if not backend.can_replace(record.manifest):
+    if not backend.can_replace(record.provider_manifest):
         raise HTTPException(409, "A portal-managed workspace is required for resize")
     handoff = WorkspaceHandoff(
         record.scope,
@@ -118,7 +118,7 @@ def run(backend, record, check):
         != hashlib.sha256(record.scope_owner.encode()).hexdigest()[:32]
     ):
         raise HTTPException(409, "OpenShell gateway workspace ownership changed")
-    original = deepcopy(record.manifest)
+    original = deepcopy(record.provider_manifest)
     original["spec"]["template"]["resources"] = op.parameters["source_resources"]
     native = gateway_allocation(backend, record)
     source_id = record.binding.reference["sandbox_id"]
@@ -171,8 +171,8 @@ def run(backend, record, check):
     else:
         return None
     verify_mount(stopped, src["workspace_claim"], src["home"])
-    backend.validate_created(stopped, record.manifest)
-    if backend.drift(record.manifest, stopped):
+    backend.validate_created(stopped, record.provider_manifest)
+    if backend.drift(record.provider_manifest, stopped):
         raise HTTPException(
             409,
             "Replacement configuration differs from the requested configuration",
@@ -230,8 +230,8 @@ def create_target(backend, record, handoff, check):
     else:
         return None
     require_retained(workspace(backend, record), handoff)
-    backend.volumes.require_unmounted(record.manifest)
-    meta = record.manifest["metadata"]
+    backend.volumes.require_unmounted(record.provider_manifest)
+    meta = record.provider_manifest["metadata"]
     check()
     return backend.client.call(
         "CreateSandbox",
@@ -248,7 +248,7 @@ def create_target(backend, record, handoff, check):
                 volumes.UID: handoff.claim_uid,
                 RESIZE: str(record.operation.request_id),
             },
-            spec=ParseDict(record.manifest["spec"], pb.SandboxSpec()),
+            spec=ParseDict(record.provider_manifest["spec"], pb.SandboxSpec()),
         ),
         timeout=90,
     ).sandbox

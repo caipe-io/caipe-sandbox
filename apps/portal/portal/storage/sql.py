@@ -330,28 +330,51 @@ class SQLMetadataStore:
                 raise StorageError("Saved sandbox metadata is invalid") from None
         return records
 
-    def attachments(self, sandbox_id, integration, slot=None):
+    def exposed_port_entries(self, sandbox_id, slot=None):
         columns = attachments.c
-        query = sa.select(
-            columns.slot,
-            columns.revision,
-            columns.desired,
-            columns.ownership,
-            columns.object_uid,
-        ).where(
-            columns.sandbox_id == str(sandbox_id), columns.integration == integration
+        ports = sandboxes.c.manifest["integrations"]["exposedPorts"]["ports"]
+        if slot is None:
+            # Read intent and revisions in one snapshot, returning the manifest list only once.
+            ports = sa.case((sa.func.row_number().over(order_by=columns.slot) == 1, ports))
+        query = (
+            sa.select(
+                columns.slot,
+                columns.revision,
+                columns.ownership,
+                columns.object_uid,
+                ports.label("ports"),
+            )
+            .join(sandboxes, sandboxes.c.id == columns.sandbox_id)
+            .where(
+                columns.sandbox_id == str(sandbox_id),
+                columns.integration == "exposedPorts",
+            )
+            .order_by(columns.slot)
         )
         if slot is not None:
             query = query.where(columns.slot == str(slot))
         with self._transaction() as connection:
-            return {row.slot: dict(row._mapping) for row in connection.execute(query)}
+            rows = connection.execute(query).mappings().all()
+        if not rows:
+            return {}
+        by_port = {str(item["port"]): item for item in rows[0]["ports"] or []}
+        entries = {}
+        for row in rows:
+            entry = dict(row)
+            del entry["ports"]
+            port = by_port.get(row["slot"])
+            entry["desired"] = (
+                {"enabled": False} if port is None else {"enabled": True, **port}
+            )
+            entries[row["slot"]] = entry
+        return entries
 
     def exposed_port_ids(self, allowed_ports, *, after=None, limit=100):
         columns = attachments.c
         # A policy change can restore a desired port before its deferred check is due.
         restored = sa.and_(
             True if allowed_ports is None else columns.slot.in_([str(port) for port in allowed_ports]),
-            columns.desired["enabled"].as_boolean().is_(True),
+            columns.deferred_by_policy.is_(True),
             sa.exists().where(
                 sandboxes.c.id == columns.sandbox_id, sandboxes.c.deleted_at.is_(None)
             ),
@@ -373,30 +396,33 @@ class SQLMetadataStore:
                 query.order_by(columns.sandbox_id, columns.slot).limit(limit)
             ).all()
 
-    def save_attachment(
-        self, sandbox_id, integration, slot, expected, desired, sandbox_revision
-    ):
+    def save_exposed_port(self, sandbox_id, slot, expected, desired, sandbox_revision):
         with self._transaction(write=True) as connection:
-            live = connection.execute(
-                sa.select(sandboxes.c.revision)
-                .where(
-                    sandboxes.c.id == str(sandbox_id), sandboxes.c.deleted_at.is_(None)
-                )
-                .with_for_update()
-            ).scalar_one_or_none()
-            if live != sandbox_revision:
-                raise Conflict("Sandbox changed; refresh the panel")
-            values = dict(
-                revision=str(uuid4()),
-                desired=desired,
-                launch_hash=None,
-                next_check=None,
-            )
+            manifest = self._locked_manifest(connection, sandbox_id, sandbox_revision)
+            integrations = manifest.setdefault("integrations", {})
+            ports = {
+                p["port"]: p
+                for p in integrations.get("exposedPorts", {}).get("ports", [])
+            }
+            number = int(slot)
+            if desired["enabled"]:
+                ports[number] = {
+                    "port": number,
+                    "sharing": {"mode": "private", "people": []},
+                    **{k: v for k, v in desired.items() if k != "enabled"},
+                }
+            else:
+                ports.pop(number, None)
+            integrations["exposedPorts"] = {
+                "ports": [ports[key] for key in sorted(ports)]
+            }
+            self._revise(connection, sandbox_id, sandbox_revision, manifest=manifest)
+            values = dict(revision=str(uuid4()), launch_hash=None, next_check=None, deferred_by_policy=False)
             if expected == "none":
                 connection.execute(
                     attachments.insert().values(
                         sandbox_id=str(sandbox_id),
-                        integration=integration,
+                        integration="exposedPorts",
                         slot=str(slot),
                         ownership=str(uuid4()),
                         **values,
@@ -407,7 +433,7 @@ class SQLMetadataStore:
                     attachments.update()
                     .where(
                         attachments.c.sandbox_id == str(sandbox_id),
-                        attachments.c.integration == integration,
+                        attachments.c.integration == "exposedPorts",
                         attachments.c.slot == str(slot),
                         attachments.c.revision == expected,
                     )
@@ -432,7 +458,7 @@ class SQLMetadataStore:
             if changed.rowcount != 1:
                 raise Conflict("Attached object identity changed")
 
-    def defer_attachment_check(self, sandbox_id, integration, slot, revision):
+    def defer_attachment_check(self, sandbox_id, integration, slot, revision, *, by_policy=False):
         # Revisit confirmed deletions occasionally in case a delayed native create arrives.
         with self._transaction(write=True) as connection:
             connection.execute(
@@ -443,7 +469,7 @@ class SQLMetadataStore:
                     attachments.c.slot == str(slot),
                     attachments.c.revision == revision,
                 )
-                .values(next_check=datetime.now(UTC) + timedelta(hours=1))
+                .values(next_check=datetime.now(UTC) + timedelta(hours=1), deferred_by_policy=by_policy)
             )
 
     def preview_launch(self, sandbox_id, revision, digest, *, redeem=False):
@@ -494,14 +520,6 @@ class SQLMetadataStore:
                 )
             )
             return True
-
-    def attachment_summaries(self, sandbox_ids, integration):
-        columns = attachments.c
-        query = sa.select(columns.sandbox_id, columns.slot, columns.desired).where(
-            columns.integration == integration, columns.sandbox_id.in_(sandbox_ids)
-        )
-        with self._transaction() as connection:
-            return connection.execute(query).mappings().all()
 
     def get_sandbox(self, sandbox_id):
         with self._transaction() as connection:
@@ -695,6 +713,25 @@ class SQLMetadataStore:
                     ) from None
                 return self._record(connection, saved["sandbox_id"])
 
+    def _locked_manifest(self, connection, sandbox_id, revision):
+        row = connection.execute(
+            sa.select(sandboxes.c.revision, sandboxes.c.manifest)
+            .where(sandboxes.c.id == str(sandbox_id), sandboxes.c.deleted_at.is_(None))
+            .with_for_update()
+        ).one_or_none()
+        if row is None or row.revision != revision:
+            raise Conflict("Sandbox changed; refresh and retry")
+        return row.manifest
+
+    def _with_saved_integrations(
+        self, connection, sandbox_id, revision, provider_manifest
+    ):
+        saved = self._locked_manifest(connection, sandbox_id, revision)
+        manifest = {k: v for k, v in provider_manifest.items() if k != "integrations"}
+        if "integrations" in saved:
+            manifest["integrations"] = saved["integrations"]
+        return manifest
+
     def _revise(self, connection, sandbox_id, expected_revision, **values):
         result = connection.execute(
             sandboxes.update()
@@ -821,7 +858,7 @@ class SQLMetadataStore:
                 connection,
                 sandbox_id,
                 expected_revision,
-                manifest=candidate.manifest,
+                manifest=self._with_saved_integrations(connection, sandbox_id, expected_revision, candidate.manifest),
                 requested_mode=candidate.requested_mode,
             )
             return self._record(connection, sandbox_id)
@@ -909,9 +946,9 @@ class SQLMetadataStore:
     def save_mcp(self, sandbox_id, configuration, *, expected_revision):
         value = MCPConfiguration.model_validate(configuration)
         with self._transaction(write=True) as connection:
-            self._revise(
-                connection, sandbox_id, expected_revision, mcp=value.model_dump()
-            )
+            manifest = self._locked_manifest(connection, sandbox_id, expected_revision)
+            manifest.setdefault("integrations", {})["mcp"] = value.model_dump()
+            self._revise(connection, sandbox_id, expected_revision, manifest=manifest)
             return self._record(connection, sandbox_id)
 
     def begin_operation(
@@ -954,7 +991,7 @@ class SQLMetadataStore:
                 connection,
                 sandbox_id,
                 expected_revision,
-                manifest=candidate.manifest,
+                manifest=self._with_saved_integrations(connection, sandbox_id, expected_revision, candidate.manifest),
                 requested_mode=candidate.requested_mode,
                 resource_usage=resource_usage,
                 operation=operation.model_dump(mode="json"),

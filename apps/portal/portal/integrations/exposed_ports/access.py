@@ -61,7 +61,7 @@ class Access:
             record = store.metadata.get_sandbox(sandbox_uuid)
         if not record or record.deleted_at:
             raise HTTPException(404, "Preview unavailable")
-        entry = store.metadata.attachments(record.id, "exposedPorts", port).get(
+        entry = store.metadata.exposed_port_entries(record.id, port).get(
             str(port)
         )
         if not entry or not entry["desired"]["enabled"]:

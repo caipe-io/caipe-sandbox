@@ -957,7 +957,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
         sandbox = await asyncio.to_thread(
             app.state.store.shared_get, name, actor, owner or actor
         )
-        data = await asyncio.to_thread(app.state.store.configuration, sandbox)
+        data = await asyncio.to_thread(app.state.store.configuration, sandbox, principal.owner)
         data["can_edit_profile"] = actor == sandbox.owner and principal.role in {"user","admin"} and not sandbox.record.operation
         data["can_sync"] = (
             data["can_sync"]
@@ -975,7 +975,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
         principal.require_admin()
         sandbox = await asyncio.to_thread(app.state.store.admin_get, name, namespace)
         return JSONResponse(
-            await asyncio.to_thread(app.state.store.configuration, sandbox),
+            await asyncio.to_thread(app.state.store.configuration, sandbox, principal.owner),
             headers={"Cache-Control": "no-store"},
         )
 

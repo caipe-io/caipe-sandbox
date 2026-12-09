@@ -573,6 +573,57 @@ def test_agent_upgrade_timeout_releases_capacity_for_next_request(setup, monkeyp
         assert requests == [(sandbox.scope, sandbox.name, "8080", "Bearer test")] * 2
 
 
+@pytest.mark.parametrize("setup", ["classes"], indirect=True)
+def test_effective_manifest_owns_ports_and_mcp_and_respects_port_audiences(setup):
+    from portal.storage import MCPConfiguration
+
+    browser, store, _, _, sandbox = setup
+    record = sandbox.record
+    base = f"{API}/sandboxes/{sandbox.name}"
+    panel_path = base + "/integrations/exposedPorts"
+    store.configure_mcp(
+        str(record.id), OWNER, MCPConfiguration(enabled=True), record.revision
+    )
+    assert edit(browser, panel_path, 3000).is_success
+    assert edit(browser, panel_path, 8080, ingress_class="external").is_success
+    assert edit(
+        browser,
+        panel_path,
+        8080,
+        action="share",
+        sharing={"mode": "people", "people": [OTHER, "someone@example.org"]},
+    ).is_success
+    record = store.metadata.get_sandbox(record.id)
+    store.metadata.set_scope_grants(
+        record.id, {OTHER: "view"}, expected_revision=record.revision
+    )
+    config = browser.get(base + "/configuration", headers=headers()).json()
+    assert config["desired"] == record.manifest
+    assert config["desired"]["integrations"]["mcp"] == {"enabled": True}
+    ports = config["desired"]["integrations"]["exposedPorts"]["ports"]
+    assert [(p["port"], p["ingressClass"]) for p in ports] == [
+        (3000, "internal"),
+        (8080, "external"),
+    ]
+    assert "integrations" not in config["native_configuration"]
+    assert "exposedPorts" not in config["profile_changes"]["current"].get(
+        "integrations", {}
+    )
+    shared = browser.get(
+        base + "/configuration", params={"owner": OWNER}, headers=headers(email=OTHER)
+    ).json()
+    assert shared["desired"]["integrations"]["exposedPorts"]["ports"] == [
+        {"port": 8080, "ingressClass": "external", "sharing": {"mode": "people"}}
+    ]
+    assert edit(browser, panel_path, 8080, action="remove").is_success
+    saved = store.metadata.get_sandbox(record.id)
+    assert saved.manifest["integrations"] == {
+        "mcp": {"enabled": True},
+        "exposedPorts": {"ports": ports[:1]},
+    }
+    assert saved.provider_manifest == sandbox.record.provider_manifest
+
+
 def test_per_port_sharing_and_browser_return(setup, monkeypatch):
     from html.parser import HTMLParser
     from portal.integrations.exposed_ports import proxy
@@ -610,6 +661,7 @@ def test_per_port_sharing_and_browser_return(setup, monkeypatch):
         == []
     )
     assert browser.get(path, headers=headers(email=OTHER)).status_code in {403, 404}
+    sandbox = store.get(str(sandbox.record.id), OWNER)
     assert [
         b["mode"] for b in panel.badges(store, [sandbox], OWNER)[str(sandbox.record.id)]
     ] == ["private", "people"]
