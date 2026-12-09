@@ -1230,7 +1230,7 @@ def test_openshell_resize_grants_only_snapshot_creation_and_named_class_read(tmp
         for o in objects
         if o["kind"] == "ClusterRole"
         for r in o["rules"]
-        if "snapshot.storage.k8s.io" in r.get("apiGroups", [])
+        if r.get("apiGroups") == ["snapshot.storage.k8s.io"]
     ]
     assert len(rules) == 2
     assert {r["resources"][0]: r["verbs"] for r in rules} == {

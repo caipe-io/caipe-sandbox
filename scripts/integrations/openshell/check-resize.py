@@ -56,6 +56,7 @@ def exec_python(stub, name, program, *args):
         timeout=30,
     )
     output = bytearray()
+    diagnostic = bytearray()
     exit_code = None
     for event in events:
         kind = event.WhichOneof("payload")
@@ -63,10 +64,13 @@ def exec_python(stub, name, program, *args):
             if len(output) + len(event.stdout.data) > 4096:
                 raise RuntimeError("Unexpected workspace probe output size")
             output.extend(event.stdout.data)
+        if kind == "stderr":
+            diagnostic.extend(event.stderr.data[: 4096 - len(diagnostic)])
         if kind == "exit":
             exit_code = event.exit.exit_code
     if exit_code != 0:
-        raise RuntimeError(f"Workspace check failed (exit {exit_code})")
+        detail = diagnostic.decode(errors="replace").strip()
+        raise RuntimeError(f"Workspace check failed (exit {exit_code}): {detail}")
     return output.decode()
 
 
@@ -147,6 +151,14 @@ def proof(stub, core, custom):
                                 }
                             },
                         }
+                    },
+                },
+                "policy": {
+                    "version": 1,
+                    "landlock": {"compatibility": "hard_requirement"},
+                    "filesystem": {
+                        "read_only": ["/bin", "/usr", "/lib", "/lib64", "/etc", "/proc"],
+                        "read_write": [HOME, "/tmp", "/dev/null"],
                     },
                 },
                 "environment": {"HOME": HOME},
