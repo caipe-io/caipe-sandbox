@@ -1,4 +1,4 @@
-import { openPortSharing } from "../../sharing-dialog.js";
+import { openPortEditor } from "./editor.js";
 import { icon } from "../../icons.js";
 import "./panel.css";
 
@@ -40,25 +40,14 @@ export async function openPanel(dialog, request, row, host=null) {
 
   root.innerHTML = `<section class="ports-panel">
     <header class="ports-toolbar">
-      <span class="ports-privacy">${icon("lock")} New ports are private</span>
+      <span class="ports-privacy">${icon("lock")} Private by default</span>
       <button type="button" class="secondary icon-button" data-refresh aria-label="Refresh port status" title="Refresh port status">${icon("refresh")}</button>
-      <button type="button" data-add hidden>${icon("plus")} Add port</button>
+      <button type="button" data-add hidden>${icon("plus")} Expose new port</button>
     </header>
     <div data-list aria-label="Expose ports and apps"></div>
-    <form class="ports-form" hidden>
-      <label>Application port<span class="select-field"><select name="port" required></select></span><input type="number" name="customPort" min="1" max="65535" step="1" placeholder="5173" hidden disabled></label>
-      <label data-class-field hidden>Ingress class<span class="select-field"><select name="ingressClass" aria-label="Ingress class"></select></span></label>
-      <div class="ports-actions"><button type="button" class="secondary" data-cancel>Cancel</button>
-      <button type="submit">Expose port</button></div>
-    </form>
     <p class="ports-feedback" role="status" aria-live="polite">Loading ports…</p>
   </section>`;
   const list = root.querySelector("[data-list]");
-  const form = root.querySelector("form");
-  const select = form.elements.port;
-  const classSelect = form.elements.ingressClass;
-  const custom = form.elements.customPort;
-  const portControl = () => state.any_port ? custom : select;
   const add = root.querySelector("[data-add]");
   const refresh = root.querySelector("[data-refresh]");
   const feedback = root.querySelector("[role=status]");
@@ -74,7 +63,7 @@ export async function openPanel(dialog, request, row, host=null) {
       <div class="port-destination"><span class="port-state"></span><code></code><span class="port-class" hidden></span><small>Sharing with: <strong data-access></strong></small></div>
       <div class="ports-actions"><button type="button" class="secondary button-compact" data-open>Open app ${icon("external")}</button>
       <button type="button" class="secondary button-compact icon-button" data-copy title="Copy link">${icon("copy")}</button>
-      <button type="button" class="secondary button-compact" data-share>Sharing</button>
+      <button type="button" class="secondary button-compact" data-edit>Edit</button>
       <button type="button" class="secondary button-compact icon-button danger" data-remove>${icon("trash")}</button></div>`;
     item.querySelector(".port-number strong").textContent = exposure.port;
     const badge = item.querySelector(".port-state");
@@ -106,44 +95,33 @@ export async function openPanel(dialog, request, row, host=null) {
       try { await navigator.clipboard.writeText(exposure.url); report("Link copied."); }
       catch { report("Select and copy the URL shown on this row."); }
     };
-    const share = item.querySelector("[data-share]");
-    share.hidden = !state.can_edit;
-    share.setAttribute("aria-label", `Sharing for port ${exposure.port}`);
-    share.onclick = () => {
-      const {uid, revision} = state;
-      const sharing = openPortSharing(exposure, request.searchPeople, async settings => {
-        await request.apply({uid, revision, native_revision:exposure.revision, configuration:{action:"share", port:exposure.port, sharing:settings}});
-        await load();
-        report(`Access updated for port ${exposure.port}.`);
-      });
-      sharing.addEventListener("close", () => {
-        if (current()) list.querySelector(`[aria-label="Sharing for port ${exposure.port}"]`)?.focus();
-      }, {once:true});
-    };
+    const edit = item.querySelector("[data-edit]");
+    edit.hidden = !state.can_edit;
+    edit.setAttribute("aria-label", `Edit port ${exposure.port}`);
+    edit.onclick = () => editor(exposure);
     const remove = item.querySelector("[data-remove]");
     remove.hidden = !state.can_edit;
     remove.disabled = !state.editable || working;
     remove.title = `Remove port ${exposure.port}`;
     remove.setAttribute("aria-label", remove.title);
-    remove.onclick = () => apply("remove", exposure);
+    remove.onclick = () => {
+      if (item.querySelector(".ports-confirm")) return;
+      const confirm = document.createElement("div");
+      confirm.className = "ports-confirm ports-actions";
+      confirm.innerHTML = '<span></span><button type="button" class="secondary button-compact">Cancel</button><button type="button" class="secondary button-compact danger">Remove</button>';
+      confirm.firstChild.textContent = `Remove exposure for port ${exposure.port}?`;
+      const [cancel, accept] = confirm.querySelectorAll("button");
+      cancel.onclick = () => { confirm.remove(); remove.focus(); };
+      accept.onclick = () => removePort(exposure);
+      item.append(confirm);
+      cancel.focus();
+    };
     return item;
   }
 
   function display() {
     add.hidden = !state.can_edit;
     add.disabled = !state.editable || (!state.any_port && !state.available.length) || row.state !== "Running" || working;
-    select.parentElement.hidden = select.disabled = !!state.any_port;
-    custom.hidden = custom.disabled = !state.any_port;
-    custom.required = !!state.any_port;
-    const classes = state.ingress_classes || [];
-    const previousClass = classSelect.value;
-    classSelect.replaceChildren(...classes.map(choice => new Option(choice.label, choice.name)));
-    if (classes.some(choice => choice.name === previousClass)) classSelect.value = previousClass;
-    form.querySelector("[data-class-field]").hidden = classSelect.disabled = classes.length < 2;
-    const previous = select.value;
-    select.replaceChildren(...state.available.map(({port}) => new Option(String(port), String(port))));
-    if (state.available.some(({port}) => String(port) === previous)) select.value = previous;
-    if (add.disabled) form.hidden = true;
     if (state.exposures.length) {
       const items = document.createElement("ul");
       items.className = "ports-list";
@@ -170,7 +148,21 @@ export async function openPanel(dialog, request, row, host=null) {
     } catch (error) { report(error.message); }
   }
 
-  async function apply(action, exposure) {
+  function editor(exposure) {
+    const draft = state;
+    const modal = openPortEditor(draft, exposure, request.searchPeople, async configuration => {
+      const port = configuration.port;
+      const nativeRevision = exposure?.revision || draft.available.find(item => item.port === port)?.revision || "none";
+      await request.apply({uid:draft.uid, revision:draft.revision, native_revision:nativeRevision, configuration});
+      await load();
+      report(exposure ? `Access updated for port ${port}.` : `Port ${port} added.`);
+    });
+    modal.addEventListener("close", () => {
+      if (current()) (list.querySelector(`[aria-label="Edit port ${exposure?.port}"]`) || add).focus();
+    }, {once:true});
+  }
+
+  async function removePort(exposure) {
     if (working) return;
     working = true;
     ++pendingRead;
@@ -179,35 +171,24 @@ export async function openPanel(dialog, request, row, host=null) {
     for (const button of root.querySelectorAll("button")) button.disabled = true;
     let message;
     try {
-      await request.apply({uid:state.uid, revision:state.revision, native_revision:exposure.revision, configuration:{action, port:exposure.port,
-        ...(action === "add" && !classSelect.disabled ? {ingressClass:classSelect.value} : {})}});
-      message = action === "remove" ? `Port ${exposure.port} removed.` : `Port ${exposure.port} added.`;
-      form.hidden = true;
+      await request.apply({uid:state.uid, revision:state.revision, native_revision:exposure.revision, configuration:{action:"remove", port:exposure.port}});
+      message = `Port ${exposure.port} removed.`;
     } catch (error) { message = error.message; }
     finally {
       working = false;
       if (current()) {
         root.removeAttribute("aria-busy");
         refresh.disabled = false;
-        root.querySelectorAll("form button").forEach(button => { button.disabled = false; });
         await load();
         report(message);
-        if (!form.hidden) portControl().focus();
-        else if (!add.disabled) add.focus();
+        if (!add.disabled) add.focus();
         else refresh.focus();
       }
     }
   }
 
-  add.onclick = () => { classSelect.selectedIndex = 0; form.hidden = false; portControl().focus(); };
-  root.querySelector("[data-cancel]").onclick = () => { form.hidden = true; add.focus(); };
+  add.onclick = () => editor(null);
   refresh.onclick = () => load();
-  form.onsubmit = event => {
-    event.preventDefault();
-    const port = Number(portControl().value);
-    const exposure = state.available.find(item => item.port === port) || (state.any_port && {port, revision:"none"});
-    if (exposure) apply("add", exposure);
-  };
   await load();
 }
 

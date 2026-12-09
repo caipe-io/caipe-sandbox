@@ -20,16 +20,7 @@ export function openNamespaceSharing(sandbox, siblings, url, searchPeople, save)
   });
 }
 
-export function openPortSharing(exposure, searchPeople, save) {
-  const {mode, people} = exposure.sharing || {mode:"private", people:[]};
-  return openSharing({
-    title: `Sharing for :${exposure.port}`, url: exposure.url, searchPeople, mode,
-    members: new Map(people.map(email => [email, "view"])),
-    save: (audience, members) => save({mode:audience, people:audience === "people" ? [...members.keys()] : []}),
-  });
-}
-
-function openSharing({title, namespace, sandboxes, url, searchPeople, mode, members, save}) {
+export function openSharing({title, namespace, sandboxes, url, searchPeople, mode, members, save}) {
   const dialog = document.getElementById("sharing-template").content.firstElementChild.cloneNode(true);
   const find = selector => dialog.querySelector(selector);
   const form = find("form");
@@ -43,7 +34,7 @@ function openSharing({title, namespace, sandboxes, url, searchPeople, mode, memb
 
   find("h2").textContent = title;
   find("[data-icon=close]").innerHTML = icon("close");
-  find("[data-audience]").textContent = isNamespace ? "Who can access this namespace?" : "Who can open this app?";
+  find("[data-audience]").textContent = isNamespace ? "Who can access this namespace?" : "Sharing with";
   find("[data-role]").hidden = !isNamespace;
   if (isNamespace) {
     audience.querySelector('[value="link"]').remove();

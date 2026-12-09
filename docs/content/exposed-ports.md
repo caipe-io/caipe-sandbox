@@ -71,6 +71,7 @@ settings:
     domain: preview.internal.example.net
     ingress:
       className: internal
+      label: Internal network
       tlsSecret: internal-preview-tls
       alternatives:
         - className: external
@@ -79,15 +80,17 @@ settings:
           tlsSecret: public-preview-tls
 ```
 
-Choose **Expose ports and apps → Add port**. When the operator offers multiple
+Choose **Expose ports and apps → Expose new port**. When the operator offers multiple
 classes, the **Ingress class** dropdown appears next to **Application port**,
-with the deployment default selected. The port row shows the selected class.
+with the deployment default selected. The dropdown and port rows use each class’s
+optional `label`, falling back to `className`. The manifest and Kubernetes Ingress
+store the class name. The port row shows the selected class.
 MCP's `expose_port` also accepts an optional `ingress_class` from
 `list_exposed_ports.ingress_classes` when adding a port.
 
 To use another class, **remove the exposure**, then **add the same port again**
 and select the new class. The sandbox and its application keep running.
-Re-exposing starts at **Only me**, even if the previous exposure was shared.
+The editor defaults to **Only me** each time you expose a port.
 If the classes use different zones, copy the new URL before sharing. CAIPE
 reconciles the old Ingress before creating its replacement. Allow time for
 controller, DNS and TLS updates.
@@ -116,8 +119,8 @@ rules have been removed.
    python -m http.server 8080 --bind 127.0.0.1 --directory /tmp
    ```
 
-2. Choose **Actions → Expose ports and apps → Add port**. Select **3000**, choose
-   **Expose port**, and repeat for **8080**. Port 8000 stays unavailable
+2. Choose **Actions → Expose ports and apps → Expose new port**. Select **3000**, choose
+   **Save**, and repeat for **8080**. Port 8000 stays unavailable
    because the saved profile offers only 3000 and 8080.
 3. When a row shows **Ingress configured**, choose **Open app**. Port 3000
    opens at `https://s-<sandbox-uuid-without-hyphens>-p3000.preview.example.net/`.
@@ -132,7 +135,9 @@ rules have been removed.
 
 ## Share an application
 
-Every newly exposed port starts with **Only me**, including ports created through MCP. Existing ports without a saved sharing choice are private. In **Actions → Expose ports and apps**, choose **Sharing** on the port, select who can open the app, and choose **Save access**.
+The editor defaults to **Only me**. Choose an audience when exposing the port, or use **Edit** on its row to change sharing later. **Save** applies the port and its audience together. Ports created through MCP start private.
+
+With **Anyone with the link** selected, the editor shows the HTTPS URL for the chosen port and Ingress class. **Copy link** works before saving. Copying leaves the port and its permissions unchanged. After saving a new port, allow time for the Ingress, DNS and TLS to become ready.
 
 | Choice | Who can use the app |
 | --- | --- |
@@ -140,7 +145,7 @@ Every newly exposed port starts with **Only me**, including ports created throug
 | Specific people | The owner and the signed-in email addresses on this port’s list. |
 | Anyone with the link | Anyone who can reach the HTTPS hostname, including signed-out visitors and automated clients. Treat the URL as public. |
 
-Under **Specific people**, enter an email, paste a comma-separated list or search by name. With the CAIPE directory selected, two characters bring up up to ten matches. Choose a suggestion with the mouse or the arrow keys and Enter. Use **Add person** to enter another recipient or **Remove** to revoke one. **Save access** applies the list, including a valid email still in the input. **Cancel**, Escape or the header close button discards the draft. The portal also accepts manual email entry when directory search is unavailable. Operators can select an installed directory with `settings.recipientDirectory` or set it to `none` for manual entry.
+Under **Specific people**, enter an email, paste a comma-separated list or search by name. With the CAIPE directory selected, two characters bring up up to ten matches. Choose a suggestion with the mouse or the arrow keys and Enter. Use **Add person** to enter another recipient or **Remove** to revoke one. **Save** applies the list, including a valid email still in the input. **Cancel**, Escape or the header close button discards the draft. The portal also accepts manual email entry when directory search is unavailable. Operators can select an installed directory with `settings.recipientDirectory` or set it to `none` for manual entry.
 
 **Actions → Share sandbox** uses the same dialog for namespace collaborators. Its audience choices are **No collaborators** and **Specific people**. Each collaborator receives a namespace role. [Namespace sharing and roles](security.md#access-sharing-and-the-trusted-control-plane).
 
@@ -235,7 +240,7 @@ CAIPE saves this intent in `sandboxes.manifest` alongside the provider workload.
 Only the workload is sent to the provider. Profile sync, resize, and stop/start
 preserve port intent. Each `object_attachments` row records the revision, ownership
 marker, native Ingress UID and cleanup schedule. Removing a port revokes access
-before the controller removes the owned Ingress. Re-exposing starts at **Only me**.
+before the controller removes the owned Ingress. The next exposure defaults to **Only me**.
 
 The schema upgrade to `0011_manifest_integrations` clears previous port exposures
 and per-sandbox MCP opt-ins. Existing sandboxes and workspaces are preserved.

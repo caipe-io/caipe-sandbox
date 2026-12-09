@@ -31,6 +31,7 @@ class IngressSettings(BaseModel):
     className: str = Field(default="", max_length=253, pattern=rf"^$|{DNS_NAME}")
     tlsSecret: str = Field(default="", max_length=253, pattern=rf"^$|{DNS_NAME}")
 
+    label: str = Field(default="", max_length=80)
     alternatives: list[IngressChoice] = Field(default_factory=list, max_length=32)
 
 
@@ -64,6 +65,7 @@ class Platform(BaseModel):
             return {}
         default = IngressChoice(
             className=self.ingress.className,
+            label=self.ingress.label,
             domain=self.domain,
             tlsSecret=self.ingress.tlsSecret,
         )

@@ -24,8 +24,6 @@
 .ports-empty { display: grid; place-items: center; gap: 6px; padding: 28px 14px; border: 1px dashed var(--line); border-radius: 9px; background: var(--inset); text-align: center; }
 .ports-empty > .icon { width: 25px; height: 25px; color: var(--accent); margin-bottom: 3px; }
 .ports-empty span, .ports-feedback { color: var(--muted); font-size: 13px; }
-.ports-form { display: flex; align-items: end; gap: 16px; border: 1px solid var(--line); border-radius: 9px; background: var(--inset); padding: 14px; }
-.ports-form label { flex: 1; margin: 0; }
 .ports-feedback { margin: 0; }
 .ports-feedback:empty { display: none; }
 @media (max-width: 640px) {
@@ -33,8 +31,6 @@
   .ports-list .ports-actions { flex-wrap: wrap; }
   .port-destination { grid-column: 1 / -1; grid-row: 2; }
   .ports-privacy { flex-basis: 100%; }
-  .ports-form { flex-wrap: wrap; }
-  .ports-form label { min-width: 100%; }
 }
 .machine-feature-badge.preview-port-badge { color: #155480; background: #e6f2fc; border-color: #9dc5e4; font-family: var(--mono); }
 .preview-port-badge .icon { width: 12px; height: 12px; }
@@ -46,3 +42,13 @@
 }
 
 .port-class { color: var(--muted); font-size: 13px; }
+.ports-confirm { grid-column: 1 / -1; flex-wrap: wrap; }
+.port-editor-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.port-editor-fields input[readonly] { background: var(--inset); color: var(--muted); }
+.port-editor-url { display: flex; align-items: end; gap: 8px; }
+.port-editor-url label { min-width: 0; flex: 1; }
+.port-editor-url textarea { width: 100%; resize: none; font: 12px/1.4 var(--mono); overflow-wrap: anywhere; }
+.port-editor-locked { position: relative; display: block; }
+.port-editor-locked input { width: 100%; padding-inline-end: 32px; }
+.port-editor-locked .icon { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.port-copy-message:empty { display: none; }

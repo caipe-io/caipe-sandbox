@@ -453,6 +453,7 @@
               "type": "object", "additionalProperties": false,
               "properties": {
                 "className": {"type": "string"}, "tlsSecret": {"type": "string"},
+                "label": {"type": "string", "maxLength": 80},
                 "alternatives": {
                   "type": "array", "maxItems": 32,
                   "items": {

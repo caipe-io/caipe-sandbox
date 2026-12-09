@@ -151,6 +151,23 @@ def test_unrestricted_ports_are_private_and_can_be_reopened(setup):
     )
 
 
+@pytest.mark.parametrize("setup", ["classes"], indirect=True)
+def test_create_with_sharing_uses_previewed_url_and_saves_once(setup):
+    browser, store, _, _, sandbox = setup
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
+    panel = browser.get(path, headers=headers()).json()
+    route = next(c for c in panel["ingress_classes"] if c["name"] == "external")
+    assert edit(browser, path, 8080, sharing={"mode": "people"}).status_code == 422
+    assert browser.get(path, headers=headers()).json()["exposures"] == []
+    before = store.metadata.get_sandbox(sandbox.record.id).revision
+    assert edit(browser, path, 8080, ingress_class="external", sharing={"mode": "link"}).is_success
+    entry, = browser.get(path, headers=headers()).json()["exposures"]
+    assert entry["url"] == route["url_template"].format(port=8080)
+    assert entry["sharing"] == {"mode": "link", "people": []}
+    assert store.metadata.get_sandbox(sandbox.record.id).revision == before + 1
+    assert edit(browser, path, 8080, action="remove", sharing={"mode": "link"}).status_code == 422
+
+
 def test_owner_exposes_opens_and_removes(setup, monkeypatch):
     browser, _store, _api, pod, sandbox = setup
     path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
@@ -872,6 +889,11 @@ def test_withdrawn_class_blocks_public_access_and_allows_owner_recovery(
 def test_ingress_class_policy_validates_operators_choices():
     platform = Platform.model_validate(MULTI_CLASS)
     assert platform.selected({"desired": {}}).className == "internal"
+    labeled = Platform.model_validate({
+        **MULTI_CLASS, "ingress": {**MULTI_CLASS["ingress"], "label": "Internal network"}
+    })
+    assert labeled.routes["internal"].label == "Internal network"
+    assert labeled.selected({"desired": {}}).className == "internal"
     with pytest.raises(ValueError, match="separate"):
         platform.validate_origin("https://portal.apps.example.net")
     with pytest.raises(ValidationError, match="unique"):
