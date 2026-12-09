@@ -279,7 +279,7 @@ class WorkspaceVolumes:
             _request_timeout=15,
         )
 
-    def require_unmounted(self, resource):
+    def workspace_pods(self, resource):
         namespace = (
             resource["metadata"].get("workspace") or resource["metadata"]["namespace"]
         )
@@ -290,6 +290,33 @@ class WorkspaceVolumes:
                 == claim_name(resource)
                 for volume in pod.get("spec", {}).get("volumes", [])
             ):
-                raise HTTPException(
-                    409, "Workspace disk is still mounted; wait for runtime cleanup"
-                )
+                yield pod
+
+    def require_unmounted(self, resource):
+        if next(self.workspace_pods(resource), None) is not None:
+            raise HTTPException(
+                409, "Workspace disk is still mounted; wait for runtime cleanup"
+            )
+
+
+def verify_inactive_consumers(resource, pods):
+    # OpenShell can retain the replacement's finished Pod after its command exits.
+    meta = resource["metadata"]
+    expected_name = resource.get("status", {}).get("podName") or meta["name"]
+    for pod in pods:
+        owners = pod["metadata"].get("ownerReferences") or []
+        if not (
+            pod["metadata"]["name"] == expected_name
+            and pod.get("status", {}).get("phase") in {"Succeeded", "Failed"}
+            and any(
+                owner.get("controller") is True
+                and owner.get("uid") == meta["uid"]
+                and owner.get("kind") == resource["kind"]
+                and owner.get("apiVersion") == resource["apiVersion"]
+                for owner in owners
+            )
+        ):
+            raise HTTPException(
+                409,
+                f"Pod {pod['metadata']['name']} still references the workspace. Verify it has stopped and retry the resize.",
+            )

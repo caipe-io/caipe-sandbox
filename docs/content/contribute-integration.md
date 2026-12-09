@@ -14,6 +14,7 @@ select which profiles to offer.
 | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
 | A provider that provisions and runs the sandbox                             | Implement the provider adapter and register it in Python. Own its typed profile block.                                   | Agent Sandbox and OpenShell                                                      |
 | A create panel, a post-create action or a section in **Network & security** | Register a Python panel controller and its JavaScript UI with the same panel ID.                                         | OpenShell creation settings and policy editing, Kubernetes namespace policy      |
+| A sandbox state during a pending operation | Implement the optional Python provider hook `operation_status(record)`. | OpenShell workspace replacement reports **Resizing**. |
 | An inventory badge                                                          | Return an `IntegrationStatus` from provider status or register an independent status source.                             | OpenShell admission status, Kata runtime configuration, Omnigent startup service |
 | A tool, login helper or service inside an existing sandbox                  | Use the workload image, native startup command, `helpers` or the guest's service configuration.                          | Omnigent host startup and profile helpers                                        |
 | An optional setting shared by multiple providers                            | Register a typed model in `PROFILE_OPTIONS` and add its Helm schema. Consumers read the setting from the parsed profile. | Legacy `integrations.exposedPorts` profiles use this hook. New profiles declare port policy in `admin.exposedPorts`.        |
@@ -122,6 +123,16 @@ admission badge reflects the gateway's reported policy state.
    configuration sync. OpenShell checks drift and operates its policy through
    the policy panel. The maintenance loop dispatches to providers that
    implement reconciliation.
+
+For a long-running operation, the registered provider module can implement
+`operation_status(record: SandboxRecord) -> OperationStatus | None`.
+Read the saved operation and return an `OperationStatus` from
+`portal.integrations.status`. For example, OpenShell returns
+`OperationStatus("Resizing", "Resize requested")` for its workspace replacement.
+This hook runs during inventory reads, including while a native allocation is
+being replaced. Keep it free of network calls and side effects. Returning
+`None` uses normal observation. A saved operation error takes precedence over
+the progress message. The API and sandbox card already support this state.
 
 The [profile field reference](profile-fields.mdx) documents the two current
 provider blocks. Each profile selects one provider. The catalog accepts a

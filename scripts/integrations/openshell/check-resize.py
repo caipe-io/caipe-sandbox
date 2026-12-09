@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import grpc
 import yaml
+from fastapi import HTTPException
 from google.protobuf.json_format import ParseDict
 from kubernetes import client, config
 from kubernetes.utils.quantity import parse_quantity
@@ -22,8 +23,12 @@ from openshell._proto import (
 from openshell._proto import (
     openshell_pb2_grpc as rpc,
 )
-from portal.integrations.openshell.volumes import workspace_driver_config
-from portal.integrations.openshell.workspace_handoff import WorkspaceHandoff
+from portal.integrations.openshell.service import main_process_result
+from portal.integrations.openshell.volumes import (
+    verify_inactive_consumers,
+    workspace_driver_config,
+)
+from portal.integrations.openshell.workspace_handoff import HANDOFF, WorkspaceHandoff
 
 CONTEXT = "kind-caipe-resize-proof"
 NAMESPACE = "resize-proof"
@@ -126,7 +131,7 @@ def proof(stub, core, custom):
             },
         )
 
-    def start(cpu, memory, handoff=None):
+    def start(cpu, memory, handoff=None, *, command=None):
         resources = {
             "requests": {"cpu": cpu, "memory": memory},
             "limits": {"cpu": cpu, "memory": memory},
@@ -142,12 +147,19 @@ def proof(stub, core, custom):
                     "version": 1,
                     "landlock": {"compatibility": "hard_requirement"},
                     "filesystem": {
-                        "read_only": ["/bin", "/usr", "/lib", "/lib64", "/etc", "/proc"],
+                        "read_only": [
+                            "/bin",
+                            "/usr",
+                            "/lib",
+                            "/lib64",
+                            "/etc",
+                            "/proc",
+                        ],
                         "read_write": [HOME, "/tmp", "/dev/null"],
                     },
                 },
                 "environment": {"HOME": HOME},
-                "command": ["sleep", "infinity"],
+                "command": command or ["sleep", "infinity"],
             },
             pb.SandboxSpec(),
         )
@@ -198,9 +210,9 @@ def proof(stub, core, custom):
             "name": sandbox_ref.name,
             "uid": sandbox_ref.uid,
         }
-        if handoff:
+        if handoff and command is None:
             handoff.transfer(core, custom, replacement_uid=owner["uid"])
-        else:
+        elif handoff is None:
             bind_initial(owner)
         print(
             f"Verified new native allocation at {cpu} CPU, {memory} memory", flush=True
@@ -279,6 +291,74 @@ def proof(stub, core, custom):
         assert source["name"] == handoff.sandbox_name
         assert json.loads(exec_python(stub, name, probe, marker)) == expected
         print("Verified HOME checksum, file mode and ownership", flush=True)
+
+    # This generation exits on a marker; an explicit later Start runs it again.
+    handoff = stop_and_retain(source)
+    trigger = HOME + "/finish-command"
+    command = [
+        "python3",
+        "-c",
+        "import os,sys,time; p=sys.argv[1]\nwhile not os.path.exists(p): time.sleep(0.1)\nos.unlink(p)",
+        trigger,
+    ]
+    owner = start("500m", "384Mi", handoff, command=command)
+    query = pb.GetSandboxRequest(workspace_scope=SELECTOR, name=name)
+    exec_python(
+        stub, name, "import pathlib,sys; pathlib.Path(sys.argv[1]).touch()", trigger
+    )
+    until(
+        "completed main process",
+        lambda: main_process_result(stub.GetSandbox(query, timeout=10).sandbox.status),
+    )
+    stopped = stub.StopSandbox(
+        pb.StopSandboxRequest(workspace_scope=SELECTOR, name=name), timeout=90
+    )
+    assert stopped.sandbox.status.phase == pb.SANDBOX_PHASE_COMPLETED
+    cr = custom.get_namespaced_custom_object(
+        "agents.x-k8s.io", "v1beta1", NAMESPACE, "sandboxes", owner["name"]
+    )
+    assert cr["metadata"]["uid"] == owner["uid"]
+
+    def restart():
+        stub.StartSandbox(
+            pb.StartSandboxRequest(workspace_scope=SELECTOR, name=name), timeout=90
+        )
+        until(
+            "explicit restart",
+            lambda: stub.GetSandbox(query, timeout=10).sandbox.status.phase
+            == pb.SANDBOX_PHASE_READY,
+        )
+
+    pods = pods_using_claim()
+    with client.ApiClient() as api:
+        consumers = [api.sanitize_for_serialization(p) for p in pods]
+    try:
+        verify_inactive_consumers(cr, consumers)
+    except HTTPException as error:
+        # The gateway may retain a running Pod after the main process exits.
+        assert error.status_code == 409 and len(pods) == 1
+        pod = pods[0]
+        assert pod.status.phase == "Running" and pod.metadata.name in error.detail
+        assert any(ref.uid == owner["uid"] for ref in pod.metadata.owner_references)
+        pvc = core.read_namespaced_persistent_volume_claim(claim, NAMESPACE)
+        assert pvc.metadata.uid == pvc_uid and not pvc.metadata.owner_references
+        assert pvc.metadata.annotations[HANDOFF] == handoff.marker
+        print("Verified blocked handoff and original retained workspace", flush=True)
+        restart()
+        assert json.loads(exec_python(stub, name, probe, marker)) == expected
+        stub.StopSandbox(
+            pb.StopSandboxRequest(workspace_scope=SELECTOR, name=name), timeout=90
+        )
+        until(
+            "operator stop",
+            lambda: stub.GetSandbox(query, timeout=10).sandbox.status.phase
+            == pb.SANDBOX_PHASE_STOPPED,
+        )
+        until("operator stop to release workspace", lambda: not pods_using_claim())
+    handoff.transfer(core, custom, replacement_uid=owner["uid"])
+    restart()
+    assert json.loads(exec_python(stub, name, probe, marker)) == expected
+    print("Verified recovery, explicit Start and original HOME data", flush=True)
 
 
 if __name__ == "__main__":

@@ -761,6 +761,21 @@ class SQLMetadataStore:
             )
         return current, revision
 
+    def resume_replacement(self, sandbox_id, *, expected_revision, lease, operation_id):
+        with self._transaction(write=True) as connection:
+            current, revision = self._replacement(
+                connection, sandbox_id, expected_revision, lease, operation_id
+            )
+            parameters = dict(current.operation.parameters)
+            parameters.pop("_error", None)
+            operation = current.operation.model_copy(
+                update={"state": "pending", "parameters": parameters}
+            )
+            self._revise(
+                connection, sandbox_id, revision, operation=operation.model_dump(mode="json")
+            )
+            return self._record(connection, sandbox_id)
+
     def finish_replacement(
         self,
         sandbox_id,

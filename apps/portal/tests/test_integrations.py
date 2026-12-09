@@ -17,6 +17,7 @@ from portal.controls import SandboxUpdate
 from portal.integrations.agent_sandbox import execution as native_execution
 from portal.integrations.kubernetes.inventory import PREFIX, manifest
 from portal.integrations.agent_sandbox.service import Integration as NativeIntegration
+from portal.integrations.status import OperationStatus
 from portal.namespaces import namespace_name
 from portal.storage.schema import sandboxes
 
@@ -222,6 +223,32 @@ def test_new_backend_routes_shared_status_lifecycle_and_execution(another_runtim
     assert execution.connect(target, ["sh"]) == ("native-stream", ["sh"])
     store.integrations.close()
     assert backend.calls[-1] == ("close",)
+
+
+def test_registered_provider_reports_progress_from_saved_operation(another_runtime):
+    store, kube = store_for()
+    vm = store.create(OWNER)
+    bind_test_runtime(store, kube, vm.reference)
+    vm = store.get(vm.name, OWNER)
+    record = store._begin(vm, "configure", vm.record.manifest, vm.requested_mode, OWNER)
+    another_runtime.operation_status = lambda saved: (
+        OperationStatus("Resizing", "Applying new limits")
+        if saved.operation.kind == "configure" else None
+    )
+
+    def inventory():
+        return store.status_view(store.get(vm.name, OWNER))
+
+    row = inventory()
+    assert (row["state"], row["message"]) == ("Resizing", "Applying new limits")
+    store.metadata.operation_needs_attention(
+        record.id, expected_revision=record.revision, error="Quota exceeded"
+    )
+    row = inventory()
+    assert row["message"] == "Quota exceeded"
+    assert row["operation"]["state"] == "needs_attention"
+    another_runtime.operation_status = lambda saved: None
+    assert inventory()["state"] == "Suspended"
 
 
 def test_selected_backend_owns_native_mutations(another_runtime):
