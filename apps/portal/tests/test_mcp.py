@@ -156,7 +156,8 @@ def fixture_app(*, browser_mode=None, settings_overrides=None, **changes):
     def execution(sandbox, **kwargs):
         def connector(command, **options):
             stream = LocalExecution(command, **options)
-            created.append(stream)
+            if command[-2]=="start":
+                created.append(stream)
             return stream
 
         return ExecutionTarget(("test", identity), sandbox.scope, sandbox.uid, connector)

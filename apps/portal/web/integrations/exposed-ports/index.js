@@ -36,6 +36,7 @@ export async function openPanel(dialog, request, row, host=null) {
   let state;
   let working = false;
   let pendingRead = 0;
+  let pendingRemoval;
   let timer;
 
   root.innerHTML = `<section class="ports-panel">
@@ -105,21 +106,29 @@ export async function openPanel(dialog, request, row, host=null) {
     remove.title = `Remove port ${exposure.port}`;
     remove.setAttribute("aria-label", remove.title);
     remove.onclick = () => {
-      if (item.querySelector(".ports-confirm")) return;
+      pendingRemoval = exposure;
+      display();
+      list.querySelector("[data-cancel-remove]").focus();
+    };
+    if (pendingRemoval?.port === exposure.port) {
       const confirm = document.createElement("div");
       confirm.className = "ports-confirm ports-actions";
-      confirm.innerHTML = '<span></span><button type="button" class="secondary button-compact">Cancel</button><button type="button" class="secondary button-compact danger">Remove</button>';
+      confirm.innerHTML = '<span></span><button type="button" class="secondary button-compact" data-cancel-remove>Cancel</button><button type="button" class="secondary button-compact danger" data-confirm-remove>Remove</button>';
       confirm.firstChild.textContent = `Remove exposure for port ${exposure.port}?`;
       const [cancel, accept] = confirm.querySelectorAll("button");
-      cancel.onclick = () => { confirm.remove(); remove.focus(); };
-      accept.onclick = () => removePort(exposure);
+      cancel.onclick = () => { pendingRemoval = null; confirm.remove(); remove.focus(); };
+      accept.onclick = () => { pendingRemoval = null; removePort(exposure); };
       item.append(confirm);
-      cancel.focus();
-    };
+    }
     return item;
   }
 
   function display() {
+    const focused = document.activeElement;
+    const restoreFocus = focused?.closest(".ports-confirm") && list.contains(focused);
+    if (pendingRemoval && (!state.can_edit || !state.editable || !state.exposures.some(
+      item => item.port === pendingRemoval.port && item.revision === pendingRemoval.revision
+    ))) pendingRemoval = null;
     add.hidden = !state.can_edit;
     add.disabled = !state.editable || (!state.any_port && !state.available.length) || row.state !== "Running" || working;
     if (state.exposures.length) {
@@ -127,6 +136,10 @@ export async function openPanel(dialog, request, row, host=null) {
       items.className = "ports-list";
       items.append(...state.exposures.map(rowFor));
       list.replaceChildren(items);
+      if (pendingRemoval && restoreFocus) {
+        const selector = focused.hasAttribute("data-confirm-remove") ? "[data-confirm-remove]" : "[data-cancel-remove]";
+        list.querySelector(selector).focus();
+      }
     } else {
       list.innerHTML = `<div class="ports-empty">${icon("network")}<strong>No ports exposed</strong>
         <span>Add a port to open a running HTTP app over HTTPS.</span></div>`;

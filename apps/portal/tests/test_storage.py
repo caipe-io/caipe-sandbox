@@ -1266,3 +1266,31 @@ def test_port_attachment_revisions_and_cleanup_are_independent(store):
         store.get_sandbox(record.id).revision,
     )
     assert len(store.exposed_port_ids([3000, 8080])) == 2
+
+
+def test_execution_receipts_survive_store_restart_and_finish_once(store, database):
+    record = create(store)
+    peer = SQLMetadataStore(database)
+    try:
+        fields = dict(
+            id=str(uuid4()),
+            sandbox_id=str(record.id),
+            actor=record.owner,
+            subject="test-sub",
+            client_id="test-client",
+            title="Test",
+            native_uid="sandbox-uid",
+            target=["test", "pod-uid"],
+            origin="replica-a",
+        )
+        row = store.executions.reserve(fields, 1, 30)
+        assert row["state"] == "starting"
+        assert peer.executions.reserve({**fields, "id": str(uuid4())}, 1, 30) is None
+        peer.executions.cancel(row["id"])
+        assert store.executions.get(row["id"])["cancel_requested"]
+        assert peer.executions.observe(row["id"], "completed", 23, 30)
+        assert not store.executions.observe(row["id"], "running", None, 30)
+        assert store.executions.get(row["id"])["exit_code"] == 23
+        assert store.executions.reserve({**fields, "id": str(uuid4())}, 1, 30)
+    finally:
+        peer.close()

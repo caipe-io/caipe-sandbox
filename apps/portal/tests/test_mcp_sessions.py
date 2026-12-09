@@ -2,13 +2,14 @@
 
 import asyncio
 import json
-import time
 from uuid import UUID, uuid4
 
 import httpx
 from fastapi.testclient import TestClient
 
-from portal.mcp.sessions import Session
+from pathlib import Path
+from tempfile import gettempdir
+import os
 from portal.storage import MCPConfiguration
 from test_mcp import access, call_client, fixture_app
 from test_portal import OTHER, OWNER, SETTINGS
@@ -178,15 +179,20 @@ def test_capacity_rejection_no_replay_and_opt_out_ends_active_attachment():
                 store.configure_mcp(
                     identity, OWNER, MCPConfiguration(enabled=False), record.revision
                 )
-                session = next(iter(app.state.mcp.sessions.sessions.values()))
-                for _ in range(100):
-                    if (
-                        session.state == "unknown"
-                        and created[0].process.poll() is not None
-                    ):
+                sessions = app.state.mcp.sessions
+                key = sessions.decode(first.structured_content["session_id"])[
+                    "execution"
+                ]
+                for _ in range(150):
+                    record = sessions.records.get(key)
+                    if record["state"] == "completed":
                         break
                     await asyncio.sleep(0.05)
-                assert len(created) == 1 and created[0].process.poll() is not None
+                assert (
+                    len(created) == 1
+                    and record["exit_code"] == 143
+                    and record["cancel_requested"]
+                )
                 response = await client.call_tool(
                     "read_execution",
                     {
@@ -208,16 +214,10 @@ def test_peer_authentication_wrong_caller_and_restart_never_replay():
     app, store, _, identity, _ = fixture_app()
     with TestClient(app) as browser:
         sessions = app.state.mcp.sessions
-        key = str(uuid4())
-        handle = sessions.signer.dumps(
-            {"instance": sessions.instance, "address": "127.0.0.1", "key": key}
+        row = browser.portal.call(
+            sessions.start, OWNER, OWNER, identity, "printf retained", None, None, 5
         )
-        session = Session(
-            OWNER, OWNER, identity, "native", "test", handle, time.monotonic() + 10
-        )
-        session.state, session.exit_code = "completed", 0
-        sessions.sessions[key] = session
-        sessions._append(session, "stdout", "retained")
+        handle = sessions.handle(row)
         url = SETTINGS.base_path + "/api/mcp-session/read"
         body = {"sandbox_id": identity, "session_id": handle}
         assert browser.post(url, json=body).status_code == 401
@@ -236,31 +236,57 @@ def test_peer_authentication_wrong_caller_and_restart_never_replay():
             url, json=body, headers={"Authorization": "Bearer " + access(OTHER)}
         )
         assert forbidden.json()["code"] == "SESSION_UNAVAILABLE"
-        del sessions.sessions[key]
+        legacy_handle = sessions.signer.dumps(
+            {"instance": sessions.instance, "address": "", "key": str(uuid4())}
+        )
         lost = browser.post(
-            url, json=body, headers={"Authorization": "Bearer " + access()}
+            url,
+            json={**body, "session_id": legacy_handle},
+            headers={"Authorization": "Bearer " + access()},
         )
-        assert (
-            lost.json()["code"] == "SESSION_LOST"
-            and lost.json()["sandbox_id"] == identity
-        )
+        assert lost.json()["code"] == "SESSION_LOST"
 
 
-def test_unicode_output_truncation_always_advances_the_cursor():
-    app, _, _, identity, _ = fixture_app(output_bytes=4096)
-    with TestClient(app):
-        sessions = app.state.mcp.sessions
-        session = Session(
-            OWNER, OWNER, identity, "native", "test", "session", time.monotonic() + 10
-        )
-        sessions._append(session, "stdout", "🙂" * 15000)
-        data = sessions.snapshot(session)
-        assert data["truncated"] and data["stdout"]
-        assert len(data["stdout"].encode()) <= 4096
-        assert data["next_cursor"] > 0 and not data["has_more"]
-        session.chunks.clear()
-        empty = sessions.snapshot(session)
-        assert empty["next_cursor"] == data["next_cursor"] and not empty["has_more"]
+def test_output_loss_and_state_loss(tmp_path):
+    async def scenario():
+        app, store, _, identity, _ = fixture_app(output_bytes=4096)
+        async with app.router.lifespan_context(app):
+            sessions = app.state.mcp.sessions
+            row = await sessions.start(
+                OWNER,
+                OWNER,
+                identity,
+                "python3 -c 'print(chr(128578)*15000)'; exit 23",
+                None,
+                None,
+                10,
+            )
+            handle = sessions.handle(row)
+            result = await sessions.follow(row, handle, "read", wait=3, foreground=True)
+            assert (
+                result["truncated"]
+                and len(result["stdout"].encode()) <= 4096
+                and result["exit_code"] == 23
+            )
+            root = Path(gettempdir()) / f"caipe-mcp-{os.getuid()}" / row["id"]
+            (root / "output").unlink()
+            lost = await sessions.follow(row, handle, "read")
+            assert not lost["output_available"] and lost["exit_code"] == 23
+            (root / "identity").unlink()
+            assert (await sessions.follow(row, handle, "read"))["exit_code"] == 23
+            running = await sessions.start(
+                OWNER, OWNER, identity, "sleep 1", None, None, 5
+            )
+            root = root.parent / running["id"]
+            (root / "identity").unlink()
+            unknown = await sessions.follow(running, sessions.handle(running), "cancel")
+            assert (
+                unknown["state"] == "unknown"
+                and unknown["exit_code"] is None
+                and not (root / "cancel").exists()
+            )
+
+    asyncio.run(scenario())
 
 
 def test_replica_forwarding_only_uses_signed_peer_and_never_replays_launch(monkeypatch):
@@ -322,5 +348,63 @@ def test_replica_forwarding_only_uses_signed_peer_and_never_replays_launch(monke
                 assert len(captured) == 1
 
             await call_client(app, access(), workflow)
+
+    asyncio.run(scenario())
+
+
+def test_replacement_worker_discovers_revoked_execution_without_client_reads(tmp_path):
+    from portal.mcp.sessions import Sessions
+
+    async def scenario():
+        app, store, _, identity, launches = fixture_app()
+
+        def role(value):
+            record = store.metadata.get_sandbox(UUID(identity))
+            store.metadata.set_scope_grants(
+                record.id, {OTHER: value}, expected_revision=record.revision
+            )
+
+        async with app.router.lifespan_context(app):
+            original = app.state.mcp.sessions
+            role("shell")
+            row = await original.start(OTHER, OTHER, identity, "sleep 40", None, "", 45)
+            await original.close()
+            role("view")
+            # A brief re-grant cannot undo a revocation already committed to metadata.
+            assert store.metadata.executions.get(row["id"])["cancel_requested"]
+            role("shell")
+            replacement = Sessions(
+                app.state.mcp.settings, original.policy, store, original.drain
+            )
+            try:
+                for _ in range(150):
+                    record = store.metadata.executions.get(row["id"])
+                    if record["state"] == "completed":
+                        break
+                    await asyncio.sleep(0.1)
+                assert record["exit_code"] == 143 and len(launches) == 1
+            finally:
+                await replacement.close()
+
+    asyncio.run(scenario())
+
+
+def test_unlinked_output_during_execution_preserves_exit(tmp_path):
+    async def scenario():
+        app, _, _, identity, _ = fixture_app()
+        async with app.router.lifespan_context(app):
+            sessions = app.state.mcp.sessions
+            cmd = (
+                "while [ ! -e finish ]; do sleep 0.1; done; printf late-output; exit 23"
+            )
+            row = await sessions.start(
+                OWNER, OWNER, identity, cmd, str(tmp_path), "", 10
+            )
+            handle = sessions.handle(row)
+            spool = Path(gettempdir()) / f"caipe-mcp-{os.getuid()}" / row["id"]
+            (spool / "output").unlink()
+            (tmp_path / "finish").touch()
+            result = await sessions.follow(row, handle, "read", wait=4, foreground=True)
+            assert result["exit_code"] == 23 and not result["output_available"]
 
     asyncio.run(scenario())

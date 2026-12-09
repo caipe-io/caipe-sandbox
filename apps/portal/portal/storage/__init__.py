@@ -9,6 +9,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 if TYPE_CHECKING:
+    from .executions import ExecutionRecords
     from .database import DatabaseSettings
 
 
@@ -130,6 +131,8 @@ class PortalControls(BaseModel):
 
 class MetadataStore(Protocol):
     """Shared guarantees; authorization and provider calls belong to the caller."""
+
+    executions: "ExecutionRecords"
 
     def reserve_create(
         self,

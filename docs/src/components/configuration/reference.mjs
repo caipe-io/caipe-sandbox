@@ -115,7 +115,7 @@ export const groups = [
     ["helm", "portal", "database", "guest"],
     "OAuth resource-specific tokens and existing sandbox shell permissions protect tool calls. Runtime policies continue to enforce commands inside the sandbox.",
     "Operators enable the server and configure issuer, scopes and limits. Owners/admins separately opt individual sandboxes in through Actions.",
-    "Server settings apply after rollout. Opt-in is durable metadata; execution sessions and output are bounded in memory and do not survive loss of their owning portal process.",
+    "Server settings apply after rollout. Any updated replica can discover active executions in shared metadata. Bounded output stays in the original sandbox workload.",
   ),
   group(
     "platform-catalog",
@@ -385,7 +385,7 @@ const notes = {
   "mcp.output_bytes":
     "Bounded retained stdout/stderr bytes per live session. Reads report truncation explicitly.",
   "mcp.retention_seconds":
-    "Completed output retention in seconds, subject to the replica's bounded session count.",
+    "Completed execution and output retention in seconds.",
   "mcp.docs_url":
     "Optional HTTPS onboarding link shown in the MCP confirmation dialog.",
   id: "Stable catalog identifier, distinct from a sandbox ID or Kubernetes UID. IDs must be unique in the catalog.",
@@ -715,7 +715,7 @@ const envValues = {
   POD_UID:
     "Kubernetes downward API injects this Pod's UID for log/trace resource identity. It is not a sandbox or Linux UID.",
   POD_IP:
-    "Kubernetes downward API injects the portal Pod IP for authenticated MCP session forwarding between replicas.",
+    "Kubernetes downward API injects the portal Pod IP for forwarding legacy MCP session handles during a rolling upgrade.",
   EXPOSED_PORTS: "settings.exposedPorts",
   MCP_POLICY:
     "mcp: authenticated MCP resource, trusted issuer, identity mapping and bounded live-session limits.",

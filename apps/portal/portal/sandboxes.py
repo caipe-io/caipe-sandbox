@@ -1447,6 +1447,12 @@ class Store:
             )
         return self.integrations.execution(sandbox)
 
+    def mcp_control_target(self, sandbox_id):
+        """Resolve the workload for controller-only status, cancellation and retention."""
+        sandbox = self._observe(self._record(str(uuid.UUID(sandbox_id))))
+        self._native(sandbox)
+        return self.integrations.execution(sandbox)
+
     def mcp_sandbox(self, sandbox_id, actor, *, shell=False):
         record = self._record(str(uuid.UUID(str(sandbox_id))))
         sandbox = self.shared_get(str(record.id), actor, record.owner, shell=shell)
