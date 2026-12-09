@@ -194,6 +194,8 @@ def test_standard_client_foreground_background_output_and_cancel(caplog):
                     "get_sandbox",
                     "run_command",
                     "read_execution",
+                    "inspect_workspace", "read_workspace_file", "save_workspace_file",
+                    "preview_service_changes", "apply_service_changes",
                     "cancel_execution",
                 }
                 listing = await client.call_tool("list_sandboxes", {})
@@ -593,3 +595,60 @@ def test_owner_manages_allowed_ports_through_mcp(monkeypatch):
             ]["enabled"]
 
     asyncio.run(scenario())
+
+
+def test_workspace_tools_recheck_access_and_forward_reviewed_revisions(caplog):
+    from unittest.mock import Mock
+    from fastapi import HTTPException
+
+    caplog.set_level(logging.INFO)
+    app, store, kube, identity, _ = fixture_app()
+    target = {"sandbox_id": identity}
+    file = {"kind": "startup", "name": "10-example.sh"}
+    revision = "a" * 64
+    marker = "workspace-private-example"
+    bodies = []
+
+    def workspace_run(target, body):
+        bodies.append(body)
+        if body.get("revision") == "b" * 64:
+            raise HTTPException(409, "File changed; reload it before saving")
+        return {"revision": revision, "checked": body["action"]}
+
+    async def workflow(client):
+        await client.initialize()
+        for tool, args, expected in (
+            ("inspect_workspace", {}, "inspect"),
+            ("read_workspace_file", file, "read"),
+            ("save_workspace_file", {**file, "content": marker, "revision":revision}, "save"),
+            ("preview_service_changes", {}, "preview"),
+            ("apply_service_changes", {"preview_revision":revision}, "apply"),
+        ):
+            response = await client.call_tool(tool, {**target, **args})
+            assert not response.is_error, response.structured_content
+            assert bodies[-1] == {"action": expected, **args}
+        stale = await client.call_tool("save_workspace_file", {**target, **file, "content":marker,
+                                                              "revision":"b" * 64})
+        assert stale.structured_content["code"] == "WORKSPACE_CONFLICT"
+        missing = await client.call_tool("apply_service_changes", target)
+        assert missing.is_error
+        before = len(bodies)
+        record = store.metadata.get_sandbox(UUID(identity))
+        store.configure_mcp(identity, OWNER, MCPConfiguration(enabled=False), record.revision)
+        assert (await client.call_tool("inspect_workspace", target)).is_error
+        assert len(bodies) == before
+
+    async def denied(client):
+        await client.initialize()
+        assert (await client.call_tool("inspect_workspace", target)).is_error
+        assert not bodies
+
+    async def scenario():
+        async with app.router.lifespan_context(app):
+            app.state.workspace.run = Mock(side_effect=workspace_run)
+            record = store.metadata.get_sandbox(UUID(identity))
+            store.metadata.set_scope_grants(record.id, {OTHER:"view"}, expected_revision=record.revision)
+            await call_client(app, access(OTHER), denied)
+            await call_client(app, access(), workflow)
+    asyncio.run(scenario())
+    assert marker not in caplog.text

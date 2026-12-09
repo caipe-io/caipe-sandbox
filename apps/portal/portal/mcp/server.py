@@ -17,6 +17,7 @@ from typing import Annotated
 from ..integrations.exposed_ports import mcp as port_tools
 from ..integrations.exposed_ports.profile import Platform
 from ..telemetry import bind, event
+from . import workspace
 from .auth import MCPPolicy, TokenVerifier, principal
 from .sessions import Sessions, ToolFailure
 
@@ -102,7 +103,7 @@ class MCPService:
             "portal_url": self.policy.portal_url or None,
             "message": message,
         }
-        instructions = [INSTRUCTIONS]
+        instructions = [INSTRUCTIONS, workspace.INSTRUCTIONS]
         if self.port_policy.enabled:
             instructions.append(port_tools.INSTRUCTIONS)
         self.server = MCPServer(
@@ -118,6 +119,7 @@ class MCPService:
             ),
         )
         self.register_tools()
+        workspace.register(self)
         if self.port_policy.enabled:
             port_tools.register(self)
         hosts = list(
@@ -317,6 +319,13 @@ class MCPService:
                     "The access token lacks the execution scope.",
                     f"Authorize this MCP resource with {self.policy.execute_scope}.",
                 )
+            if action in workspace.ACTIONS:
+                self.drain.require_accepting()
+                data = await asyncio.to_thread(
+                    workspace.run, self.app.state, sandbox, actor.owner, action, arguments
+                )
+                event("mcp_workspace", category="audit", action=action, **identity, outcome="confirmed")
+                return self.response({**data, **identity})
             if action in {"expose_port", "remove_exposed_port"}:
                 data = await asyncio.to_thread(
                     port_tools.set_port,
@@ -374,6 +383,8 @@ class MCPService:
                 error=data.get("state") == "unknown" or data.get("is_error", False),
             )
         except ToolFailure as exc:
+            if action in workspace.ACTIONS:
+                event("mcp_workspace", category="audit", action=action, **identity, outcome="denied")
             return self.response({**exc.result, **identity}, error=True)
         except (ValueError, TypeError):
             return self.response(
@@ -387,6 +398,17 @@ class MCPService:
                 error=True,
             )
         except HTTPException as exc:
+            if action in workspace.ACTIONS:
+                event("mcp_workspace", category="audit", action=action, **identity,
+                      status_code=exc.status_code, outcome="failed")
+                return self.response({
+                    **identity,
+                    "code": {409: "WORKSPACE_CONFLICT", 501: "UNSUPPORTED_IMAGE",
+                             504: "OUTCOME_UNKNOWN"}.get(exc.status_code, "WORKSPACE_UNAVAILABLE"),
+                    "message": str(exc.detail),
+                    "next_action": "Inspect the same workspace and read the current file or preview before retrying.",
+                    "retryable": False,
+                }, error=True)
             return self.response(
                 {
                     **identity,

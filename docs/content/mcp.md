@@ -42,6 +42,19 @@ or an administrator; shared users can view connection details.
 | `read_execution`   | Read a session's stdout/stderr, status and exit code using its output cursor.                  |
 | `cancel_execution` | Request cancellation, then read the same session to confirm its exit.                          |
 
+### Startup & services
+
+On an image with `sandbox-control`, agents with shell access and the execution scope can use the same workspace editor as a signed-in developer. Use the same immutable sandbox ID throughout.
+
+1. Call `inspect_workspace` to see startup scripts and supervised services.
+2. Call `read_workspace_file` with `kind` and `name`. Save an existing file with the returned `revision`. Omit the revision to create a new file.
+3. Call `save_workspace_file` with the text of the startup `.sh` or service `.conf`. Startup scripts take effect on the next sandbox start.
+4. Call `preview_service_changes` and review the entire pending set, including edits from other collaborators. Pass its revision to `apply_service_changes` as `preview_revision`. Applying can restart the affected services.
+
+After a conflict, read the current file or preview again. After a timeout, inspect the workspace before repeating a change. Files stay in the sandbox. Expose a service separately when it needs a URL.
+
+### Exposed ports
+
 When the platform enables exposed ports, MCP also advertises these owner tools.
 
 | Tool | Use |

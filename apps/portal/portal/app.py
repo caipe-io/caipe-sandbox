@@ -56,7 +56,7 @@ from .telemetry import RequestTelemetry, Tracing, bind, event, span
 from .terminal_activity import TerminalActivity
 from .terminal import TerminalDrain, TerminalIO, attach_exec, warn_restart
 from .tools import ToolStatus
-from .workspace import Workspace, WorkspaceRequest
+from .workspace import Workspace, WorkspaceRequest, workspace_target as resolve_workspace_target
 
 STATIC = Path(__file__).parent / "static"
 AUTH_RECHECK_SECONDS = 30
@@ -1000,16 +1000,9 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
         sandbox = await asyncio.to_thread(
             app.state.store.shared_get, name, actor, owner or actor, True
         )
-        if sandbox.uid != uid:
-            raise HTTPException(409, "Sandbox changed; refresh and retry")
-        if sandbox.requested_mode == "Suspended" or sandbox.deleting:
-            raise HTTPException(
-                409, "Resume the sandbox before editing startup and services"
-            )
-        target = await asyncio.to_thread(app.state.store.execution, name, actor, owner)
-        if target.sandbox_uid != uid:
-            raise HTTPException(409, "Sandbox changed; refresh and retry")
-        return target
+        return await asyncio.to_thread(
+            resolve_workspace_target, app.state.store, sandbox, actor, uid
+        )
 
     @app.get(prefix + "/api/sandboxes/{name}/workspace")
     async def workspace_state(
