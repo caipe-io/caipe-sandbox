@@ -27,6 +27,8 @@ class Settings:
     )
     database_backend: str = ""
     operation_lease_seconds: int = 120
+    pod_uid: str = ""
+    replica_selector: str = ""
     terminal_io_workers: int = 32
     reconcile_interval_seconds: int = 30
     max_sandboxes_per_user: int = 0

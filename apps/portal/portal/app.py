@@ -53,6 +53,7 @@ from .storage import Conflict, StorageError
 from .storage import MCPConfiguration
 from .storage.database import DatabaseSettings
 from .telemetry import RequestTelemetry, Tracing, bind, event, span
+from .terminal_activity import TerminalActivity
 from .terminal import TerminalDrain, TerminalIO, attach_exec, warn_restart
 from .tools import ToolStatus
 from .workspace import Workspace, WorkspaceRequest
@@ -191,6 +192,9 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
                     duration_label(settings.drain_seconds),
                 )
 
+            activity = TerminalActivity(app.state.store, settings)
+            app.state.terminal_activity = activity
+            publisher = asyncio.create_task(activity.publish())
             tasks = [asyncio.create_task(announce_drain())]
             reconciliation_stop = threading.Event()
 
@@ -288,6 +292,8 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
+                activity.stopping.set()
+                await publisher
                 app.state.terminal_io.close()
                 await asyncio.to_thread(app.state.store.close)
                 await asyncio.to_thread(telemetry.close)
@@ -665,9 +671,13 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
         badges = await asyncio.to_thread(
             port_panel.badges, app.state.store, items, principal.owner
         )
+        terminals, counts = await asyncio.to_thread(app.state.terminal_activity.summary)
         rows = []
         for sandbox, row in zip(items, observations, strict=True):
             row["exposed_ports"] = badges.get(str(sandbox.record.id), [])
+            row["active_terminals"] = (
+                counts.get(str(sandbox.record.id), 0) if terminals["total"] is not None else None
+            )
             row["provider"] = sandbox.provider
             row["disabled_reason"] = disabled(sandbox, control_policy)
             row["disabled"] = bool(row["disabled_reason"])
@@ -703,6 +713,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
                 "default_profile": settings.default_profile,
                 "resource_policy": policy(settings).model_dump(),
                 "sandboxes": rows,
+                "terminal_activity": terminals,
             },
             headers={"Cache-Control": "no-store"},
         )
@@ -1374,8 +1385,9 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
                     attach, TERMINAL_CONNECT_SECONDS, run=app.state.terminal_io.run
                 )
                 drain.require_accepting()
-                session.active = True
                 await ws.send_bytes(b'{"type":"ready"}')
+                session.active = True
+                app.state.terminal_activity.attach(str(sandbox.record.id))
                 logger.info(
                     "terminal_ready id=%s namespace=%s sandbox=%s",
                     request_id,
@@ -1497,6 +1509,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
         finally:
             watcher.cancel()
             if session.active:
+                app.state.terminal_activity.detach(str(sandbox.record.id))
                 event(
                     "terminal_disconnected",
                     category="audit",

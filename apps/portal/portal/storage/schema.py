@@ -128,3 +128,11 @@ executions = sa.Table(
     ),
 )
 sa.Index("ix_execution_due", executions.c.due)
+
+terminal_activity = sa.Table(
+    "terminal_activity",
+    metadata,
+    sa.Column("replica", sa.String(64), primary_key=True),
+    sa.Column("observed", sa.BigInteger, nullable=False),
+    sa.Column("counts", sa.JSON, nullable=False),
+)

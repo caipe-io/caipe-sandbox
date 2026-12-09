@@ -1294,3 +1294,20 @@ def test_execution_receipts_survive_store_restart_and_finish_once(store, databas
         assert store.executions.reserve({**fields, "id": str(uuid4())}, 1, 30)
     finally:
         peer.close()
+
+
+def test_terminal_snapshots_expire_and_replace_per_replica(store):
+    from portal.storage.schema import terminal_activity
+
+    store.publish_terminal_counts("a", {"vm1": 2}, 20)
+    store.publish_terminal_counts("b", {"vm2": 1}, 20)
+    assert {uid: values for uid, _, values in store.fresh_terminal_counts(20)} == {
+        "a": {"vm1": 2}, "b": {"vm2": 1}
+    }
+    store.publish_terminal_counts("a", {}, 20)
+    with store._transaction(write=True) as conn:
+        conn.execute(terminal_activity.update().where(terminal_activity.c.replica == "b").values(observed=0))
+    assert [(uid, values) for uid, _, values in store.fresh_terminal_counts(20)] == [("a", {})]
+    store.publish_terminal_counts("a", {}, 20)
+    with store._transaction() as conn:
+        assert conn.execute(sa.select(terminal_activity.c.replica)).scalars().all() == ["a"]

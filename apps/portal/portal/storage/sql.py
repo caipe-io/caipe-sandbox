@@ -42,6 +42,7 @@ from .schema import (
     preview_launches,
     requests,
     sandboxes,
+    terminal_activity,
 )
 
 # Transaction-scoped and shared by all migrators of this database.
@@ -75,6 +76,23 @@ class SQLMetadataStore:
         )
         value = connection.execute(sa.select(clock)).scalar_one()
         return value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
+
+    def publish_terminal_counts(self, replica, counts, ttl):
+        with self._transaction(write=True) as conn:
+            now = int(self._database_time(conn).timestamp())
+            conn.execute(terminal_activity.delete().where(terminal_activity.c.observed < now - ttl))
+            # Each portal pod has one publisher, including while its sockets drain.
+            changed = conn.execute(
+                terminal_activity.update().where(terminal_activity.c.replica == replica)
+                .values(observed=now, counts=counts)
+            )
+            if not changed.rowcount:
+                conn.execute(terminal_activity.insert().values(replica=replica, observed=now, counts=counts))
+
+    def fresh_terminal_counts(self, ttl):
+        with self._transaction() as conn:
+            now = int(self._database_time(conn).timestamp())
+            return conn.execute(sa.select(terminal_activity).where(terminal_activity.c.observed >= now - ttl)).all()
 
     def acquire_lease(self, name, *, seconds):
         if not 1 <= seconds <= 3600:

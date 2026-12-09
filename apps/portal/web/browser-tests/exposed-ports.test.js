@@ -25,6 +25,14 @@ async function checkButtonSizes(dialog) {
   }
 }
 
+async function checkRoutingColumns(page) {
+  const port = await page.getByLabel("Application port", {exact:true}).boundingBox();
+  const ingress = await page.getByLabel("Ingress class", {exact:true}).boundingBox();
+  assert.ok(Math.abs(port.width - ingress.width) < 1, "Routing controls should have equal widths");
+  assert.equal(ingress.y, port.y);
+  assert.ok(Math.abs(ingress.x - (port.x + port.width) - 12) < 1, "Routing controls should be 12px apart");
+}
+
 async function checkDropdownLayout(select) {
   const {width, labelWidth, inset, positioned, containerWidth} = await select.evaluate(field => ({
     width:field.getBoundingClientRect().width, labelWidth:field.closest("label").getBoundingClientRect().width,
@@ -156,14 +164,17 @@ test("owners choose a class only when adding or re-exposing a port", async t => 
   await page.getByRole("button", {name:"Refresh port status"}).click();
   await add.click();
   await select.waitFor();
+  await checkRoutingColumns(page);
   assert.equal(await select.inputValue(), "internal");
   assert.equal(await select.locator("option:checked").textContent(), "Internal network");
   const audience = page.getByLabel("Sharing with");
   const url = page.getByLabel("App URL");
+  const warning = page.locator("#sharing-description.sharing-warning");
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {value:{
     writeText: async value => { window.copiedUrl = value; },
   }}));
   await audience.selectOption("link");
+  assert.match(await warning.innerText(), /without signing in to CAIPE.*Save to apply/);
   assert.ok(await url.isHidden());
   await page.getByRole("spinbutton").fill("3000");
   assert.equal(await url.inputValue(), "https://s-demo-p3000.internal.example.net/");
@@ -184,7 +195,15 @@ test("owners choose a class only when adding or re-exposing a port", async t => 
   await row.getByText("Internet-facing").waitFor();
   assert.equal(exposures[0].sharing.mode, "link");
   await row.getByRole("button", {name:"Edit port 8080"}).click();
+  await page.setViewportSize({width:375, height:760});
+  await checkRoutingColumns(page);
   assert.equal(await url.inputValue(), exposures[0].url);
+  assert.equal(await warning.innerText(), "Anyone who can reach this link can open the app without signing in to CAIPE.");
+  for (const mode of ["people", "private"]) {
+    await audience.selectOption("link");
+    await audience.selectOption(mode);
+    assert.ok(await warning.isHidden());
+  }
   for (const label of ["Application port", "Ingress class"]) {
     const field = page.getByLabel(label, {exact:true});
     assert.equal(await field.getAttribute("readonly"), "");

@@ -120,6 +120,8 @@ spec:
             {{- include "agent-sandbox-portal.database.env" . | nindent 12 }}
             - name: OTEL_SERVICE_NAME
               value: caipe-sandbox-portal
+            - name: PORTAL_REPLICA_SELECTOR
+              value: {{ printf "app.kubernetes.io/name=%s" .Release.Name | quote }}
             - name: PORTAL_POD_UID
               valueFrom:
                 fieldRef:
