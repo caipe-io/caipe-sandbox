@@ -139,7 +139,7 @@ def supervise(root, body):
 
 def operate(action, root, body):
     if action == "start":
-        remaining = int(body["deadline"] - time.time())
+        remaining = body["deadline"] - time.time()
         if remaining <= 0:
             return {"state": "unknown", "output_available": False}
         body["command"]["timeout_seconds"] = min(

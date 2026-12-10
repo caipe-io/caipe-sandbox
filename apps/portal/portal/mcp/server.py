@@ -17,7 +17,7 @@ from typing import Annotated
 from ..integrations.exposed_ports import mcp as port_tools
 from ..integrations.exposed_ports.profile import CustomNameDenied, Platform
 from ..telemetry import bind, event
-from . import workspace
+from . import app_health, workspace
 from .auth import MCPPolicy, TokenVerifier, principal
 from .sessions import Sessions, ToolFailure
 
@@ -26,6 +26,7 @@ Confirm the intended target with the user's task. Remember its immutable sandbox
 exact ID in every call. Names can change; never silently switch to a different sandbox.
 Every result reminds you of sandbox_id. Use get_sandbox for state, requirements and limits.
 Use run_command for shell commands, including ls/find/grep, reading files and applying patches.
+Use check_app_health to verify a local HTTP app before exposing it.
 Each command has its own cwd/environment; earlier cd or environment activation does not persist.
 By default run_command waits for completion and returns stdout, stderr and exit_code. Set
 run_in_background=true to return a live session_id promptly. If foreground waiting expires, use
@@ -170,6 +171,21 @@ class MCPService:
         async def get_sandbox(sandbox_id: str) -> CallToolResult:
             """Confirm this immutable sandbox ID, its state and execution requirements. Never silently substitute a similarly named VM."""
             return await self.tool("get", sandbox_id=sandbox_id)
+
+        @self.server.tool(annotations=read)
+        async def check_app_health(
+            sandbox_id: str, port: app_health.AppPort, path: app_health.AppPath = "/",
+            expected_text: app_health.ExpectedText | None = None,
+        ) -> CallToolResult:
+            """Check a local HTTP app inside this sandbox, even before exposing it.
+            Supply the port and an optional read-only health path. GET uses guest loopback and
+            follows no redirects. Optionally match expected UTF-8 text in the first 8192 bytes.
+            Completed stdout contains JSON with http_status or error. Exit 0 means HTTP 2xx
+            and any requested text matched. For a running session use read_execution.
+            DNS, external TLS and sharing are separate checks.
+            """
+            return await self.tool("check_app_health", sandbox_id=sandbox_id, port=port,
+                                   path=path, expected_text=expected_text)
 
         @self.server.tool(annotations=execute)
         async def run_command(
@@ -346,7 +362,15 @@ class MCPService:
                     outcome="confirmed",
                 )
                 return self.response({**identity, **data})
-            if action == "run":
+            if action == "check_app_health":
+                arguments = {
+                    "command": app_health.COMMAND,
+                    "stdin": json.dumps(arguments),
+                    "cwd": None,
+                    "timeout_seconds": min(10, self.policy.max_timeout_seconds),
+                    "run_in_background": False,
+                }
+            if action in {"run", "check_app_health"}:
                 timeout = arguments["timeout_seconds"]
                 if timeout > self.policy.max_timeout_seconds or any(
                     "\x00" in (arguments.get(k) or "") for k in ("command", "cwd")

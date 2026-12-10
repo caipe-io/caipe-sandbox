@@ -213,8 +213,8 @@ Select a port badge such as **:8080** in the card’s MCP badge row to open **Ex
 
 ## Verify a preview
 
-A successful HTTP request to the expected page on `127.0.0.1:<port>` inside the sandbox confirms
-that the app is responding locally. Once the panel reports **Ingress configured**, the owned
+Use the MCP tool `check_app_health` with the sandbox ID, port and expected path to confirm
+the app responds inside the sandbox. Include `expected_text` to check for an application-specific marker. Once the panel reports **Ingress configured**, the owned
 Ingress matches the requested host, backend and TLS Secret reference. The controller may still
 be applying the route or loading the certificate, and DNS changes can take time to reach the
 owner’s network.

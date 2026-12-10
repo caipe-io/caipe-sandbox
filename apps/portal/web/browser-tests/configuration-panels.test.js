@@ -114,3 +114,25 @@ test("custom values retain their types and drafts in both panel placements", asy
     "0.75",
   );
 });
+
+test("profile and namespace selects fill equal columns and stack on mobile", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const html = readFileSync("portal/static/index.html", "utf8");
+  await page.setContent(html.match(/<dialog id="create-dialog"[\s\S]*?<\/dialog>/)[0]);
+  await page.addStyleTag({content:readFileSync("web/style.css", "utf8")});
+  await page.evaluate(() => {
+    document.querySelector("#sandbox-profile").add(new Option("Engineering (Legacy)"));
+    document.querySelector("#sandbox-namespace").add(new Option("My namespace"));
+    document.querySelector("dialog").showModal();
+  });
+  for (const width of [1000, 390]) {
+    await page.setViewportSize({width, height:800});
+    const profile = await page.getByLabel("Profile", {exact:true}).boundingBox();
+    const namespace = await page.getByLabel("Namespace", {exact:true}).boundingBox();
+    assert.ok(Math.abs(profile.width - namespace.width) <= 1);
+    if (width > 550) assert.equal(profile.y, namespace.y);
+    else assert.ok(namespace.y >= profile.y + profile.height && namespace.x === profile.x);
+  }
+});

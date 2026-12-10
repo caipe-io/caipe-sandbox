@@ -264,6 +264,7 @@ override. Changing a terminal command takes effect on the next terminal session.
 OpenShell workload environment entries and supported Agent Sandbox application
 container fields are creation-only.
 
+When a newer revision is available, the **Profile update** badge on the sandbox card opens its configuration.
 **View/Edit configuration** shows the applied profile and the latest revision.
 The **Edit configuration** dropdown includes **Edit Resources**, **Edit Network & Security**, and available integration panels. When the applied profile declares custom fields, the creation form groups them under **Other options** at the bottom. Expand that section to override a default, or select **Edit other options** on an existing sandbox.
 Suspend the VM to adopt compatible profile changes. Review the compact diff

@@ -192,6 +192,7 @@ def test_standard_client_foreground_background_output_and_cancel(caplog):
                 assert {t.name for t in tools.tools} == {
                     "list_sandboxes",
                     "get_sandbox",
+                    "check_app_health",
                     "run_command",
                     "read_execution",
                     "inspect_workspace", "read_workspace_file", "save_workspace_file",
@@ -379,6 +380,7 @@ def test_sharing_opt_in_immutable_ids_and_role_checks():
 
             async def denied(client):
                 await client.initialize()
+                launches = len(created)
                 response = await client.call_tool(
                     "run_command", {"sandbox_id": identity, "command": "echo forbidden"}
                 )
@@ -386,6 +388,10 @@ def test_sharing_opt_in_immutable_ids_and_role_checks():
                     response.is_error
                     and response.structured_content["sandbox_id"] == identity
                 )
+                probe = await client.call_tool(
+                    "check_app_health", {"sandbox_id": identity, "port": 8080}
+                )
+                assert probe.is_error and len(created) == launches
                 assert response.structured_content["next_action"]
 
             await call_client(app, access(OTHER), denied)
@@ -693,3 +699,52 @@ def test_workspace_tools_recheck_access_and_forward_reviewed_revisions(caplog):
             await call_client(app, access(), workflow)
     asyncio.run(scenario())
     assert marker not in caplog.text
+
+
+def test_app_health_probes_in_guest_before_exposure():
+    async def scenario():
+        paths = []
+
+        async def serve(reader, writer):
+            request = await reader.readuntil(b"\r\n\r\n")
+            path = request.split()[1]
+            paths.append(path)
+            status = b"302 Found\r\nLocation: /ready" if path == b"/redirect" else b"200 OK"
+            body = b"ready" + b"." * 8192 + b"late marker"
+            writer.write(b"HTTP/1.1 " + status + b"\r\nConnection: close\r\n\r\n" + body)
+            await writer.drain()
+            writer.close()
+            await writer.wait_closed()
+
+        app, _, _, identity, created = fixture_app(foreground_wait_seconds=15)
+        local = await asyncio.start_server(serve, "127.0.0.1", 0)
+        port = local.sockets[0].getsockname()[1]
+        args = {"sandbox_id": identity, "port": port}
+        async with local, app.router.lifespan_context(app):
+            async def check(client):
+                await client.initialize()
+                for bad in ({"port": 0}, {"path": "//example.test"}, {"path": "https://example.test/"}):
+                    rejected = await client.call_tool("check_app_health", {**args, **bad})
+                    assert rejected.is_error and not created
+                for path, marker, code, report in [
+                    ("/ready", "ready", 0, {"http_status": 200, "text_matched": True}),
+                    ("/", "late marker", 1, {"http_status": 200, "text_matched": False}),
+                    ("/redirect", None, 1, {"http_status": 302}),
+                ]:
+                    inputs = {**args, "path": path}
+                    if marker:
+                        inputs["expected_text"] = marker
+                    response = await client.call_tool("check_app_health", inputs)
+                    data = response.structured_content
+                    assert not response.is_error and data["exit_code"] == code
+                    assert json.loads(data["stdout"]) == report
+                assert paths == [b"/ready", b"/", b"/redirect"]
+                local.close()
+                await local.wait_closed()
+                refused = (await client.call_tool("check_app_health", args)).structured_content
+                assert refused["exit_code"] == 1
+                assert json.loads(refused["stdout"]) == {"error": "ConnectionRefusedError"}
+
+            await call_client(app, access(), check)
+
+    asyncio.run(scenario())

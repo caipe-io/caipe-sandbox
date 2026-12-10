@@ -252,7 +252,8 @@ class Sessions:
                 )
                 target = await asyncio.to_thread(self.bound_target, row)
                 current = await asyncio.to_thread(self.records.get, key)
-                remaining = int(row["deadline"] - time.time() + 1)
+                deadline = row["deadline"] + 1  # Stored deadlines have whole-second precision.
+                remaining = min(timeout_seconds, deadline - time.time())
                 if current is None or current["cancel_requested"] or remaining <= 0:
                     raise ToolFailure(
                         "EXECUTION_NOT_STARTED",
@@ -278,7 +279,7 @@ class Sessions:
                             timeout_seconds=remaining,
                         ),
                         limit=self.policy.output_bytes,
-                        deadline=row["deadline"] + 1,
+                        deadline=deadline,
                         retention=self.policy.retention_seconds,
                         source=transport.GUEST,
                         runner=transport.RUNNER,

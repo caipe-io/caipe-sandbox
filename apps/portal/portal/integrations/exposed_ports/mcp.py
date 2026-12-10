@@ -9,9 +9,9 @@ from . import profile
 from .profile import Port
 
 INSTRUCTIONS = """When the user wants a website preview, check get_sandbox.exposed_ports and
-list_exposed_ports for an allowed HTTP port. Start the app and use run_command in that same sandbox
-to GET its expected page or health path on 127.0.0.1:<port> with a short timeout. Verify the
-expected HTTP status and content before reporting that the app responds locally.
+list_exposed_ports for an allowed HTTP port. Start the app and use check_app_health with that sandbox_id, port,
+and the expected health path or page. Supply expected_text to verify app-specific content.
+Confirm exit_code 0 before reporting that the app responds locally.
 list_exposed_ports returns ingress_classes with platform labels and a default_route name for new ports.
 If custom_names is true, ask the user to approve the exact custom subdomain before passing
 custom_name. Otherwise omit custom_name and use the generated URL. Never invent or claim a name
