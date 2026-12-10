@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import httpx
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 from pathlib import Path
 from tempfile import gettempdir
 import os
+from portal.mcp import guest
 from portal.storage import MCPConfiguration
 from test_mcp import access, call_client, fixture_app
 from test_portal import OTHER, OWNER, SETTINGS
@@ -67,6 +69,19 @@ def test_every_targeted_result_and_error_retains_both_ids():
             await call_client(app, access(), workflow)
 
     asyncio.run(scenario())
+
+
+def test_guest_preserves_fractional_deadline_at_dispatch(tmp_path, monkeypatch):
+    monkeypatch.setattr(guest.time, "time", lambda: 100.25)
+    supervisor = Mock()
+    monkeypatch.setattr(guest.subprocess, "Popen", supervisor)
+    body = {"deadline": 101, "command": {"timeout_seconds": 1}, "retention": 60, "source": ""}
+    assert guest.operate("start", tmp_path / str(uuid4()), body) == {"state": "running"}
+    dispatched = json.loads(supervisor.return_value.stdin.write.call_args.args[0])
+    assert dispatched["command"]["timeout_seconds"] == 0.75
+    supervisor.reset_mock()
+    assert guest.operate("start", tmp_path / str(uuid4()), {"deadline": 100})["state"] == "unknown"
+    supervisor.assert_not_called()
 
 
 def test_foreground_handoff_stdin_cwd_deadline_and_bounded_output(tmp_path):
