@@ -360,9 +360,11 @@ test("shared app URL previews are inactive until the exact draft is saved", asyn
   t.after(() => browser.close());
   const page = await browser.newPage();
   const writes = [];
+  const denied = "This subdomain is reserved by your platform. Choose another name or leave it blank for a generated URL.";
   let drafts = 0;
   await page.exposeFunction("savePort", edit => writes.push(edit.configuration));
   await page.exposeFunction("prepare", (port, name) => {
+    if (name === "sso") throw new Error(denied);
     drafts++;
     return {url:"https://" + (name || "app-" + (drafts === 1 ? "g" : "h").repeat(26)) + ".apps.example.net/", token:"draft-" + drafts};
   });
@@ -392,7 +394,14 @@ test("shared app URL previews are inactive until the exact draft is saved", asyn
   assert.notEqual(first, second);
   assert.equal(await page.getByLabel("App URL").inputValue(), second);
   await page.getByText("Advanced", {exact:true}).click();
-  await page.getByLabel("Custom subdomain").fill("xyz");
+  const input = page.getByLabel("Custom subdomain");
+  await input.fill("sso");
+  await input.press("Tab");
+  await page.getByText(denied, {exact:true}).waitFor();
+  await page.getByRole("button", {name:"Save",exact:true}).click();
+  await page.getByRole("alert").filter({hasText:denied}).waitFor();
+  assert.equal(writes.length, 0);
+  await input.fill("xyz");
   await page.getByLabel("Custom subdomain").press("Tab");
   await page.waitForFunction(() => document.querySelector('[data-link] input').value.includes("xyz."));
   assert.equal(await page.getByLabel("App URL").inputValue(), "https://xyz.apps.example.net/");

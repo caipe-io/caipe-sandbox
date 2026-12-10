@@ -77,12 +77,8 @@ class Access:
             route == profile.SHARED or self.platform.customNames.enabled
         ):
             host = fresh_hostname(domain)
-        elif (
-            name
-            and self.platform.customNames.permits(name)
-            and len(name) + 1 + len(domain) <= 253
-        ):
-            host = f"{name}.{domain}"
+        elif name is not None:
+            host = self.platform.customNames.hostname(name, domain)
         else:
             raise HTTPException(422, "Choose an available lowercase DNS label")
 
