@@ -1176,7 +1176,7 @@ async function handleAction(event) {
     const namespace = button.dataset.namespace;
     const row = sandboxRows.get(`${namespace}/${id}`);
     const pending = row?.operation;
-    menu.innerHTML = `${pending ? `<button class="secondary" type="button" data-action="admin-retry" data-id="${esc(id)}" data-namespace="${esc(namespace)}">${icon("refresh")}Retry operation</button>` : ""}<button class="secondary" type="button" data-action="admin-configuration" data-id="${esc(id)}" data-namespace="${esc(namespace)}">${icon("file")}View/Edit configuration</button>${mcpAction(row,mcpConfiguration,true,`data-namespace="${esc(namespace)}"`)}${integrationActions(row,`data-id="${esc(id)}" data-namespace="${esc(namespace)}"`)}<button class="secondary" type="button" data-action="admin-control" data-id="${esc(id)}" data-namespace="${esc(namespace)}">${icon("settings")}Controls & message</button><button class="secondary" type="button" data-action="admin-namespace-lock" data-id="${esc(id)}" data-namespace="${esc(namespace)}" title="${row?.namespace_locked ? "Allow namespace reuse" : "Prevent anyone creating new sandboxes here; existing micro VMs keep running"}">${icon(row?.namespace_locked ? "unlock" : "lock")}${row?.namespace_locked ? "Unlock namespace" : "Lock namespace"}</button>`;
+    menu.innerHTML = `${pending ? `<button class="secondary" type="button" data-action="admin-retry" data-id="${esc(id)}" data-namespace="${esc(namespace)}">${icon("refresh")}Retry operation</button>` : ""}<button class="secondary" type="button" data-action="admin-configuration" data-id="${esc(id)}" data-namespace="${esc(namespace)}">${icon("file")}View/Edit configuration</button><button class="secondary" type="button" data-action="admin-workspace" data-id="${esc(id)}" data-namespace="${esc(namespace)}" ${row?.state === "Running" ? "" : 'disabled title="Resume the sandbox to inspect its workspace"'}>${icon("settings")}Startup &amp; services</button>${mcpAction(row,mcpConfiguration,true,`data-namespace="${esc(namespace)}"`)}${integrationActions(row,`data-id="${esc(id)}" data-namespace="${esc(namespace)}"`)}<button class="secondary" type="button" data-action="admin-control" data-id="${esc(id)}" data-namespace="${esc(namespace)}">${icon("settings")}Controls & message</button><button class="secondary" type="button" data-action="admin-namespace-lock" data-id="${esc(id)}" data-namespace="${esc(namespace)}" title="${row?.namespace_locked ? "Allow namespace reuse" : "Prevent anyone creating new sandboxes here; existing micro VMs keep running"}">${icon(row?.namespace_locked ? "unlock" : "lock")}${row?.namespace_locked ? "Unlock namespace" : "Lock namespace"}</button>`;
     menu.showPopover();
     const rect = button.getBoundingClientRect();
     menu.style.left = Math.max(8, Math.min(rect.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8)) + "px";
@@ -1204,11 +1204,21 @@ async function handleAction(event) {
     } catch (err) { error(err); }
     return;
   }
-  if (action === "workspace") {
-    const row = sandboxRows.get(id);
+  if (action === "workspace" || action === "admin-workspace") {
+    const readOnly = action === "admin-workspace";
+    const namespace = button.dataset.namespace;
+    const row = sandboxRows.get(readOnly ? `${namespace}/${id}` : id);
     if (!row) return;
-    const target = `/sandboxes/${encodeURIComponent(id)}/workspace?uid=${encodeURIComponent(row.uid)}`;
-    await openWorkspace(byId("workspace-dialog"), body => api(target, body ? "POST" : "GET", body), row);
+    const params = new URLSearchParams({uid:row.uid});
+    if (readOnly) params.set("namespace", namespace);
+    const target = `${readOnly ? "/admin" : ""}/sandboxes/${encodeURIComponent(id)}/workspace?${params}`;
+    const request = body => {
+      if (!body) return api(target);
+      if (!readOnly) return api(target, "POST", body);
+      if (body.action !== "read") throw new Error("Admin workspace inspection is read-only.");
+      return api(target + "&" + new URLSearchParams({kind:body.kind, filename:body.name}));
+    };
+    await openWorkspace(byId("workspace-dialog"), request, row, {readOnly});
     return;
   }
   if (action === "helper") {

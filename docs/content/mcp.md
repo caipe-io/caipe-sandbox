@@ -63,6 +63,8 @@ When the platform enables exposed ports, MCP also advertises these owner tools.
 | `expose_port` | Request one allowed port on a running sandbox. Repeating the request preserves its existing session. |
 | `remove_exposed_port` | Revoke access to one port. Other ports and the running application are independent. |
 
+`list_exposed_ports` returns the platform’s `ingress_classes` (names and display labels) and `default_route`. Omit `ingress_class` for a new port to accept that default, or pass an offered name. Repeating the request without a class keeps an existing port’s route and audience. To switch routes, confirm the interruption with the owner, call `remove_exposed_port`, then call `expose_port` with the new class. The URL can change. The new exposure starts private and the owner can restore sharing in the portal.
+
 For a website preview, inspect `exposed_ports.allowed_ports` in the `get_sandbox` result.
 If it includes 8080, start the app there. Use `run_command` on the same sandbox to check
 the page the owner expects. This example makes a five-second local HTTP request and shows

@@ -12,6 +12,10 @@ INSTRUCTIONS = """When the user wants a website preview, check get_sandbox.expos
 list_exposed_ports for an allowed HTTP port. Start the app and use run_command in that same sandbox
 to GET its expected page or health path on 127.0.0.1:<port> with a short timeout. Verify the
 expected HTTP status and content before reporting that the app responds locally.
+list_exposed_ports returns ingress_classes with platform labels and a default_route name for new ports.
+Omit ingress_class to accept that default. An existing port keeps its route when the class is omitted.
+To switch routes, confirm the interruption and reset of sharing with the owner before removing the
+exposure and creating it again. The new exposure is private and its URL can change.
 Call expose_port once. Poll list_exposed_ports with backoff and a bounded wait. ready=true means
 the shared hostname is registered or the owned Ingress matches the requested configuration. DNS, ingress controller updates and TLS
 certificate issuance or loading can take longer. Report a conflict or persistent error to the
@@ -33,7 +37,7 @@ def register(service):
         annotations=ToolAnnotations(readOnlyHint=True, idempotentHint=True)
     )
     async def list_exposed_ports(sandbox_id: str) -> CallToolResult:
-        """List the owner's available ports and current HTTPS routes, including route configuration status. ready does not probe the application, DNS or TLS."""
+        """List allowed ports, offered route names and labels (ingress_classes), the default_route for new ports and each existing HTTPS route. ready does not probe the application, DNS or TLS."""
         return await service.tool("list_exposed_ports", sandbox_id=sandbox_id)
 
     @service.server.tool(
@@ -44,7 +48,7 @@ def register(service):
     async def expose_port(
         sandbox_id: str, port: Port, ingress_class: str | None = None
     ) -> CallToolResult:
-        """Expose an allowed HTTP port of your running sandbox at an HTTPS hostname. A new port is private. Optionally select an ingress_class from list_exposed_ports. Repeating preserves its route and sharing settings."""
+        """Expose an allowed HTTP port of your running sandbox at an HTTPS hostname. New ports are private and use list_exposed_ports.default_route unless you select another ingress_class by name. Repeating without a class preserves an existing exposure. To change its class, confirm with the owner, remove_exposed_port, then expose_port again. This interrupts access, resets sharing and can change the URL."""
         return await service.tool(
             "expose_port", sandbox_id=sandbox_id, port=port, ingress_class=ingress_class
         )
@@ -90,6 +94,7 @@ def summary(state):
     return {
         **({"any_port": True} if state.get("any_port") else {}),
         "ingress_classes": state["ingress_classes"],
+        "default_route": state["default_route"],
         "available_ports": [entry["port"] for entry in state["available"]],
         "exposures": [
             {

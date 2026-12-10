@@ -56,7 +56,10 @@ from .telemetry import RequestTelemetry, Tracing, bind, event, span
 from .terminal_activity import TerminalActivity
 from .terminal import TerminalDrain, TerminalIO, attach_exec, warn_restart
 from .tools import ToolStatus
-from .workspace import Workspace, WorkspaceRequest, workspace_target as resolve_workspace_target
+from .workspace import (
+    Workspace, WorkspaceFilename, WorkspaceKind, WorkspaceRequest,
+    workspace_target as resolve_workspace_target,
+)
 
 STATIC = Path(__file__).parent / "static"
 AUTH_RECHECK_SECONDS = 30
@@ -995,6 +998,30 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
             await asyncio.to_thread(app.state.store.configuration, sandbox, principal.owner),
             headers={"Cache-Control": "no-store"},
         )
+
+    @app.get(prefix + "/api/admin/sandboxes/{name}/workspace")
+    async def admin_workspace(
+        name: str, request: Request, namespace: str, uid: str = Query(min_length=1),
+        kind: WorkspaceKind | None = None, filename: WorkspaceFilename | None = None,
+    ):
+        principal = await current_principal(request)
+        principal.require_admin()
+        if (kind is None) != (filename is None):
+            raise HTTPException(422, "Supply both kind and filename to inspect a file")
+        body = {"action": "inspect"} if kind is None else {
+            "action": "read", "kind": kind, "name": filename,
+        }
+        drain.require_accepting()
+        store = app.state.store
+        sandbox = await asyncio.to_thread(store.admin_get, name, namespace)
+        with span("admin_workspace_inspection", category="audit", actor=principal.owner,
+                  sandbox_id=str(sandbox.record.id), workspace_action=body["action"]):
+            target = await asyncio.to_thread(
+                resolve_workspace_target, store, sandbox, principal.owner, uid, admin=True
+            )
+            result = await asyncio.to_thread(app.state.workspace.run, target, body)
+            event("admin_workspace_inspected", outcome="confirmed")
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     async def workspace_target(name, request, uid, owner, write=False):
         drain.require_accepting()

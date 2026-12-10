@@ -99,6 +99,12 @@ class Platform(BaseModel):
             for choice in (default, *self.ingress.alternatives)
         }
 
+    @property
+    def default_route(self) -> str | None:
+        if self.enabled:
+            return self.ingress.className or SHARED
+        return None
+
     def selected(self, entry):
         if entry["desired"].get("route") == "shared":
             return self.sharedRouting if self.enabled and self.sharedRouting.domain else None

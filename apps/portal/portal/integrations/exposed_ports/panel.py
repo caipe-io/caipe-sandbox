@@ -70,6 +70,7 @@ def read(backend, native, record):
     unrestricted = isinstance(allowed, range)
     return {
         "any_port": unrestricted,
+        "default_route": platform.default_route,
         "ingress_classes": [
             {
                 "name": choice.className,
@@ -167,7 +168,7 @@ def _apply(store, sandbox, update, actor, change):
     if change.action == "add":
         if change.port not in platform.ports(options(record)):
             raise HTTPException(422, "Port is outside the profile or platform policy")
-        route = change.ingressClass or platform.ingress.className or SHARED
+        route = change.ingressClass or platform.default_route
         if route == SHARED:
             desired["route"] = "shared"
         else:

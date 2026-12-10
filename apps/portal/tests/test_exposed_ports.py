@@ -56,6 +56,8 @@ def setup(monkeypatch, request):
         platform["allowedPorts"] = []
     if getattr(request, "param", None) in {"shared", "mixed"}:
         platform["sharedRouting"] = {"domain": "apps.example.test"}
+    if getattr(request, "param", None) == "shared-only":
+        platform = {"enabled": True, "sharedRouting": {"domain": "apps.example.test"}}
     if getattr(request, "param", None) == "mixed":
         platform["ingress"] = {**platform["ingress"], "className": "nginx"}
     settings = replace(
@@ -1256,3 +1258,14 @@ def test_portal_and_app_sockets_dispatch_by_local_port(setup):
             server.should_exit = True
             worker.join(timeout=10)
             assert not worker.is_alive()
+
+@pytest.mark.parametrize(("setup", "expected"), [("mixed", "nginx"), ("shared-only", "@shared")], indirect=["setup"])
+def test_advertised_default_matches_new_exposure(setup, expected):
+    browser, _, _, _, sandbox = setup
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
+    state = browser.get(path, headers=headers()).json()
+    assert state["default_route"] == expected
+    assert expected in {route["name"] for route in state["ingress_classes"]}
+    assert edit(browser, path, 8080).is_success
+    exposure, = browser.get(path, headers=headers()).json()["exposures"]
+    assert exposure["ingress_class"] == expected
