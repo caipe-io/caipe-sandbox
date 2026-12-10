@@ -1007,3 +1007,38 @@ def test_kata_pod_replaced_during_upgrade_receives_no_app_bytes(setup, monkeypat
     assert exc.value.status_code == 409
     ws.shutdown.assert_called_once()
     ws.send_binary.assert_not_called()
+
+
+def test_kata_guest_relay_serves_a_loopback_only_application():
+    import subprocess
+    import sys
+    from tempfile import TemporaryFile
+
+    from portal.integrations.agent_sandbox import guest_forward
+
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        listener.settimeout(3)
+        port = listener.getsockname()[1]
+        args = dict(guest_forward.params(port))["command"]
+        payload = bytes(range(256)) * 256
+
+        def echo():
+            conn, _ = listener.accept()
+            with conn, conn.makefile("rb") as reader:
+                conn.settimeout(3)
+                conn.sendall(reader.read(len(payload)))
+
+        server = threading.Thread(target=echo, daemon=True)
+        server.start()
+        with TemporaryFile() as output, subprocess.Popen(
+            [sys.executable, *args[1:]], stdin=subprocess.PIPE, stdout=output,
+        ) as child:
+            try:
+                child.stdin.write(payload)
+                child.stdin.flush()
+                assert child.wait(timeout=5) == 0
+                output.seek(0)
+                assert output.read() == payload
+            finally:
+                child.kill()
+                server.join(timeout=3)
