@@ -66,7 +66,7 @@ def setup(monkeypatch, request):
     }
     pod = SimpleNamespace(
         status=SimpleNamespace(phase="Running"),
-        spec=SimpleNamespace(host_network=False),
+        spec=SimpleNamespace(host_network=False, runtime_class_name=None),
         metadata=SimpleNamespace(
             uid="pod-one",
             deletion_timestamp=None,
@@ -948,3 +948,97 @@ def test_admin_manages_private_ports_without_granting_app_access(setup, caplog):
         (None, "private"), (None, "private"), ("private", "link"), ("link", None)
     ]
     assert audit[-1]["previous_ingress_class"] == "internal"
+
+
+def test_kata_app_uses_verified_guest_exec_and_preserves_binary_data(setup, monkeypatch):
+    from fastapi import FastAPI, WebSocket
+    from kubernetes import client
+    from test_caipe_transport import running
+
+    _, store, _, pod, sandbox = setup
+    pod.spec.runtime_class_name = "isolated"
+    backend = store._backend(sandbox.record)
+    monkeypatch.setattr(backend.catalog.kata, "handler", lambda name: "kata-qemu")
+    server = FastAPI()
+    payload = bytes(range(256))
+    seen = []
+
+    @server.websocket("/api/v1/namespaces/{namespace}/pods/{name}/exec")
+    async def execute(ws: WebSocket, namespace: str, name: str):
+        query = ws.query_params
+        assert (namespace, name) == (sandbox.scope, sandbox.name)
+        assert query["container"] == "host" and query["tty"] == "false"
+        assert query.getlist("command")[-1] == "8080"
+        await ws.accept(subprotocol="v4.channel.k8s.io")
+        frame = await ws.receive_bytes()
+        seen.append(frame)
+        await ws.send_bytes(b"\x02diagnostic")
+        await ws.send_bytes(b"\x01" + frame[1:])
+        await ws.close()
+
+    with running(server) as origin:
+        monkeypatch.setattr(
+            backend.catalog.core, "api_client",
+            SimpleNamespace(configuration=client.Configuration(host=origin)), raising=False,
+        )
+        with backend.preview_target(sandbox).open_socket(8080) as sock:
+            sock.settimeout(3)
+            sock.sendall(payload)
+            with sock.makefile("rb") as reader:
+                assert reader.read() == payload
+    assert seen == [b"\x00" + payload]
+
+
+def test_kata_pod_replaced_during_upgrade_receives_no_app_bytes(setup, monkeypatch):
+    _, store, _, pod, sandbox = setup
+    pod.spec.runtime_class_name = "isolated"
+    backend = store._backend(sandbox.record)
+    monkeypatch.setattr(backend.catalog.kata, "handler", lambda name: "kata-qemu")
+    monkeypatch.setattr(backend.catalog.core, "api_client", Mock(), raising=False)
+    ws = Mock()
+
+    def upgrade(*args):
+        pod.metadata.uid = "replacement"
+        return ws
+
+    monkeypatch.setattr(preview, "open_stream", upgrade)
+    with pytest.raises(HTTPException) as exc:
+        backend.preview_target(sandbox).open_socket(8080)
+    assert exc.value.status_code == 409
+    ws.shutdown.assert_called_once()
+    ws.send_binary.assert_not_called()
+
+
+def test_kata_guest_relay_serves_a_loopback_only_application():
+    import subprocess
+    import sys
+    from tempfile import TemporaryFile
+
+    from portal.integrations.agent_sandbox import guest_forward
+
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        listener.settimeout(3)
+        port = listener.getsockname()[1]
+        args = dict(guest_forward.params(port))["command"]
+        payload = bytes(range(256)) * 256
+
+        def echo():
+            conn, _ = listener.accept()
+            with conn, conn.makefile("rb") as reader:
+                conn.settimeout(3)
+                conn.sendall(reader.read(len(payload)))
+
+        server = threading.Thread(target=echo, daemon=True)
+        server.start()
+        with TemporaryFile() as output, subprocess.Popen(
+            [sys.executable, *args[1:]], stdin=subprocess.PIPE, stdout=output,
+        ) as child:
+            try:
+                child.stdin.write(payload)
+                child.stdin.flush()
+                assert child.wait(timeout=5) == 0
+                output.seek(0)
+                assert output.read() == payload
+            finally:
+                child.kill()
+                server.join(timeout=3)

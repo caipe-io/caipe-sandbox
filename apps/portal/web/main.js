@@ -95,7 +95,7 @@ const inventoryNavigation = createInventoryQueryNavigation({
   onRestore({query, linkPorts}) {
     editingInventorySearch = false;
     byId("admin-filter").value = query;
-    byId("admin-link-filter").setAttribute("aria-pressed", String(linkPorts));
+    byId("admin-link-filter").checked = linkPorts;
     filterInventory();
   },
   beforeScopeChange() {
@@ -484,12 +484,12 @@ function updateSelection() {
   for (const id of ["suspend-selected", "disable-selected", "enable-selected"]) byId(id).disabled = !selectedSandboxes.size;
 }
 function adminInventory(rows) {
-  const filtered = filterSandboxes(rows, byId("admin-filter").value, byId("admin-link-filter").getAttribute("aria-pressed") === "true");
+  const filtered = filterSandboxes(rows, byId("admin-filter").value, byId("admin-link-filter").checked);
   return `<div class="admin-inventory"><table><thead><tr><th>Select</th><th>Sandbox</th><th>Owner</th><th>Namespace</th><th>Status</th><th>CPU / RAM / disk</th><th>Actions</th></tr></thead><tbody>${filtered.map(s => {
     const key = s.namespace + "/" + s.id;
     const canStart = s.state === "Suspended" || s.capabilities?.start;
     const action = (name, label, glyph, disabled = false, className = "") => `<button class="secondary ${className}" type="button" data-action="admin-${name}" data-id="${esc(s.id)}" data-namespace="${esc(s.namespace)}" ${disabled ? "disabled" : ""}>${icon(glyph)}${label}</button>`;
-    return `<tr data-sandbox="${esc(key)}"><td><input type="checkbox" data-select-sandbox="${esc(key)}" aria-label="Select ${esc(s.title)}" ${selectedSandboxes.has(key) ? "checked" : ""}></td><td><strong>${esc(s.title)}</strong>${sandboxRestartWarning(key)}<small>${esc(s.native_id || s.id)}</small>${sandboxPolicyBadges(s, adminControls)}${s.admin_control?.notice ? `<small class="admin-message-marker">${icon("message")}${esc(s.admin_control.notice.title)}</small>` : ""}</td><td>${esc(s.owner || "Unassigned")}${s.owner ? action("user", "User restrictions", "shield") : ""}</td><td><span class="admin-namespace"><code>${esc(s.namespace)}</code>${namespaceLockBadge(s.namespace_locked,s.id)}</span></td><td><span class="admin-status ${esc(s.state.toLowerCase())}"><i class="led ${s.state === "Running" ? "running" : s.state === "Error" ? "error" : "provisioning"}"></i>${esc(s.state)}</span><small>${terminalCount(s.active_terminals, terminalCoverage)}</small>${integrationBadges(s.integrations,{key:`admin-${key}/${s.uid || ""}`,assetBase:base + "/assets/integrations",limit:1})}<div class="machine-feature-row">${mcpEnabledBadge(s,mcpConfiguration,`data-namespace="${esc(s.namespace)}"`)}${sandboxPortBadges(s,`data-id="${esc(s.id)}" data-namespace="${esc(s.namespace)}"`)}</div>${s.disabled ? `<small class="access-lock-label">${icon("shield")}Access disabled</small>` : ""}<small>${esc(s.disabled ? s.disabled_reason : s.state === "Error" ? "Needs attention" : s.reason || "")}</small>${runtimeError(s)}</td><td>${s.allocation ? `${esc(s.allocation.cpu_limit_millicores/1000)} cores · ${esc(s.allocation.memory_limit_mib/1024)} GiB · ${esc(s.allocation.workspace_gib)} GiB` : "—"}</td><td><div class="admin-actions"><div class="admin-tools-actions" role="group" aria-label="Sandbox tools">${action("terminal", "Terminal", "terminal", s.state !== "Running")}<button class="secondary admin-more" type="button" data-action="admin-menu" data-id="${esc(s.id)}" data-namespace="${esc(s.namespace)}" aria-label="More actions for ${esc(s.title)}" aria-haspopup="true" aria-controls="admin-row-actions" title="Sandbox actions">Actions${icon("chevron")}</button></div><div class="admin-lifecycle-actions" role="group" aria-label="Sandbox lifecycle">${action(canStart ? "resume" : "suspend", s.capabilities?.start ? "Start" : canStart ? "Resume" : "Suspend", "power", !!s.operation || s.state === "Deleting" || s.state === "Suspending" || (!canStart && s.capabilities?.suspend === false) || (s.disabled && canStart), canStart ? "action-resume" : "action-suspend")}${action("delete", failedCreation(s) ? "Cancel creation" : "Delete", "trash", s.state === "Deleting", "action-delete")}</div></div></td></tr>`;
+    return `<tr data-sandbox="${esc(key)}"><td><input type="checkbox" data-select-sandbox="${esc(key)}" aria-label="Select ${esc(s.title)}" ${selectedSandboxes.has(key) ? "checked" : ""}></td><td><strong>${esc(s.title)}</strong>${sandboxRestartWarning(key)}<small>${esc(s.native_id || s.id)}</small>${sandboxPolicyBadges(s, adminControls)}${s.admin_control?.notice ? `<small class="admin-message-marker">${icon("message")}${esc(s.admin_control.notice.title)}</small>` : ""}</td><td>${esc(s.owner || "Unassigned")}${s.owner ? action("user", "User restrictions", "shield") : ""}</td><td><span class="admin-namespace"><code>${esc(s.namespace)}</code>${namespaceLockBadge(s.namespace_locked,s.id)}</span></td><td><span class="admin-status ${esc(s.state.toLowerCase())}"><i class="led ${s.state === "Running" ? "running" : s.state === "Error" ? "error" : "provisioning"}"></i>${esc(s.state)}</span><small>${terminalCount(s.active_terminals, terminalCoverage)}</small>${integrationBadges(s.integrations,{key:`admin-${key}/${s.uid || ""}`,assetBase:base + "/assets/integrations",limit:1})}<div class="admin-feature-badges">${mcpEnabledBadge(s,mcpConfiguration,`data-namespace="${esc(s.namespace)}"`)}${sandboxPortBadges(s,`data-id="${esc(s.id)}" data-namespace="${esc(s.namespace)}"`)}</div>${s.disabled ? `<small class="access-lock-label">${icon("shield")}Access disabled</small>` : ""}<small>${esc(s.disabled ? s.disabled_reason : s.state === "Error" ? "Needs attention" : s.reason || "")}</small>${runtimeError(s)}</td><td>${s.allocation ? `${esc(s.allocation.cpu_limit_millicores/1000)} cores · ${esc(s.allocation.memory_limit_mib/1024)} GiB · ${esc(s.allocation.workspace_gib)} GiB` : "—"}</td><td><div class="admin-actions"><div class="admin-tools-actions" role="group" aria-label="Sandbox tools">${action("terminal", "Terminal", "terminal", s.state !== "Running")}<button class="secondary admin-more" type="button" data-action="admin-menu" data-id="${esc(s.id)}" data-namespace="${esc(s.namespace)}" aria-label="More actions for ${esc(s.title)}" aria-haspopup="true" aria-controls="admin-row-actions" title="Sandbox actions">Actions${icon("chevron")}</button></div><div class="admin-lifecycle-actions" role="group" aria-label="Sandbox lifecycle">${action(canStart ? "resume" : "suspend", s.capabilities?.start ? "Start" : canStart ? "Resume" : "Suspend", "power", !!s.operation || s.state === "Deleting" || s.state === "Suspending" || (!canStart && s.capabilities?.suspend === false) || (s.disabled && canStart), canStart ? "action-resume" : "action-suspend")}${action("delete", failedCreation(s) ? "Cancel creation" : "Delete", "trash", s.state === "Deleting", "action-delete")}</div></div></td></tr>`;
   }).join("") || `<tr><td colspan="7">No matching sandboxes.</td></tr>`}</tbody></table></div>`;
 }
 function renderAdminInventory(rows) {
@@ -507,12 +507,12 @@ function filterInventory() {
 }
 byId("admin-filter").oninput = () => {
   const mode = editingInventorySearch ? "replace" : "push";
-  inventoryNavigation.filters(byId("admin-filter").value, byId("admin-link-filter").getAttribute("aria-pressed") === "true", mode);
+  inventoryNavigation.filters(byId("admin-filter").value, byId("admin-link-filter").checked, mode);
   editingInventorySearch = true;
 };
 byId("admin-filter").onblur = () => { editingInventorySearch = false; };
-byId("admin-link-filter").onclick = () => inventoryNavigation.filters(
-  byId("admin-filter").value, byId("admin-link-filter").getAttribute("aria-pressed") !== "true"
+byId("admin-link-filter").onchange = () => inventoryNavigation.filters(
+  byId("admin-filter").value, byId("admin-link-filter").checked
 );
 byId("sandboxes").addEventListener("change", event => {
   const key = event.target.dataset.selectSandbox;
@@ -632,7 +632,10 @@ async function refresh() {
     profiles = data.profiles || [];
     namespaceDefault = data.namespace_strategy;
     namespaceChoices = data.namespace_choices || [];
-    if (adminView) byId("admin-link-filter").textContent = `Anyone-with-link ports (${linkPortCount(data.sandboxes)})`;
+    if (adminView) {
+      const count = linkPortCount(data.sandboxes);
+      byId("admin-link-count").textContent = count ? `(${count})` : "";
+    }
     byId("profile-catalog").hidden = data.role !== "admin";
     if (!byId("create-dialog").open) {
       const selected = byId("sandbox-profile").value || data.default_profile;
