@@ -16,7 +16,9 @@ test("confirmation identifies capabilities, immutable sandbox ID and authenticat
   const html = mcpDialogContent(row,configuration,false);
   assert.match(html,/authenticated agents/);
   assert.match(html,/reading and changing files/);
-  assert.match(html,/immutable-sandbox-id/);
+  assert.ok(html.indexOf("data-mcp-url") < html.indexOf("data-mcp-id"));
+  assert.match(html, /<code data-mcp-id>immutable-sandbox-id<\/code>/);
+  assert.equal((html.match(/<input /g) || []).length, 1);
   assert.match(html,/https:\/\/sandbox.example.com\/api\/mcp/);
   assert.match(html,/data-mcp-confirm>Enable MCP/);
   assert.doesNotMatch(html,/expose or remove/);

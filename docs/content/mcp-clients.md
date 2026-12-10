@@ -9,13 +9,13 @@ One connection can discover all MCP-enabled sandboxes you have shell permission 
 ## 1. Enable your sandbox
 
 1. In the portal, choose **Actions → Enable MCP** on your sandbox and confirm.
-2. Select **MCP Enabled** below its resource stats. Copy the **Server URL** and **Sandbox ID**.
+2. Select **MCP Enabled** below its resource stats. Copy the **Server URL** into your client. The smaller **Sandbox ID** beneath it identifies this sandbox to the agent.
    Use the MCP URL, not the portal page URL.
    The connection works whether you open the portal directly or inside CAIPE.
 
-![MCP access dialog showing the Sandbox ID, Server URL and copy buttons](../static/img/mcp-access.jpg)
+![MCP access dialog showing the Server URL with the sandbox ID beneath it](../static/img/mcp-access.jpg)
 
-_Example with sample data and a local preview URL. Copy the values from your own portal._
+_Example with sample data and an example server URL. Copy the values from your own portal._
 
 Your operator must first enable MCP and [configure OAuth](mcp-authentication.md).
 You sign in with your own account; there is no need to copy a browser cookie or bearer token.

@@ -582,6 +582,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
             "portal.css",
             "licenses.txt",
             "caipe-sandbox-logo.png",
+            "sandbox-glass.svg",
         }:
             raise HTTPException(404)
         return FileResponse(
