@@ -259,6 +259,6 @@ panel and provider registration.
 
 ## Admin inventory
 
-In **All sandboxes**, Status shows configured ports for each sandbox, including private ports. Select a port badge to inspect its current route status or edit its sharing. For a sandbox with no ports, use **Actions → Expose ports and apps**. The **Anyone-with-link ports** filter counts ports across the fleet and shows sandboxes with at least one such port. An internal Ingress class can still limit network reachability.
+In **All sandboxes**, Status shows configured ports for each sandbox, including private ports. Select a port badge to inspect its current route status or edit its sharing. For a sandbox with no ports, use **Actions → Expose ports and apps**. Select **No sign-in required** to show sandboxes with an app shared with anyone who has the link. The count beside the filter is the number of matching ports across the fleet. An internal Ingress class can still limit network reachability.
 
 Administrators can add, edit and remove ports using the same policy and revision checks as the owner. Opening an app still requires access under its own sharing policy. Port changes record the acting identity, sandbox owner and port in the audit log.
