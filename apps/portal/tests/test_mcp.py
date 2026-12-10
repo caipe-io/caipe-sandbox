@@ -541,6 +541,7 @@ def test_owner_manages_allowed_ports_through_mcp(monkeypatch):
         tools = {tool.name: tool for tool in (await client.list_tools()).tools}
         assert tools["list_exposed_ports"].annotations.read_only_hint
         assert tools["expose_port"].annotations.idempotent_hint
+        assert "save_workspace_file" in tools["expose_port"].description
         assert "remove_exposed_port" in tools["expose_port"].description
         assert "default_route" in tools["list_exposed_ports"].description
         assert tools["remove_exposed_port"].annotations.destructive_hint
@@ -640,6 +641,8 @@ def test_workspace_tools_recheck_access_and_forward_reviewed_revisions(caplog):
 
     async def workflow(client):
         await client.initialize()
+        tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+        assert "[program:web]" in tools["save_workspace_file"].description
         for tool, args, expected in (
             ("inspect_workspace", {}, "inspect"),
             ("read_workspace_file", file, "read"),

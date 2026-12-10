@@ -51,6 +51,20 @@ On an image with `sandbox-control`, agents with shell access and the execution s
 3. Call `save_workspace_file` with the text of the startup `.sh` or service `.conf`. Startup scripts take effect on the next sandbox start.
 4. Call `preview_service_changes` and review the entire pending set, including edits from other collaborators. Pass its revision to `apply_service_changes` as `preview_revision`. Applying can restart the affected services.
 
+For example, if the user wants a static site to return after reboot, confirm permission to persist it.
+Place the site in `~/app/public` and save a service named `web.conf` with this content:
+
+```ini
+[program:web]
+command=python3 -m http.server 8080
+directory=%(ENV_HOME)s/app/public
+autostart=true
+autorestart=true
+```
+
+Preview the changes, apply the reviewed revision, then check the site locally before exposing port 8080.
+The service runs as the sandbox user. Reserve startup scripts for short setup tasks.
+
 After a conflict, read the current file or preview again. After a timeout, inspect the workspace before repeating a change. Files stay in the sandbox. Expose a service separately when it needs a URL.
 
 ### Exposed ports

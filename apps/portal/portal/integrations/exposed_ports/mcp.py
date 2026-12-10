@@ -48,7 +48,13 @@ def register(service):
     async def expose_port(
         sandbox_id: str, port: Port, ingress_class: str | None = None
     ) -> CallToolResult:
-        """Expose an allowed HTTP port of your running sandbox at an HTTPS hostname. New ports are private and use list_exposed_ports.default_route unless you select another ingress_class by name. Repeating without a class preserves an existing exposure. To change its class, confirm with the owner, remove_exposed_port, then expose_port again. This interrupts access, resets sharing and can change the URL."""
+        """Expose an allowed HTTP port of your running sandbox at an HTTPS hostname. New ports are private and use list_exposed_ports.default_route unless you select another ingress_class by name. Repeating without a class preserves an existing exposure. To change its class, confirm with the owner, remove_exposed_port, then expose_port again. This interrupts access, resets sharing and can change the URL.
+
+        Exposing a port only routes traffic. For example, to keep a web server running after
+        reboot, get the user's permission, use save_workspace_file to configure a supervised
+        service as the sandbox user, then preview and apply the changes. Verify the app locally
+        before exposing its port.
+        """
         return await service.tool(
             "expose_port", sandbox_id=sandbox_id, port=port, ingress_class=ingress_class
         )
