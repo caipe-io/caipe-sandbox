@@ -8,8 +8,10 @@ export function openPortEditor(state, exposure, searchPeople, save, draftAppUrl)
     title: exposure ? `Edit port ${exposure.port}` : "Expose new port",
     searchPeople, mode:access.mode, members:new Map(access.people.map(email => [email, "view"])),
     save: async (mode, members) => {
-      if (needsDraft() && !draft?.token) await preview();
-      if (needsDraft() && !draft?.token) throw new Error("Generate an app link before saving.");
+      if (needsDraft() && !draft?.token) {
+        await preview({saving:true});
+        if (!draft?.token) throw new Error("Generate an app link before saving.");
+      }
       await save({
         action:exposure ? "share" : "add", port:portNumber(),
         sharing:{mode, people:mode === "people" ? [...members.keys()] : []},
@@ -100,7 +102,7 @@ export function openPortEditor(state, exposure, searchPeople, save, draftAppUrl)
   link.append(regenerate);
   regenerate.onclick = () => preview();
 
-  async function preview() {
+  async function preview({saving = false} = {}) {
     const version = ++generation;
     draft = null;
     regenerate.hidden = true;
@@ -121,7 +123,8 @@ export function openPortEditor(state, exposure, searchPeople, save, draftAppUrl)
         feedback.textContent = "Becomes active when you save.";
       } catch (error) {
         if (version !== generation) return;
-        feedback.textContent = error.message;
+        feedback.textContent = saving ? "" : error.message;
+        if (saving) throw error;
       }
       regenerate.hidden = !!name.value;
       return;

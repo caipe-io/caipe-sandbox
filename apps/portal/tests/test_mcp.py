@@ -515,7 +515,7 @@ def test_owner_manages_allowed_ports_through_mcp(monkeypatch, custom_names):
         browser_mode="oidc",
         settings_overrides={
             "profiles": json.dumps(profiles),
-            "exposed_ports": json.dumps({**MULTI_CLASS, "customNames": {"enabled":custom_names}}),
+            "exposed_ports": json.dumps({**MULTI_CLASS, "customNames": {"enabled":custom_names, "reserved":["sso"]}}),
         },
     )
     (cr,) = kube.items.values()
@@ -563,6 +563,14 @@ def test_owner_manages_allowed_ports_through_mcp(monkeypatch, custom_names):
             ).is_error
         assert [c["name"] for c in listing.structured_content["ingress_classes"]] == ["internal", "external"]
         named = {**target, "port": 8080, "ingress_class": "external", "custom_name": "xyz"}
+        if custom_names:
+            denied = await client.call_tool("expose_port", {**named, "custom_name": "sso"})
+            assert denied.is_error
+            assert denied.structured_content["code"] == "CUSTOM_NAME_DENIED"
+            assert "reserved by your platform" in denied.structured_content["message"]
+            assert "omit custom_name" in denied.structured_content["next_action"]
+            assert denied.structured_content["retryable"] is False
+            assert not store.metadata.exposed_port_entries(identity)
         result = await client.call_tool("expose_port", named)
         assert result.is_error is (not custom_names)
         for port in (3000, 8080):

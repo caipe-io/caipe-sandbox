@@ -204,15 +204,9 @@ def _apply(store, sandbox, update, actor, change):
         and (previous is None or was_public != public and not keep_name)
     )
     if change.customName is not None:
-        if (
-            change.action != "add"
-            or change.draft
-            or not platform.customNames.permits(change.customName)
-        ):
+        if change.action != "add" or change.draft:
             raise HTTPException(422, "Custom subdomain unavailable")
-        new_hostname = f"{change.customName}.{choice.domain}"
-        if len(new_hostname) > 253:
-            raise HTTPException(422, "App hostname is too long")
+        new_hostname = platform.customNames.hostname(change.customName, choice.domain)
         desired["customName"] = change.customName
     elif change.draft:
         if not public or was_public:

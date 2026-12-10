@@ -113,6 +113,7 @@ def edit(
     action="add",
     sharing=None,
     ingress_class=None,
+    custom_name=None,
     draft=None,
 ):
     form = browser.get(path, headers=headers()).json()
@@ -135,6 +136,7 @@ def edit(
                 "action": action,
                 "port": port,
                 **({"draft": draft} if draft else {}),
+                **({"customName": custom_name} if custom_name is not None else {}),
                 **(
                     {"ingressClass": ingress_class} if ingress_class is not None else {}
                 ),
@@ -1288,7 +1290,14 @@ def test_custom_hostname_claim_and_permanent_retirement(setup, route):
     peer = Store(settings, custom=catalog.custom, core=catalog.core, namespaces=catalog.namespaces)
     access = Access(settings)
     for name in ("www", "admin", "admin-api", "app-reserved", "bad.label", "two/parts"):
-        assert writer.post(draft_path, params={"route": route, "custom_name": name}, headers=headers()).status_code == 422
+        draft_error = writer.post(draft_path, params={"route": route, "custom_name": name}, headers=headers())
+        save_error = edit(writer, path, 8080, ingress_class=route, custom_name=name)
+        assert draft_error.status_code == save_error.status_code == 422
+        assert draft_error.json()["detail"] == save_error.json()["detail"]
+        if name in ("bad.label", "two/parts"):
+            assert "valid lowercase DNS label" in draft_error.json()["detail"]
+        else:
+            assert "reserved by your platform" in draft_error.json()["detail"]
     params = {"route": route, "custom_name": "xyz"}
     draft = writer.post(draft_path, params=params, headers=headers()).json()
     host = "xyz." + PLATFORM["domain"]

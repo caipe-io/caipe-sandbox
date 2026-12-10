@@ -342,6 +342,11 @@ settings:
         - '-internal$'
 ```
 
+Use `reserved` for exact labels. For example, reserving `sso` still allows
+`team-sso-demo`. The port editor explains when a name is reserved. The MCP
+`expose_port` tool returns `CUSTOM_NAME_DENIED` and suggests another approved
+name or a generated URL.
+
 Patterns search the lowercase DNS label before the first dot using Rust regex
 syntax. Invalid patterns prevent configuration from loading. Generated route
 prefixes and internationalized domain prefixes are reserved. Disabling custom

@@ -15,7 +15,7 @@ from pydantic import Field, ValidationError
 from typing import Annotated
 
 from ..integrations.exposed_ports import mcp as port_tools
-from ..integrations.exposed_ports.profile import Platform
+from ..integrations.exposed_ports.profile import CustomNameDenied, Platform
 from ..telemetry import bind, event
 from . import workspace
 from .auth import MCPPolicy, TokenVerifier, principal
@@ -398,6 +398,14 @@ class MCPService:
                 },
                 error=True,
             )
+        except CustomNameDenied as exc:
+            return self.response({
+                **identity,
+                "code": "CUSTOM_NAME_DENIED",
+                "message": exc.detail,
+                "next_action": "Ask the user for another exact name or omit custom_name for a generated URL.",
+                "retryable": False,
+            }, error=True)
         except HTTPException as exc:
             if action in workspace.ACTIONS:
                 event("mcp_workspace", category="audit", action=action, **identity,

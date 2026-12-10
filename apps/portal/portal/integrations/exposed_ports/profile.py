@@ -4,6 +4,7 @@ import re
 from functools import cached_property
 from urllib.parse import urlsplit
 
+from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 from pydantic_core import SchemaError, SchemaValidator, core_schema
 from typing import Annotated
@@ -46,6 +47,11 @@ class SharedRoute(BaseModel):
     label: str = Field(default="Shared app endpoint", min_length=1, max_length=80)
 
 
+class CustomNameDenied(HTTPException):
+    def __init__(self):
+        super().__init__(422, "This subdomain is reserved by your platform. Choose another name or leave it blank for a generated URL.")
+
+
 class CustomNames(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     enabled: bool = False
@@ -70,6 +76,18 @@ class CustomNames(BaseModel):
         except SchemaError as exc:
             raise ValueError(f"Invalid custom hostname deny pattern: {exc}") from exc
         return self
+
+    def hostname(self, name, domain):
+        if not self.permits(name):
+            if not self.enabled:
+                raise HTTPException(422, "Custom subdomains are disabled. Use a generated URL.")
+            if not re.fullmatch(DNS_LABEL, name):
+                raise HTTPException(422, "Choose a valid lowercase DNS label.")
+            raise CustomNameDenied()
+        host = f"{name}.{domain}"
+        if len(host) > 253:
+            raise HTTPException(422, "App hostname is too long")
+        return host
 
     def permits(self, name):
         return (
