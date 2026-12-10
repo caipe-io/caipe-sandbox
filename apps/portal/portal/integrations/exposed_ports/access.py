@@ -60,27 +60,63 @@ class Access:
             signer_kwargs={"digest_method": hashlib.sha256},
         )
 
-    def draft(self, record, actor, port):
-        domain = self.platform.sharedRouting.domain
+    def draft(self, record, actor, port, name=None, route=profile.SHARED):
+        choice = (
+            self.platform.sharedRouting
+            if route == profile.SHARED
+            else self.platform.routes.get(route)
+        )
+        domain = choice.domain if choice else ""
         if (
             not domain
             or not profile.supports_sandbox(record)
             or port not in self.platform.ports(profile.options(record))
         ):
             raise HTTPException(422, "Shared route is unavailable for this port")
-        host = fresh_hostname(domain)
-        token = self.signer.dumps(["draft", str(record.id), actor, port, host])
+        if name is None and (
+            route == profile.SHARED or self.platform.customNames.enabled
+        ):
+            host = fresh_hostname(domain)
+        elif (
+            name
+            and self.platform.customNames.permits(name)
+            and len(name) + 1 + len(domain) <= 253
+        ):
+            host = f"{name}.{domain}"
+        else:
+            raise HTTPException(422, "Choose an available lowercase DNS label")
+
+        token = self.signer.dumps(["draft", str(record.id), actor, port, host, route])
         return {"url": f"https://{host}/", "token": token}
 
-    def draft_hostname(self, token, record, actor, port):
+    def draft_hostname(self, token, record, actor, port, route=profile.SHARED):
         try:
-            kind, sandbox, owner, number, host = self.signer.loads(token, max_age=900)
-            if [kind, sandbox, owner, number] != [
-                "draft",
-                str(record.id),
-                actor,
-                port,
-            ] or host.partition(".")[2] != self.platform.sharedRouting.domain:
+            claims = self.signer.loads(token, max_age=900)
+            if not isinstance(claims, list):
+                raise ValueError
+            # Original drafts were issued exclusively for the shared route.
+            if len(claims) == 5:
+                claims.append(profile.SHARED)
+            kind, sandbox, owner, number, host, selected = claims
+            choice = (
+                self.platform.sharedRouting
+                if route == profile.SHARED
+                else self.platform.routes.get(route)
+            )
+            label, _, domain = host.partition(".")
+            if (
+                [kind, sandbox, owner, number, selected]
+                != ["draft", str(record.id), actor, port, route]
+                or not choice
+                or domain != choice.domain
+                or not (
+                    self.platform.customNames.permits(label)
+                    or (
+                        (route == profile.SHARED or self.platform.customNames.enabled)
+                        and re.fullmatch(r"app-[a-z2-7]{26}", label)
+                    )
+                )
+            ):
                 raise ValueError
             return host
         except (BadData, TypeError, ValueError):
@@ -105,7 +141,7 @@ class Access:
             host is not None and host != profile.hostname(record, route, port, entry)
         ):
             raise HTTPException(
-                404 if host and host.startswith("app-") else 403,
+                404 if host and not host.startswith("s-") else 403,
                 "Preview route is unavailable",
             )
         if not sharing(entry).allows(visitor, record.owner):
@@ -213,20 +249,46 @@ class Access:
             raise SignInRequired()
         return target, port, entry["revision"]
 
-    def route(self, host, store=None):
+    def route(self, host, store=None, *, app_listener=None):
         label, _, domain = host.partition(".")
+        ingress_domains = {route.domain for route in self.platform.routes.values()}
+        shared_domain = self.platform.sharedRouting.domain
+        generated = re.fullmatch(r"app-[a-z2-7]{26}", label)
         if (
             self.platform.enabled
-            and domain == self.platform.sharedRouting.domain
-            and re.fullmatch(r"app-[a-z2-7]{26}", label)
+            and domain
+            and len(host) <= 253
+            and (generated or self.platform.customNames.permits(label))
         ):
+            if (
+                domain not in ingress_domains
+                and domain != shared_domain
+                or app_listener is True
+                and domain != shared_domain
+                or app_listener is False
+                and domain not in ingress_domains
+            ):
+                raise HTTPException(404, "App unavailable")
             target = store.metadata.lookup_app_route(host) if store else None
             if target:
+                if (
+                    app_listener is not None
+                    and domain == shared_domain
+                    and domain in ingress_domains
+                ):
+                    entry = store.metadata.exposed_port_entries(*target).get(
+                        str(target[1])
+                    )
+                    if not entry or app_listener != (
+                        entry["desired"].get("route") == "shared"
+                    ):
+                        raise HTTPException(404, "App unavailable")
                 return target
             raise HTTPException(404, "App unavailable")
         match = re.fullmatch(r"s-([a-f0-9]{32})-p([1-9][0-9]{0,4})", label)
         if (
-            not match
+            app_listener is True
+            or not match
             or domain not in {route.domain for route in self.platform.routes.values()}
             or int(match[2]) > 65535
         ):

@@ -76,3 +76,7 @@
   .port-editor { padding: 16px; }
   .port-editor-fields { padding: 10px; }
 }
+
+.port-editor-advanced summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+.port-editor-advanced[open] summary { margin-bottom: 10px; }
+.port-editor-advanced small { display: block; margin-top: 6px; color: var(--muted); }

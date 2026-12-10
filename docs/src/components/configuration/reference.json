@@ -857,6 +857,23 @@
       "default": ""
     },
     {
+      "path": "settings.exposedPorts.customNames.enabled",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "path": "settings.exposedPorts.customNames.reserved",
+      "type": "array",
+      "default": [],
+      "maxItems": 256
+    },
+    {
+      "path": "settings.exposedPorts.customNames.deniedPatterns",
+      "type": "array",
+      "default": [],
+      "maxItems": 64
+    },
+    {
       "path": "settings.exposedPorts.sharedRouting.domain",
       "type": "string",
       "default": ""

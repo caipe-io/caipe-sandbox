@@ -1,9 +1,11 @@
 """Deployment policy and the subset of ports offered by a profile."""
 
+import re
 from functools import cached_property
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
+from pydantic_core import SchemaError, SchemaValidator, core_schema
 from typing import Annotated
 
 Port = Annotated[int, Field(strict=True, ge=1, le=65535)]
@@ -44,11 +46,47 @@ class SharedRoute(BaseModel):
     label: str = Field(default="Shared app endpoint", min_length=1, max_length=80)
 
 
+class CustomNames(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    enabled: bool = False
+    reserved: list[Annotated[str, Field(pattern=rf"^{DNS_LABEL}$")]] = Field(
+        default_factory=list, max_length=256
+    )
+
+    deniedPatterns: list[Annotated[str, Field(min_length=1, max_length=256)]] = Field(
+        default_factory=list, max_length=64
+    )
+    _patterns: list[SchemaValidator] = PrivateAttr(default_factory=list)
+
+    @model_validator(mode="after")
+    def compile_patterns(self):
+        try:
+            self._patterns = [
+                SchemaValidator(
+                    core_schema.str_schema(pattern=pattern, regex_engine="rust-regex")
+                )
+                for pattern in self.deniedPatterns
+            ]
+        except SchemaError as exc:
+            raise ValueError(f"Invalid custom hostname deny pattern: {exc}") from exc
+        return self
+
+    def permits(self, name):
+        return (
+            self.enabled
+            and re.fullmatch(DNS_LABEL, name) is not None
+            and not name.startswith(("app-", "s-", "xn--"))
+            and name not in self.reserved
+            and not any(pattern.isinstance_python(name) for pattern in self._patterns)
+        )
+
+
 class Platform(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     enabled: bool = False
     sessionSeconds: int = Field(default=3600, ge=60, le=86400)
     domain: str = Field(default="", max_length=210, pattern=rf"^$|{DNS_NAME}")
+    customNames: CustomNames = Field(default_factory=CustomNames)
     sharedRouting: SharedRoute = Field(default_factory=SharedRoute)
     ingress: IngressSettings = Field(default_factory=IngressSettings)
     allowedPorts: Ports = Field(default_factory=list)
@@ -106,10 +144,15 @@ class Platform(BaseModel):
         return None
 
     def selected(self, entry):
-        if entry["desired"].get("route") == "shared":
+        desired = entry["desired"]
+        if desired.get("customName") and not self.customNames.permits(desired["customName"]):
+            return None
+        if desired.get("route") == "shared":
             return self.sharedRouting if self.enabled and self.sharedRouting.domain else None
-        name = entry["desired"].get("ingressClass", self.ingress.className)
-        return self.routes.get(name)
+        route = self.routes.get(desired.get("ingressClass", self.ingress.className))
+        if route and desired.get("hostname") and desired["hostname"].partition(".")[2] != route.domain:
+            return None
+        return route
 
     def validate_origin(self, origin):
         host = urlsplit(origin).hostname or ""
@@ -153,7 +196,7 @@ def policy(store):
 
 
 def hostname(record, route, port, entry=None):
-    if isinstance(route, SharedRoute):
+    if isinstance(route, SharedRoute) or (entry and entry["desired"].get("hostname")):
         host = entry.get("hostname") if entry else None
         return host if host and host.partition(".")[2] == route.domain else None
     return f"s-{record.id.hex}-p{port}.{route.domain}"

@@ -500,7 +500,8 @@ def test_explicit_distinct_scopes_remain_supported():
     asyncio.run(scenario())
 
 
-def test_owner_manages_allowed_ports_through_mcp(monkeypatch):
+@pytest.mark.parametrize("custom_names", [False, True])
+def test_owner_manages_allowed_ports_through_mcp(monkeypatch, custom_names):
     from portal.integrations.exposed_ports import kubernetes_ingress, reconcile
     from test_exposed_ports import MULTI_CLASS
 
@@ -514,7 +515,7 @@ def test_owner_manages_allowed_ports_through_mcp(monkeypatch):
         browser_mode="oidc",
         settings_overrides={
             "profiles": json.dumps(profiles),
-            "exposed_ports": json.dumps(MULTI_CLASS),
+            "exposed_ports": json.dumps({**MULTI_CLASS, "customNames": {"enabled":custom_names}}),
         },
     )
     (cr,) = kube.items.values()
@@ -548,9 +549,12 @@ def test_owner_manages_allowed_ports_through_mcp(monkeypatch):
         details = await client.call_tool("get_sandbox", target)
         assert details.structured_content["exposed_ports"] == {
             "allowed_ports": [3000, 8080],
+            "custom_names": custom_names,
             "can_manage": True,
         }
         listing = await client.call_tool("list_exposed_ports", target)
+        assert listing.structured_content["custom_names"] is custom_names
+        assert "request the user" in tools["expose_port"].description
         assert listing.structured_content["available_ports"] == [3000, 8080]
         assert listing.structured_content["default_route"] == "internal"
         for port in (9999, 8000, True):
@@ -558,6 +562,9 @@ def test_owner_manages_allowed_ports_through_mcp(monkeypatch):
                 await client.call_tool("expose_port", {**target, "port": port})
             ).is_error
         assert [c["name"] for c in listing.structured_content["ingress_classes"]] == ["internal", "external"]
+        named = {**target, "port": 8080, "ingress_class": "external", "custom_name": "xyz"}
+        result = await client.call_tool("expose_port", named)
+        assert result.is_error is (not custom_names)
         for port in (3000, 8080):
             assert not (
                 await client.call_tool("expose_port", {**target, "port": port, "ingress_class": "external" if port == 8080 else "internal"})
@@ -582,7 +589,7 @@ def test_owner_manages_allowed_ports_through_mcp(monkeypatch):
                 "ready": True,
                 "status": "Route observed",
                 "sharing": "private",
-                "url": f"https://s-{UUID(identity).hex}-p8080.apps.example.net/",
+                "url": "https://xyz.apps.example.net/" if custom_names else f"https://s-{UUID(identity).hex}-p8080.apps.example.net/",
             }
         assert (
             store.metadata.exposed_port_entries(identity)["8080"]

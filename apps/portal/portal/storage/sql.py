@@ -441,7 +441,7 @@ class SQLMetadataStore:
             }
             number = int(slot)
             shared = desired.get("route") == "shared"
-            if new_hostname or not (shared and desired["enabled"]):
+            if new_hostname or not ((shared or desired.get("hostname")) and desired["enabled"]):
                 connection.execute(app_routes.update().where(
                     app_routes.c.sandbox_id == str(sandbox_id), app_routes.c.slot == str(slot)
                 ).values(sandbox_id=None, slot=None))
@@ -451,7 +451,7 @@ class SQLMetadataStore:
                         hostname=new_hostname, sandbox_id=str(sandbox_id), slot=str(slot)
                     ))
                 except sa.exc.IntegrityError:
-                    raise Conflict("App URL already claimed. Generate a new link and save again.") from None
+                    raise Conflict("App URL already claimed or retired. Choose a new name or generate another link.") from None
             if desired["enabled"]:
                 ports[number] = {
                     "port": number,

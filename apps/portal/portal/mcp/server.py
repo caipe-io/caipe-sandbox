@@ -335,6 +335,7 @@ class MCPService:
                     arguments["port"],
                     enabled=action == "expose_port",
                     ingress_class=arguments.get("ingress_class"),
+                    custom_name=arguments.get("custom_name"),
                 )
                 event(
                     "mcp_port_update",

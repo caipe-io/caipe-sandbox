@@ -27,7 +27,7 @@ def route_metadata(record, settings, entry):
 
 def desired_route(record, platform, settings, entry):
     route = platform.selected(entry)
-    host = profile.hostname(record, route, entry["slot"])
+    host = profile.hostname(record, route, entry["slot"], entry)
     return {
         "apiVersion": "networking.k8s.io/v1",
         "kind": "Ingress",
