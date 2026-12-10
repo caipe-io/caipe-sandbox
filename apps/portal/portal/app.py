@@ -127,7 +127,7 @@ class MCPPeerRequest(BaseModel):
     wait_ms: int = Field(default=1000, ge=0, le=20000)
 
 
-def create_app(settings=None, store=None, upstream=None, workspace=None):
+def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_port=None):
     settings = settings or Settings.from_env()
     DatabaseSettings(
         url=settings.database_url, expected_backend=settings.database_backend
@@ -329,7 +329,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
     from .integrations.exposed_ports.proxy import PreviewHosts
 
     previews = Access(settings)
-    app.add_middleware(PreviewHosts, portal=app, access=previews)
+    app.add_middleware(PreviewHosts, portal=app, access=previews, app_port=app_port)
 
     async def current_principal(connection):
         principal = await auth.principal(connection, app.state.upstream)

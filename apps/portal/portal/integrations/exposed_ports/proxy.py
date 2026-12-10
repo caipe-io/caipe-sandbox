@@ -152,7 +152,8 @@ def close_unused_socket(task):
 
 
 class PreviewHosts:
-    def __init__(self, app, *, portal, access):
+    def __init__(self, app, *, portal, access, app_port=None):
+        self.app_port = app_port
         self.app, self.portal, self.access = app, portal, access
         self.slots = asyncio.Semaphore(MAX_CONNECTIONS)
         self.connecting = set()
@@ -166,13 +167,13 @@ class PreviewHosts:
         )
         host = host.removesuffix(":443").rstrip(".")
         local_host, local_port = scope.get("server") or ("", 0)
-        app_listener = local_port == 8001
+        app_listener = self.app_port is not None and local_port == self.app_port
         if app_listener:
             if (
                 scope["type"] == "http"
                 and scope["method"] == "GET"
                 and scope["path"] == "/readyz"
-                and host in {local_host, f"{local_host}:8001", f"[{local_host}]:8001"}
+                and host in {local_host, f"{local_host}:{local_port}", f"[{local_host}]:{local_port}"}
             ):
                 try:
                     self.portal.state.drain.require_accepting()

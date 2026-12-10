@@ -1073,7 +1073,7 @@ def test_shared_hostname_retirement_across_replicas(setup, monkeypatch):
         return front
 
     monkeypatch.setattr(preview, "connect", connect)
-    with TestClient(create_app(settings, peer, Omnigent()), base_url=CAIPE.origin) as reader:
+    with TestClient(create_app(settings, peer, Omnigent(), app_port=8001), base_url=CAIPE.origin) as reader:
         def get(host, path="/", **kwargs):
             return reader.get("http://127.0.0.1:8001" + path, headers={"host": host}, **kwargs)
 
@@ -1113,8 +1113,71 @@ def test_shared_hostname_retirement_across_replicas(setup, monkeypatch):
                             data={"ticket": late_login["ticket"]}, follow_redirects=False)
         assert stale.status_code == 404
         assert get(third).text == "ok"
+
+        # Keep a real upstream WebSocket open on B while A revokes the link.
+        from fastapi import FastAPI, WebSocket
+        from starlette.websockets import WebSocketDisconnect
+        from portal.integrations.exposed_ports import proxy
+        from test_caipe_transport import running
+
+        app = FastAPI()
+
+        @app.websocket("/echo")
+        async def echo(ws: WebSocket):
+            await ws.accept()
+            await ws.send_text(await ws.receive_text())
+            await ws.receive()
+
+        with running(app) as upstream:
+            monkeypatch.setattr(proxy, "RECHECK_SECONDS", 0.1)
+            monkeypatch.setattr(preview, "connect", lambda *_: socket.create_connection(
+                ("127.0.0.1", urlsplit(upstream).port), timeout=2
+            ))
+            with reader.websocket_connect("ws://127.0.0.1:8001/echo", headers={
+                "host": third, "origin": f"https://{third}",
+            }) as ws:
+                ws.send_text("connected")
+                assert ws.receive_text() == "connected"
+                assert edit(writer, path, 8080, action="share", sharing={"mode": "private"}).is_success
+                with pytest.raises(WebSocketDisconnect) as closed:
+                    ws.receive_text()
+                assert closed.value.code == 1008
         assert edit(writer, path, 8080, action="remove").is_success
         assert get(third).status_code == 404
         reconcile.sync(None, store, sandbox.record.id, "8080")
         assert not ingress.mock_calls
         assert len(backend_calls) == 3
+
+
+@pytest.mark.parametrize("setup", ["shared"], indirect=True)
+def test_portal_and_app_sockets_dispatch_by_local_port(setup):
+    import time
+    import httpx
+    import uvicorn
+    from portal.sandboxes import Store
+
+    _, store, _, _, sandbox = setup
+    catalog = store._backend(sandbox.record).catalog
+    settings = replace(store.settings, database_url=str(store.metadata.engine.url))
+    peer = Store(settings, custom=catalog.custom, core=catalog.core, namespaces=catalog.namespaces)
+    with socket.create_server(("127.0.0.1", 0)) as portal, socket.create_server(("127.0.0.1", 0)) as apps:
+        app_port = apps.getsockname()[1]
+        app = create_app(settings, peer, Omnigent(), app_port=app_port)
+        server = uvicorn.Server(uvicorn.Config(app, lifespan="on", log_config=None))
+        worker = threading.Thread(target=server.run, kwargs={"sockets": [portal, apps]}, daemon=True)
+        worker.start()
+        try:
+            until = time.monotonic() + 10
+            while not server.started:
+                assert worker.is_alive() and time.monotonic() < until
+                time.sleep(0.01)
+            with httpx.Client(trust_env=False) as client:
+                front = f"http://127.0.0.1:{portal.getsockname()[1]}"
+                edge = f"http://127.0.0.1:{app_port}"
+                assert client.get(front + "/healthz").status_code == 200
+                assert client.get(edge + "/readyz").status_code == 200
+                assert client.get(edge + "/healthz", headers={"Host": "portal.example.test"}).status_code == 404
+        finally:
+            server.should_exit = True
+            worker.join(timeout=10)
+            assert not worker.is_alive()
