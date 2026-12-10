@@ -436,7 +436,9 @@
         "exposedPorts": {
           "type": "object", "additionalProperties": false,
           "if": {"required": ["enabled"], "properties": {"enabled": {"const": true}}},
-          "then": {
+          "then": {"anyOf": [
+            {"required": ["sharedAlb"], "properties": {"sharedAlb": {"required": ["domain"], "properties": {"domain": {"minLength": 1}}}}},
+            {
             "required": ["domain", "ingress"],
             "properties": {
               "domain": {"minLength": 1},
@@ -445,8 +447,11 @@
                 "properties": {"className": {"minLength": 1}, "tlsSecret": {"minLength": 1}}
               }
             }
-          },
+          }]},
           "properties": {
+            "sharedAlb": {"type": "object", "additionalProperties": false, "properties": {
+              "domain": {"type": "string", "maxLength": 210}, "label": {"type": "string", "minLength": 1, "maxLength": 80}
+            }},
             "enabled": {"type": "boolean"},
             "domain": {"type": "string"},
             "ingress": {

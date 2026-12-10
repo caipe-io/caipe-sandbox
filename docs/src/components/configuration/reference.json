@@ -857,6 +857,16 @@
       "default": ""
     },
     {
+      "path": "settings.exposedPorts.sharedAlb.domain",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "path": "settings.exposedPorts.sharedAlb.label",
+      "type": "string",
+      "default": "Shared app endpoint"
+    },
+    {
       "path": "settings.exposedPorts.ingress.className",
       "type": "string",
       "default": ""

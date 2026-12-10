@@ -2,13 +2,17 @@
 
 from typing import Literal
 
+from .access import Access, fresh_hostname
+
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ...telemetry import event, span
 from .sharing import PortSharing, sharing, visible_ports
 from .profile import (
     Port,
+    SHARED,
+    SharedRoute,
     hostname,
     options,
     policy,
@@ -30,6 +34,7 @@ class Change(BaseModel):
     ingressClass: str | None = None
     sharing: PortSharing | None = None
     port: Port
+    draft: str | None = Field(default=None, max_length=2048)
 
 
 def read(backend, native, record):
@@ -46,11 +51,22 @@ def read(backend, native, record):
         for key, entry in active.items()
         if routes[key] and int(key) in allowed
     }
+    ingresses = {
+        key: entry
+        for key, entry in eligible.items()
+        if not isinstance(routes[key], SharedRoute)
+    }
     statuses = (
-        KubernetesIngress().statuses(store.settings, record, platform, eligible)
-        if eligible
+        KubernetesIngress().statuses(store.settings, record, platform, ingresses)
+        if ingresses
         else {}
     )
+    for key in eligible.keys() - ingresses.keys():
+        ready = bool(hostname(record, routes[key], key, eligible[key]))
+        statuses[key] = {
+            "status": "App route configured" if ready else "App route unavailable",
+            "ready": ready,
+        }
     unrestricted = isinstance(allowed, range)
     return {
         "any_port": unrestricted,
@@ -61,7 +77,12 @@ def read(backend, native, record):
                 "url_template": f"https://{hostname(record, choice, '{port}')}/",
             }
             for choice in platform.routes.values()
-        ],
+        ]
+        + (
+            [{"name": SHARED, "label": platform.sharedAlb.label, "shared": True}]
+            if platform.enabled and platform.sharedAlb.domain
+            else []
+        ),
         "available": [
             {
                 "port": port,
@@ -75,7 +96,9 @@ def read(backend, native, record):
                 "port": int(key),
                 "revision": active[key]["revision"],
                 "sharing": sharing(active[key]).model_dump(),
-                "ingress_class": active[key]["desired"].get(
+                "ingress_class": SHARED
+                if active[key]["desired"].get("route") == "shared"
+                else active[key]["desired"].get(
                     "ingressClass", platform.ingress.className
                 ),
                 **statuses.get(
@@ -87,8 +110,8 @@ def read(backend, native, record):
                         "ready": False,
                     },
                 ),
-                "url": f"https://{hostname(record, routes[key], key)}/"
-                if key in eligible
+                "url": f"https://{hostname(record, routes[key], key, active[key])}/"
+                if key in eligible and (key in ingresses or statuses[key]["ready"])
                 else None,
             }
             for key in sorted(active, key=int)
@@ -126,8 +149,11 @@ def _apply(store, sandbox, update, actor, change):
     if change.action == "remove" and change.sharing is not None:
         raise HTTPException(422, "Sharing cannot be set when removing a port")
     platform = policy(store)
+    offered = set(platform.routes)
+    if platform.enabled and platform.sharedAlb.domain:
+        offered.add(SHARED)
     if change.ingressClass is not None and (
-        change.action != "add" or change.ingressClass not in platform.routes
+        change.action != "add" or change.ingressClass not in offered
     ):
         raise HTTPException(
             422, "Choose an offered Ingress class when exposing a new port"
@@ -141,7 +167,11 @@ def _apply(store, sandbox, update, actor, change):
     if change.action == "add":
         if change.port not in platform.ports(options(record)):
             raise HTTPException(422, "Port is outside the profile or platform policy")
-        desired["ingressClass"] = change.ingressClass or platform.ingress.className
+        route = change.ingressClass or platform.ingress.className or SHARED
+        if route == SHARED:
+            desired["route"] = "shared"
+        else:
+            desired["ingressClass"] = route
         if change.sharing is not None:
             desired["sharing"] = change.sharing.model_dump()
         if previous is not None:
@@ -152,12 +182,36 @@ def _apply(store, sandbox, update, actor, change):
             raise HTTPException(409, "Expose a port after the sandbox is running")
     elif change.action == "remove" and update.native_revision == "none":
         raise HTTPException(409, "Port is already removed")
+    new_hostname = None
+    shared = desired.get("route") == "shared"
+    was_public = bool(previous and previous.get("sharing", {}).get("mode") == "link")
+    public = desired.get("sharing", {}).get("mode") == "link"
+    rotate = shared and (previous is None or was_public != public)
+    if change.draft and not (rotate and public):
+        raise HTTPException(422, "A draft is only valid for a new anonymous app URL")
+    if rotate:
+        if (
+            not platform.enabled
+            or not platform.sharedAlb.domain
+            or change.port not in platform.ports(options(record))
+        ):
+            raise HTTPException(
+                422, "Shared route unavailable; remove the exposure to revoke it"
+            )
+        new_hostname = (
+            Access(store.settings).draft_hostname(
+                change.draft, record, actor, change.port
+            )
+            if change.draft
+            else fresh_hostname(platform.sharedAlb.domain)
+        )
     store.metadata.save_exposed_port(
         record.id,
         change.port,
         update.native_revision,
         desired,
         update.revision,
+        new_hostname=new_hostname,
     )
     event(
         "exposed_port_update",
@@ -168,6 +222,9 @@ def _apply(store, sandbox, update, actor, change):
         sandbox_id=str(record.id),
         action=change.action,
         port=change.port,
+        route=desired.get("route", "ingress")
+        if desired["enabled"]
+        else (previous or {}).get("route", "ingress"),
         previous_ingress_class=previous.get("ingressClass") if previous else None,
         previous_sharing_mode=sharing({"desired": previous}).mode if previous else None,
         ingress_class=desired.get("ingressClass"),
@@ -184,7 +241,9 @@ def for_viewer(result, owner, viewer):
 
 
 def saved_ports(record):
-    return record.manifest.get("integrations", {}).get("exposedPorts", {}).get("ports", [])
+    return (
+        record.manifest.get("integrations", {}).get("exposedPorts", {}).get("ports", [])
+    )
 
 
 def badges(store, sandboxes, actor, *, admin=False):

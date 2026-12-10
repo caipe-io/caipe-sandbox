@@ -349,3 +349,48 @@ test("namespace sharing uses the common dialog and preserves per-person roles an
   await page.getByRole("button", {name:"Cancel"}).click();
   assert.equal(writes.length, 2);
 });
+
+
+test("shared app URL previews are inactive until the exact draft is saved", async t => {
+  const bundle = await build({
+    entryPoints:["web/integrations/exposed-ports/index.js"], bundle:true, write:false,
+    format:"iife", globalName:"panel", loader:{".css":"empty"},
+  });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const writes = [];
+  let drafts = 0;
+  await page.exposeFunction("savePort", edit => writes.push(edit.configuration));
+  await page.exposeFunction("prepare", () => {
+    drafts++;
+    return {url:"https://app-" + (drafts === 1 ? "g" : "h").repeat(26) + ".apps.example.net/", token:"draft-" + drafts};
+  });
+  await page.setContent(dialogs);
+  await page.addStyleTag({content:styles});
+  await page.addScriptTag({content:bundle.outputFiles[0].text});
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {value:{writeText: value => { window.copied = value; }}});
+    return window.panel.openPanel(document.querySelector("dialog"), {
+      read:() => ({uid:"demo", revision:1, can_edit:true, editable:true, available:[{port:8080,revision:"none"}],
+        exposures:[], ingress_classes:[{name:"internal",label:"Internal"}, {name:"@shared",label:"Public apps",shared:true}]}),
+      apply:window.savePort, draftAppUrl:window.prepare,
+    }, {state:"Running"});
+  });
+  async function showDraft() {
+    await page.getByRole("button", {name:"Expose new port"}).click();
+    await page.getByLabel("Route", {exact:true}).selectOption("@shared");
+    await page.getByLabel("Sharing with").selectOption("link");
+    await page.getByText("Becomes active when you save.").waitFor();
+    await page.getByRole("button", {name:"Copy link",exact:true}).click();
+    return page.evaluate(() => window.copied);
+  }
+  const first = await showDraft();
+  await page.getByRole("button", {name:"Cancel"}).click();
+  assert.equal(writes.length, 0);
+  const second = await showDraft();
+  assert.notEqual(first, second);
+  assert.equal(await page.getByLabel("App URL").inputValue(), second);
+  await page.getByRole("button", {name:"Save",exact:true}).click();
+  assert.deepEqual(writes, [{action:"add",port:8080,sharing:{mode:"link",people:[]},ingressClass:"@shared",draft:"draft-2"}]);
+});

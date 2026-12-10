@@ -54,6 +54,8 @@ def setup(monkeypatch, request):
     if getattr(request, "param", None) == "unrestricted":
         del offered["integrations"]["exposedPorts"]
         platform["allowedPorts"] = []
+    if getattr(request, "param", None) == "shared":
+        platform["sharedAlb"] = {"domain": "apps.example.test"}
     settings = replace(
         CAIPE, profiles=json.dumps(profiles), exposed_ports=json.dumps(platform),
         admin_emails=json.dumps(["operator@example.test"]),
@@ -104,6 +106,7 @@ def edit(
     action="add",
     sharing=None,
     ingress_class=None,
+    draft=None,
 ):
     form = browser.get(path, headers=headers()).json()
     current = next(
@@ -124,6 +127,7 @@ def edit(
             "configuration": {
                 "action": action,
                 "port": port,
+                **({"draft": draft} if draft else {}),
                 **(
                     {"ingressClass": ingress_class} if ingress_class is not None else {}
                 ),
@@ -1042,3 +1046,75 @@ def test_kata_guest_relay_serves_a_loopback_only_application():
             finally:
                 child.kill()
                 server.join(timeout=3)
+
+
+@pytest.mark.parametrize("setup", ["shared"], indirect=True)
+def test_shared_hostname_retirement_across_replicas(setup, monkeypatch):
+    from urllib.parse import urlsplit
+    from portal.sandboxes import Store
+
+    writer, store, ingress, _, sandbox = setup
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
+    catalog = store._backend(sandbox.record).catalog
+    settings = replace(store.settings, database_url=str(store.metadata.engine.url))
+    peer = Store(settings, custom=catalog.custom, core=catalog.core, namespaces=catalog.namespaces)
+    assert peer.metadata.engine is not store.metadata.engine
+    backend_calls = []
+
+    def connect(*args):
+        front, back = socket.socketpair()
+
+        def respond():
+            with back:
+                backend_calls.append(back.recv(4096))
+                back.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+
+        threading.Thread(target=respond, daemon=True).start()
+        return front
+
+    monkeypatch.setattr(preview, "connect", connect)
+    with TestClient(create_app(settings, peer, Omnigent()), base_url=CAIPE.origin) as reader:
+        def get(host, path="/", **kwargs):
+            return reader.get("http://127.0.0.1:8001" + path, headers={"host": host}, **kwargs)
+
+        def active():
+            return reader.get(path, headers=headers()).json()["exposures"][0]
+
+        draft = writer.post(path + "/ports/8080/draft", headers=headers()).json()
+        first = urlsplit(draft["url"]).hostname
+        assert get(first).status_code == 404
+        assert edit(writer, path, 8080, ingress_class="@shared", sharing={"mode": "link"}, draft=draft["token"]).is_success
+        assert active()["ready"] and active()["url"] == draft["url"]
+        assert get(first).text == "ok"
+        assert get("127.0.0.1:8001", "/readyz").status_code == 200
+        assert get(urlsplit(CAIPE.origin).hostname, API + "/profiles").status_code == 404
+        assert reader.get(draft["url"]).status_code == 404  # Control-plane socket.
+        assert edit(writer, path, 8080, action="share", sharing={"mode": "private"}).is_success
+        second = urlsplit(active()["url"]).hostname
+        assert get(first).status_code == 404 and get(second).status_code == 403
+        launch = writer.post(path + "/ports/8080/launch", headers=headers()).json()
+        assert urlsplit(launch["action"]).hostname == second
+        redeemed = reader.post("https://127.0.0.1:8001/.caipe/launch",
+                               headers={"host": second, "origin": CAIPE.origin},
+                               data={"ticket": launch["ticket"]}, follow_redirects=False)
+        assert redeemed.status_code == 303
+        assert reader.get("https://127.0.0.1:8001/", headers={
+            "host": second, "cookie": f"{COOKIE}={redeemed.cookies[COOKIE]}"
+        }).text == "ok"
+        late_login = writer.post(path + "/ports/8080/launch", headers=headers()).json()
+        assert edit(writer, path, 8080, action="share", sharing={"mode": "link"}, draft=draft["token"]).status_code == 409
+        assert urlsplit(active()["url"]).hostname == second
+        assert edit(writer, path, 8080, action="share", sharing={"mode": "link"}).is_success
+        third = urlsplit(active()["url"]).hostname
+        assert len({first, second, third}) == 3
+        assert get(first).status_code == get(second).status_code == 404
+        stale = reader.post("https://127.0.0.1:8001/.caipe/launch",
+                            headers={"host": second, "origin": CAIPE.origin},
+                            data={"ticket": late_login["ticket"]}, follow_redirects=False)
+        assert stale.status_code == 404
+        assert get(third).text == "ok"
+        assert edit(writer, path, 8080, action="remove").is_success
+        assert get(third).status_code == 404
+        reconcile.sync(None, store, sandbox.record.id, "8080")
+        assert not ingress.mock_calls
+        assert len(backend_calls) == 3

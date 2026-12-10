@@ -1036,6 +1036,10 @@ function configurationPanels(row, id, namespace) {
     const target = `${panelPath}/integrations/${encodeURIComponent(panel)}${panelQuery}`;
     return {
       read: () => api(target),
+      draftAppUrl: port => api(
+        "/sandboxes/" + encodeURIComponent(id) + "/integrations/exposedPorts/ports/" +
+        encodeURIComponent(port) + "/draft" + panelQuery, "POST",
+      ),
       searchPeople,
       launch:
         !admin && panel === "exposedPorts"

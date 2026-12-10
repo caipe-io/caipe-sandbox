@@ -109,6 +109,9 @@ spec:
       containers:
         - name: portal
           image: "{{ required "image.repository is required" .Values.image.repository }}@{{ required "image.digest is required" .Values.image.digest }}"
+          {{- if and .Values.settings.exposedPorts.enabled .Values.settings.exposedPorts.sharedAlb.domain }}
+          command: [python, -m, portal.app_listener]
+          {{- end }}
           lifecycle:
             preStop:
               exec:
@@ -116,6 +119,10 @@ spec:
           ports:
             - containerPort: 8000
               name: http
+            {{- if and .Values.settings.exposedPorts.enabled .Values.settings.exposedPorts.sharedAlb.domain }}
+            - containerPort: 8001
+              name: apps
+            {{- end }}
           env:
             {{- include "agent-sandbox-portal.database.env" . | nindent 12 }}
             - name: OTEL_SERVICE_NAME
@@ -292,6 +299,20 @@ spec:
     - name: http
       port: 8000
       targetPort: http
+{{- if and .Values.settings.exposedPorts.enabled .Values.settings.exposedPorts.sharedAlb.domain }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-apps
+spec:
+  selector:
+    app.kubernetes.io/name: {{ .Release.Name }}
+  ports:
+    - name: apps
+      port: 8001
+      targetPort: apps
+{{- end }}
 {{- if .Values.ingress.enabled }}
 ---
 apiVersion: networking.k8s.io/v1

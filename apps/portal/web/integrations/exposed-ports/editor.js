@@ -1,17 +1,21 @@
 import { openSharing } from "../../sharing-dialog.js";
 import { icon } from "../../icons.js";
 
-export function openPortEditor(state, exposure, searchPeople, save) {
+export function openPortEditor(state, exposure, searchPeople, save, draftAppUrl) {
   const access = exposure?.sharing || {mode:"private", people:[]};
   const classes = state.ingress_classes || [];
   const dialog = openSharing({
     title: exposure ? `Edit port ${exposure.port}` : "Expose new port",
     searchPeople, mode:access.mode, members:new Map(access.people.map(email => [email, "view"])),
-    save: (mode, members) => save({
-      action:exposure ? "share" : "add", port:portNumber(),
-      sharing:{mode, people:mode === "people" ? [...members.keys()] : []},
-      ...(!exposure && classes.length ? {ingressClass:route.value} : {}),
-    }),
+    save: async (mode, members) => {
+      if (needsDraft() && !draft?.token) throw new Error("Generate an app link before saving.");
+      await save({
+        action:exposure ? "share" : "add", port:portNumber(),
+        sharing:{mode, people:mode === "people" ? [...members.keys()] : []},
+        ...(!exposure && classes.length ? {ingressClass:route.value} : {}),
+        ...(needsDraft() ? {draft:draft.token} : {}),
+      });
+    },
   });
   dialog.classList.add("port-editor");
   const form = dialog.querySelector("form");
@@ -53,7 +57,7 @@ export function openPortEditor(state, exposure, searchPeople, save) {
     route.replaceChildren(...classes.map(choice => new Option(choice.label, choice.name)));
   }
   field("Application port", port);
-  if (exposure || classes.length > 1) field("Ingress class", route);
+  if (exposure || classes.length > 1) field(classes.some(item => item.shared) ? "Route" : "Ingress class", route);
   const usedPorts = (state.exposures || []).map(item => item.port);
   if (exposure || (!state.any_port && usedPorts.length)) {
     const hint = document.createElement("small");
@@ -78,10 +82,42 @@ export function openPortEditor(state, exposure, searchPeople, save) {
   const url = link.querySelector("input");
   const copy = link.querySelector("button");
   const feedback = link.querySelector("[role=status]");
-  function preview() {
-    const choice = classes.find(choice => choice.name === route.value);
+  let draft, generation = 0;
+  const choice = () => classes.find(item => item.name === (exposure?.ingress_class || route.value));
+  const needsDraft = () => choice()?.shared && audience.value === "link" && access.mode !== "link";
+  const regenerate = document.createElement("button");
+  regenerate.type = "button";
+  regenerate.className = "secondary button-compact";
+  regenerate.textContent = "Generate another link";
+  link.append(regenerate);
+  regenerate.onclick = () => preview();
+
+  async function preview() {
+    const version = ++generation;
+    draft = null;
+    regenerate.hidden = true;
+    copy.disabled = false;
     const validPort = port.value && port.validity.valid;
-    const address = exposure ? exposure.url : validPort && choice?.url_template?.replace("{port}", String(portNumber()));
+    if (needsDraft() && validPort) {
+      link.hidden = false;
+      url.value = "";
+      copy.disabled = true;
+      feedback.textContent = "Preparing link…";
+      try {
+        const candidate = await draftAppUrl(portNumber());
+        if (version !== generation || !dialog.open) return;
+        draft = candidate;
+        url.value = draft.url;
+        copy.disabled = false;
+        feedback.textContent = "Becomes active when you save.";
+      } catch (error) {
+        if (version !== generation) return;
+        feedback.textContent = error.message;
+      }
+      regenerate.hidden = false;
+      return;
+    }
+    const address = exposure ? exposure.url : validPort && choice()?.url_template?.replace("{port}", String(portNumber()));
     link.hidden = audience.value !== "link" || !address;
     url.value = address || "";
     feedback.textContent = "";

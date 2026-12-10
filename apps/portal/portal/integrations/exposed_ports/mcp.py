@@ -13,7 +13,7 @@ list_exposed_ports for an allowed HTTP port. Start the app and use run_command i
 to GET its expected page or health path on 127.0.0.1:<port> with a short timeout. Verify the
 expected HTTP status and content before reporting that the app responds locally.
 Call expose_port once. Poll list_exposed_ports with backoff and a bounded wait. ready=true means
-the owned Ingress matches the requested configuration. DNS, ingress controller updates and TLS
+the shared hostname is registered or the owned Ingress matches the requested configuration. DNS, ingress controller updates and TLS
 certificate issuance or loading can take longer. Report a conflict or persistent error to the
 owner and leave the exposure in place while waiting.
 Before asking the owner to open the app, use run_command in the same sandbox to check the exact HTTPS

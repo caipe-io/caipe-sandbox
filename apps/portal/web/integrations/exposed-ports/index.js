@@ -169,7 +169,7 @@ export async function openPanel(dialog, request, row, host=null) {
       await request.apply({uid:draft.uid, revision:draft.revision, native_revision:nativeRevision, configuration});
       await load();
       report(exposure ? `Access updated for port ${port}.` : `Port ${port} added.`);
-    });
+    }, request.draftAppUrl);
     modal.addEventListener("close", () => {
       if (current()) (list.querySelector(`[aria-label="Edit port ${exposure?.port}"]`) || add).focus();
     }, {once:true});
