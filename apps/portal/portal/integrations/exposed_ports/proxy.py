@@ -186,27 +186,25 @@ class PreviewHosts:
                 return await result(scope, receive, send)
         elif not HOST.match(host):
             domain = self.access.platform.sharedRouting.domain
-            if not domain or not host.endswith("." + domain):
+            domains = {domain} if domain else set()
+            domains.update(route.domain for route in self.access.platform.routes.values())
+            if not any(host.endswith("." + suffix) for suffix in domains):
                 return await self.app(scope, receive, send)
         ws = WebSocket(scope, receive, send) if scope["type"] == "websocket" else None
         request = ws if ws is not None else Request(scope, receive)
         route = None
         request_id = str(uuid4())
         try:
-            if app_listener:
-                if (
-                    not host.startswith("app-")
-                    or len([h for h, _ in scope["headers"] if h == b"host"]) != 1
-                ):
-                    raise HTTPException(404, "App unavailable")
-                self.portal.state.drain.require_accepting()
-            elif host.startswith("app-"):
+            if sum(h == b"host" for h, _ in scope["headers"]) != 1:
                 raise HTTPException(404, "App unavailable")
+            if app_listener:
+                self.portal.state.drain.require_accepting()
+
             if self.slots.locked():
                 raise HTTPException(503, "Preview capacity reached")
             async with self.slots:
                 route = await asyncio.to_thread(
-                    self.access.route, host, self.portal.state.store
+                    self.access.route, host, self.portal.state.store, app_listener=app_listener
                 )
                 result = await self.serve(request, ws, host)
         except HTTPException as exc:
@@ -286,7 +284,7 @@ class PreviewHosts:
             settings = store.settings
             url = f"{settings.origin.rstrip('/')}{settings.base_path}/preview/{sandbox.hex}/{port_number}"
             params = {"path": destination(target_path(request.scope))}
-            if host.startswith("app-"):
+            if not HOST.match(host):
                 params["app_host"] = host
             query = urlencode(params)
             return RedirectResponse(

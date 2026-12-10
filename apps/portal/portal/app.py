@@ -1132,7 +1132,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
         return JSONResponse(launch, headers={"Cache-Control": "no-store"})
 
     @app.post(prefix + "/api/sandboxes/{name}/integrations/exposedPorts/ports/{port}/draft")
-    async def draft_app_url(name: str, port: int, request: Request, namespace: str | None = None):
+    async def draft_app_url(name: str, port: int, request: Request, namespace: str | None = None, custom_name: str | None = None, route: str = "@shared"):
         store = app.state.store
         if namespace is not None:
             actor = await administrator(request)
@@ -1140,7 +1140,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
         else:
             actor = await user_target(request, name)
             sandbox = await asyncio.to_thread(store.get, name, actor)
-        return JSONResponse(previews.draft(sandbox.record, actor, port), headers={"Cache-Control": "no-store"})
+        return JSONResponse(previews.draft(sandbox.record, actor, port, custom_name, route), headers={"Cache-Control": "no-store"})
 
     @app.get(prefix + "/api/sandboxes/{name}/integrations/{panel}")
     async def integration_panel(

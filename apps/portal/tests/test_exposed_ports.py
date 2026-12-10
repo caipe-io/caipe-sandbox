@@ -60,6 +60,9 @@ def setup(monkeypatch, request):
         platform = {"enabled": True, "sharedRouting": {"domain": "apps.example.test"}}
     if getattr(request, "param", None) == "mixed":
         platform["ingress"] = {**platform["ingress"], "className": "nginx"}
+    if getattr(request, "param", None) == "custom":
+        platform["sharedRouting"] = {"domain": platform["domain"]}
+        platform["customNames"] = {"enabled": True, "reserved": ["www"], "deniedPatterns": ["^admin($|-)"]}
     settings = replace(
         CAIPE, profiles=json.dumps(profiles), exposed_ports=json.dumps(platform),
         admin_emails=json.dumps(["operator@example.test"]),
@@ -1269,3 +1272,48 @@ def test_advertised_default_matches_new_exposure(setup, expected):
     assert edit(browser, path, 8080).is_success
     exposure, = browser.get(path, headers=headers()).json()["exposures"]
     assert exposure["ingress_class"] == expected
+
+@pytest.mark.parametrize("setup", ["custom"], indirect=True)
+@pytest.mark.parametrize("route", ["@shared", "internal"])
+def test_custom_hostname_claim_and_permanent_retirement(setup, route):
+    from portal.sandboxes import Store
+    from portal.integrations.exposed_ports.access import Access
+    from fastapi import HTTPException
+
+    writer, store, ingress, _, sandbox = setup
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
+    draft_path = path + "/ports/8080/draft"
+    settings = replace(store.settings, database_url=str(store.metadata.engine.url))
+    catalog = store._backend(sandbox.record).catalog
+    peer = Store(settings, custom=catalog.custom, core=catalog.core, namespaces=catalog.namespaces)
+    access = Access(settings)
+    for name in ("www", "admin", "admin-api", "app-reserved", "bad.label", "two/parts"):
+        assert writer.post(draft_path, params={"route": route, "custom_name": name}, headers=headers()).status_code == 422
+    params = {"route": route, "custom_name": "xyz"}
+    draft = writer.post(draft_path, params=params, headers=headers()).json()
+    host = "xyz." + PLATFORM["domain"]
+    assert draft["url"] == f"https://{host}/"
+    shared = route == "@shared"
+    assert peer.metadata.lookup_app_route(host) is None
+    assert edit(writer, path, 8080, ingress_class=route, sharing={"mode": "link"}, draft=draft["token"]).is_success
+    assert access.route(host, peer, app_listener=shared)[1] == 8080
+    with pytest.raises(HTTPException) as denied:
+        access.route(host, peer, app_listener=not shared)
+    assert denied.value.status_code == 404
+    if not shared:
+        entry = store.metadata.exposed_port_entries(sandbox.record.id, 8080)["8080"]
+        route_spec = kubernetes_ingress.desired_route(sandbox.record, access.platform, settings, entry)["spec"]
+        assert route_spec["rules"][0]["host"] == host and route_spec["tls"][0]["hosts"] == [host]
+    assert edit(writer, path, 8080, action="share", sharing={"mode":"private"}).is_success
+    assert peer.metadata.lookup_app_route(host) is None
+    assert edit(writer, path, 8080, action="share", sharing={"mode":"link"}, draft=draft["token"]).status_code == 409
+    assert edit(writer, path, 8080, action="share", sharing={"mode":"link"}).is_success
+    with pytest.raises(HTTPException) as retired:
+        access.route(host, peer, app_listener=shared)
+    assert retired.value.status_code == 404
+
+
+def test_custom_names_reject_invalid_policy():
+    from portal.integrations.exposed_ports.profile import CustomNames
+    with pytest.raises(ValueError, match="Invalid custom hostname deny pattern"):
+        CustomNames(deniedPatterns=["("])

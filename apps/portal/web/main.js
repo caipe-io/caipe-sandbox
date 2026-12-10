@@ -1036,10 +1036,13 @@ function configurationPanels(row, id, namespace) {
     const target = `${panelPath}/integrations/${encodeURIComponent(panel)}${panelQuery}`;
     return {
       read: () => api(target),
-      draftAppUrl: port => api(
-        "/sandboxes/" + encodeURIComponent(id) + "/integrations/exposedPorts/ports/" +
-        encodeURIComponent(port) + "/draft" + panelQuery, "POST",
-      ),
+      draftAppUrl: (port, name, route) => {
+        const query = new URLSearchParams(panelQuery);
+        if (name) query.set("custom_name", name);
+        if (route) query.set("route", route);
+        return api("/sandboxes/" + encodeURIComponent(id) + "/integrations/exposedPorts/ports/" +
+          encodeURIComponent(port) + "/draft?" + query, "POST");
+      },
       searchPeople,
       launch:
         !admin && panel === "exposedPorts"

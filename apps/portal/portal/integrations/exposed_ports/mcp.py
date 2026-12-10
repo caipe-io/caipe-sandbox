@@ -13,6 +13,9 @@ list_exposed_ports for an allowed HTTP port. Start the app and use run_command i
 to GET its expected page or health path on 127.0.0.1:<port> with a short timeout. Verify the
 expected HTTP status and content before reporting that the app responds locally.
 list_exposed_ports returns ingress_classes with platform labels and a default_route name for new ports.
+If custom_names is true, ask the user to approve the exact custom subdomain before passing
+custom_name. Otherwise omit custom_name and use the generated URL. Never invent or claim a name
+on the user's behalf. Choosing a name does not authorize public sharing.
 Omit ingress_class to accept that default. An existing port keeps its route when the class is omitted.
 To switch routes, confirm the interruption and reset of sharing with the owner before removing the
 exposure and creating it again. The new exposure is private and its URL can change.
@@ -46,9 +49,13 @@ def register(service):
         )
     )
     async def expose_port(
-        sandbox_id: str, port: Port, ingress_class: str | None = None
+        sandbox_id: str, port: Port, ingress_class: str | None = None, custom_name: str | None = None
     ) -> CallToolResult:
         """Expose an allowed HTTP port of your running sandbox at an HTTPS hostname. New ports are private and use list_exposed_ports.default_route unless you select another ingress_class by name. Repeating without a class preserves an existing exposure. To change its class, confirm with the owner, remove_exposed_port, then expose_port again. This interrupts access, resets sharing and can change the URL.
+
+        When list_exposed_ports.custom_names is true, request the user's permission for the exact
+        custom_name first. Without approval omit custom_name to use the generated hostname. A name
+        never changes sharing. Turning off public sharing permanently retires the public name.
 
         Exposing a port only routes traffic. For example, to keep a web server running after
         reboot, get the user's permission, use save_workspace_file to configure a supervised
@@ -56,7 +63,7 @@ def register(service):
         before exposing its port.
         """
         return await service.tool(
-            "expose_port", sandbox_id=sandbox_id, port=port, ingress_class=ingress_class
+            "expose_port", sandbox_id=sandbox_id, port=port, ingress_class=ingress_class, custom_name=custom_name
         )
 
     @service.server.tool(
@@ -81,6 +88,7 @@ def capability(platform, sandbox, actor):
     allowed = platform.ports(profile.options(sandbox.record))
     return {
         "exposed_ports": {
+            "custom_names": platform.customNames.enabled,
             "allowed_ports": [] if isinstance(allowed, range) else allowed,
             **({"any_port": True} if isinstance(allowed, range) else {}),
             "can_manage": actor.role in {"user", "admin"},
@@ -98,6 +106,7 @@ def port_panel(store, sandbox, actor):
 
 def summary(state):
     return {
+        "custom_names": state.get("custom_names", False),
         **({"any_port": True} if state.get("any_port") else {}),
         "ingress_classes": state["ingress_classes"],
         "default_route": state["default_route"],
@@ -120,11 +129,13 @@ def list_ports(store, sandbox, actor):
     return summary(port_panel(store, sandbox, actor))
 
 
-def set_port(store, sandbox, actor, port, *, enabled, ingress_class=None):
+def set_port(store, sandbox, actor, port, *, enabled, ingress_class=None, custom_name=None):
     state = port_panel(store, sandbox, actor)
     active = next(
         (entry for entry in state["exposures"] if entry["port"] == port), None
     )
+    if custom_name is not None and active and active.get("custom_name") != custom_name:
+        raise HTTPException(409, "Existing exposure has a different hostname. Confirm before removing and re-exposing it.")
     if enabled and active and not active["url"]:
         raise HTTPException(422, "Port is outside the profile or platform policy")
     if (
@@ -152,6 +163,7 @@ def set_port(store, sandbox, actor, port, *, enabled, ingress_class=None):
         native_revision=entry["revision"],
         configuration={
             "action": "add" if enabled else "remove",
+            **({"customName": custom_name} if custom_name is not None else {}),
             "port": port,
             **({"ingressClass": ingress_class} if ingress_class is not None else {}),
         },

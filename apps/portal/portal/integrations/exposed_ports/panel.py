@@ -34,6 +34,7 @@ class Change(BaseModel):
     ingressClass: str | None = None
     sharing: PortSharing | None = None
     port: Port
+    customName: str | None = Field(default=None, min_length=1, max_length=63)
     draft: str | None = Field(default=None, max_length=2048)
 
 
@@ -70,6 +71,7 @@ def read(backend, native, record):
     unrestricted = isinstance(allowed, range)
     return {
         "any_port": unrestricted,
+        "custom_names": platform.customNames.enabled,
         "default_route": platform.default_route,
         "ingress_classes": [
             {
@@ -96,6 +98,7 @@ def read(backend, native, record):
             {
                 "port": int(key),
                 "revision": active[key]["revision"],
+                "custom_name": active[key]["desired"].get("customName"),
                 "sharing": sharing(active[key]).model_dump(),
                 "ingress_class": SHARED
                 if active[key]["desired"].get("route") == "shared"
@@ -105,7 +108,9 @@ def read(backend, native, record):
                 **statuses.get(
                     key,
                     {
-                        "status": "Ingress class no longer offered"
+                        "status": "Custom hostname disabled by policy"
+                        if active[key]["desired"].get("customName") and not platform.customNames.permits(active[key]["desired"]["customName"])
+                        else "Ingress class no longer offered"
                         if platform.enabled and routes[key] is None
                         else "Disabled by policy",
                         "ready": False,
@@ -187,25 +192,55 @@ def _apply(store, sandbox, update, actor, change):
     shared = desired.get("route") == "shared"
     was_public = bool(previous and previous.get("sharing", {}).get("mode") == "link")
     public = desired.get("sharing", {}).get("mode") == "link"
-    rotate = shared and (previous is None or was_public != public)
-    if change.draft and not (rotate and public):
-        raise HTTPException(422, "A draft is only valid for a new anonymous app URL")
-    if rotate:
+    selected = (
+        SHARED if shared else desired.get("ingressClass", platform.ingress.className)
+    )
+    choice = platform.sharedRouting if shared else platform.routes.get(selected)
+    managed = shared or desired.get("hostname") or platform.customNames.enabled
+    keep_name = desired.get("customName") and not was_public
+    rotate = (
+        managed
+        and desired["enabled"]
+        and (previous is None or was_public != public and not keep_name)
+    )
+    if change.customName is not None:
+        if (
+            change.action != "add"
+            or change.draft
+            or not platform.customNames.permits(change.customName)
+        ):
+            raise HTTPException(422, "Custom subdomain unavailable")
+        new_hostname = f"{change.customName}.{choice.domain}"
+        if len(new_hostname) > 253:
+            raise HTTPException(422, "App hostname is too long")
+        desired["customName"] = change.customName
+    elif change.draft:
+        if not public or was_public:
+            raise HTTPException(
+                422, "A draft is only valid for a new anonymous app URL"
+            )
+        new_hostname = Access(store.settings).draft_hostname(
+            change.draft, record, actor, change.port, selected
+        )
+        label = new_hostname.split(".", 1)[0]
+        desired.pop("customName", None)
+        if platform.customNames.permits(label):
+            desired["customName"] = label
+    elif rotate:
         if (
             not platform.enabled
-            or not platform.sharedRouting.domain
+            or not choice
+            or not choice.domain
             or change.port not in platform.ports(options(record))
         ):
             raise HTTPException(
-                422, "Shared route unavailable; remove the exposure to revoke it"
+                422, "Route unavailable; remove the exposure to revoke it"
             )
-        new_hostname = (
-            Access(store.settings).draft_hostname(
-                change.draft, record, actor, change.port
-            )
-            if change.draft
-            else fresh_hostname(platform.sharedRouting.domain)
-        )
+        new_hostname = fresh_hostname(choice.domain)
+    if was_public and not public:
+        desired.pop("customName", None)
+    if new_hostname and not shared:
+        desired["hostname"] = new_hostname
     store.metadata.save_exposed_port(
         record.id,
         change.port,

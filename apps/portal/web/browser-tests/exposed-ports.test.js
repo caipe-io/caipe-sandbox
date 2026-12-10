@@ -362,9 +362,9 @@ test("shared app URL previews are inactive until the exact draft is saved", asyn
   const writes = [];
   let drafts = 0;
   await page.exposeFunction("savePort", edit => writes.push(edit.configuration));
-  await page.exposeFunction("prepare", () => {
+  await page.exposeFunction("prepare", (port, name) => {
     drafts++;
-    return {url:"https://app-" + (drafts === 1 ? "g" : "h").repeat(26) + ".apps.example.net/", token:"draft-" + drafts};
+    return {url:"https://" + (name || "app-" + (drafts === 1 ? "g" : "h").repeat(26)) + ".apps.example.net/", token:"draft-" + drafts};
   });
   await page.setContent(dialogs);
   await page.addStyleTag({content:styles});
@@ -372,7 +372,7 @@ test("shared app URL previews are inactive until the exact draft is saved", asyn
   await page.evaluate(() => {
     Object.defineProperty(navigator, "clipboard", {value:{writeText: value => { window.copied = value; }}});
     return window.panel.openPanel(document.querySelector("dialog"), {
-      read:() => ({uid:"demo", revision:1, can_edit:true, editable:true, available:[{port:8080,revision:"none"}],
+      read:() => ({uid:"demo", revision:1, custom_names:true, can_edit:true, editable:true, available:[{port:8080,revision:"none"}],
         exposures:[], ingress_classes:[{name:"internal",label:"Internal"}, {name:"@shared",label:"Public apps",shared:true}]}),
       apply:window.savePort, draftAppUrl:window.prepare,
     }, {state:"Running"});
@@ -391,6 +391,11 @@ test("shared app URL previews are inactive until the exact draft is saved", asyn
   const second = await showDraft();
   assert.notEqual(first, second);
   assert.equal(await page.getByLabel("App URL").inputValue(), second);
+  await page.getByText("Advanced", {exact:true}).click();
+  await page.getByLabel("Custom subdomain").fill("xyz");
+  await page.getByLabel("Custom subdomain").press("Tab");
+  await page.waitForFunction(() => document.querySelector('[data-link] input').value.includes("xyz."));
+  assert.equal(await page.getByLabel("App URL").inputValue(), "https://xyz.apps.example.net/");
   await page.getByRole("button", {name:"Save",exact:true}).click();
-  assert.deepEqual(writes, [{action:"add",port:8080,sharing:{mode:"link",people:[]},ingressClass:"@shared",draft:"draft-2"}]);
+  assert.deepEqual(writes, [{action:"add",port:8080,sharing:{mode:"link",people:[]},ingressClass:"@shared",draft:"draft-" + drafts}]);
 });

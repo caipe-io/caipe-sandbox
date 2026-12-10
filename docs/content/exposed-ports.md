@@ -323,3 +323,40 @@ panel and provider registration.
 In **All sandboxes**, Status shows configured ports for each sandbox, including private ports. Select a port badge to inspect its current route status or edit its sharing. For a sandbox with no ports, use **Actions → Expose ports and apps**. Select **No sign-in required** to show sandboxes with an app shared with anyone who has the link. The count beside the filter is the number of matching ports across the fleet. An internal Ingress class can still limit network reachability.
 
 Administrators can add, edit and remove ports using the same policy and revision checks as the owner. Opening an app still requires access under its own sharing policy. Port changes record the acting identity, sandbox owner and port in the audit log.
+
+## Custom subdomains
+
+Operators can enable optional names for both shared routing and per-port Kubernetes
+Ingresses. The chosen route supplies the DNS suffix and TLS configuration. Its
+domain should be dedicated to sandbox applications. Reserve labels already used
+by platform services or explicit DNS records.
+
+```yaml
+settings:
+  exposedPorts:
+    customNames:
+      enabled: true
+      reserved: [www, login]
+      deniedPatterns:
+        - '^admin($|-)'
+        - '-internal$'
+```
+
+Patterns search the lowercase DNS label before the first dot using Rust regex
+syntax. Invalid patterns prevent configuration from loading. Generated route
+prefixes and internationalized domain prefixes are reserved. Disabling custom
+names stops new claims and the proxy rejects custom names while disabled.
+
+In **Expose ports and apps → Expose new port → Advanced**, enter a label or leave
+it empty for the generated URL. A draft claims nothing until **Save**. Concurrent
+claims have one winner. An existing or retired name cannot be reclaimed.
+All ports start owner-only unless the owner explicitly selects another audience.
+Turning off anonymous sharing retires the public name immediately for new requests,
+including while the Ingress controller updates. Removing the port also retires it.
+Sharing again requires a fresh name. Revocation of open streams follows the
+existing exposed-port access recheck interval.
+
+MCP exposes `custom_names` in `list_exposed_ports`. An agent must ask the user to
+approve the exact label (for example, `xyz`) before passing `custom_name` to
+`expose_port`. Without permission it omits the argument. MCP creates a private
+exposure and reports the URL. The owner controls anonymous sharing in the portal.

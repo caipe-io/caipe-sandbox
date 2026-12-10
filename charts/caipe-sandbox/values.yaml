@@ -159,6 +159,10 @@ settings:
   exposedPorts:
     enabled: false
     domain: ""
+    customNames:
+      enabled: false
+      reserved: []  # Exact DNS labels.
+      deniedPatterns: []  # Regex searches on the lowercase label, e.g. ^admin($|-).
     sharedRouting:
       domain: ""  # A nonempty suffix offers the shared app route.
       label: "Shared app endpoint"
