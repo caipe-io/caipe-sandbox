@@ -15,7 +15,7 @@ test("accepted resize returns to the card from either editor; rejection keeps th
   const allocation = {cpu_limit_millicores:1000, cpu_request_millicores:500, memory_limit_mib:2048, memory_request_mib:1024, workspace_gib:5};
   const policy = {defaults:allocation, cpu_millicores:{min:100,max:4000}, memory_mib:{min:256,max:8192}, workspace_gib:{min:5,max:100}};
   const sandbox = {id:"native",portal_id:"canary",uid:"vm-uid",title:"Resize example", owner:"alice",namespace:"test",state:"Suspended",allocation,
-    resize_workspace_home:"/sandbox/home",capabilities:{resize:true},can_manage:true,helpers:[],integrations:[]};
+    resize_workspace_home:"/sandbox/home",capabilities:{resize:true},can_manage:true,profile_update:true,helpers:[],integrations:[]};
   let reject = false;
   await page.route("https://portal.test/**", route => {
     const path = new URL(route.request().url()).pathname;
@@ -36,11 +36,15 @@ test("accepted resize returns to the card from either editor; rejection keeps th
   for (const grouped of [false,true]) {
     Object.assign(sandbox,{state:"Suspended",message:"Disk retained",operation:null});
     await page.goto("https://portal.test/");
-    await card.locator("summary[aria-label='Sandbox actions']").click();
     if (grouped) {
-      await card.getByRole("button",{name:"View/Edit configuration"}).click();
+      await card.getByRole("button",{name:"Profile update",exact:true}).click();
       await page.getByLabel("Edit configuration",{exact:true}).filter({visible:true}).selectOption({label:"Edit Resources"});
-    } else await card.getByRole("button",{name:"Edit CPU / memory"}).click();
+    } else {
+      await card.locator("summary[aria-label='Sandbox actions']").click();
+      assert.equal(await card.locator(".card-menu").getByText("Profile update").count(),0);
+      assert.ok(await card.getByRole("button",{name:"View/Edit configuration"}).isVisible());
+      await card.getByRole("button",{name:"Edit CPU / memory"}).click();
+    }
     const editor = page.locator("#integration-dialog");
     const save = editor.getByRole("button",{name:"Save resources"});
     const cpu = editor.getByRole("spinbutton",{name:"CPU limit (cores)"});

@@ -39,6 +39,7 @@ or an administrator; shared users can view connection details.
 | `list_sandboxes`   | Discover enabled sandboxes you may access. Follow pagination even if a filtered page is empty. |
 | `get_sandbox`      | Confirm the ID, state, runtime requirements, effective limits and port capability.                              |
 | `run_command`      | Run a command with optional `cwd`, finite `stdin`, timeout and `run_in_background`.            |
+| `check_app_health` | Check an HTTP endpoint inside the sandbox by port and path, optionally matching expected text. |
 | `read_execution`   | Read a session's stdout/stderr, status and exit code using its output cursor.                  |
 | `cancel_execution` | Request cancellation, then read the same session to confirm its exit.                          |
 
@@ -79,14 +80,19 @@ When the platform enables exposed ports, MCP also advertises these owner tools.
 
 `list_exposed_ports` returns the platform’s `ingress_classes` (names and display labels) and `default_route`. Omit `ingress_class` for a new port to accept that default, or pass an offered name. Repeating the request without a class keeps an existing port’s route and audience. To switch routes, confirm the interruption with the owner, call `remove_exposed_port`, then call `expose_port` with the new class. The URL can change. The new exposure starts private and the owner can restore sharing in the portal.
 
-For a website preview, inspect `exposed_ports.allowed_ports` in the `get_sandbox` result.
-If it includes 8080, start the app there. Use `run_command` on the same sandbox to check
-the page the owner expects. This example makes a five-second local HTTP request and shows
-the status and first 200 bytes so the agent can recognize the application.
+For a website, start the app on a port allowed by the profile (`any_port: true` allows any port).
+Call `check_app_health` on the same sandbox before exposing it. For example:
 
-```sh
-python3 -c "from http.client import HTTPConnection; c = HTTPConnection('127.0.0.1', 8080, timeout=5); c.request('GET', '/'); r = c.getresponse(); print(r.status, r.read(200))"
+```json
+{"sandbox_id": "<same sandbox ID>", "port": 8080, "path": "/health", "expected_text": "ready"}
 ```
+
+The check sends an HTTP GET inside the guest. The default path is `/`. Choose a read-only
+endpoint. Omit `expected_text` for a status-only check, or supply a marker to match in the
+first 8192 response bytes. The result uses the usual command session format. On completion,
+stdout reports the HTTP status or connection error. Exit code 0 requires a 2xx status and
+any requested match. The probe follows no redirects and returns no response body.
+This tool requires shell access and works even when port exposure is disabled.
 
 When the expected page responds, call `expose_port` with
 `{"sandbox_id": "<same sandbox ID>", "port": 8080}`. Poll `list_exposed_ports` with a
