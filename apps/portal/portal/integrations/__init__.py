@@ -2,7 +2,7 @@
 
 from fastapi import HTTPException
 
-from . import agent_sandbox, exposed_ports, kata, kubernetes, omnigent, openshell
+from . import agent_sandbox, exposed_ports, kubernetes, omnigent, openshell
 
 PROVIDERS = (agent_sandbox, openshell)
 PROFILE_OPTIONS = (exposed_ports,)
@@ -129,7 +129,7 @@ class Integrations:
         self.items = {
             p.key: p.Integration(store, catalog=self.catalog) for p in PROVIDERS
         }
-        self.status_sources = (kata.Status(self.catalog), omnigent.Status())
+        self.status_sources = (self.catalog.kata, omnigent.Status())
 
     def status(self, sandbox, row):
         badges = {badge["id"]: badge for badge in row.get("integrations", [])}

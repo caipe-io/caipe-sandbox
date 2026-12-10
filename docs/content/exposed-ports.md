@@ -204,9 +204,12 @@ verifies the expected page in their authenticated session.
 ## Traffic, state and permissions
 
 The exact-host Ingress routes to the preview handler on the portal Service.
-For Agent Sandbox, the handler establishes a Kubernetes port-forward to the verified Agent
-Sandbox Pod. It checks the native Sandbox and Pod identities and rejects
-host-network Pods. Existing workload network policies stay in force. Helm
+Agent Sandbox verifies the running Pod’s owner and UID and rejects host-network Pods.
+It normally uses Kubernetes Pod port-forward. For a Pod whose RuntimeClass handler is
+Kata, it opens a binary Kubernetes exec stream to the workload’s `host` container.
+The relay requires Python 3 in that container and connects to the exposed port on
+`127.0.0.1` inside the guest. Apps can bind to loopback. The portal uses its existing
+Pod exec permission and checks the Pod identity again before sending application data. Existing workload network policies stay in force. Helm
 grants the portal `get` and `create` on `pods/portforward` in managed workload
 namespaces and Ingress management permissions in the portal namespace.
 

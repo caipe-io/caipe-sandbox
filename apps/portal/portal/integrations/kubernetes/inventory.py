@@ -221,6 +221,7 @@ class Inventory:
 
     def __init__(self, store, custom=None, core=None, namespaces=None):
         from ...namespaces import UserNamespaces
+        from ..kata import Status as KataStatus
 
         self.store = store
         self.settings = store.settings
@@ -229,6 +230,7 @@ class Inventory:
         self.custom = custom or client.CustomObjectsApi()
         self.core = core or client.CoreV1Api()
         self.namespaces = namespaces or UserNamespaces(self.settings, self.core)
+        self.kata = KataStatus(self)
 
     def admin_get(self, name, namespace):
         try:

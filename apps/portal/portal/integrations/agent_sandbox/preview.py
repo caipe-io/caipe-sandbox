@@ -16,6 +16,7 @@ from kubernetes.stream.ws_client import (
 from websocket import WebSocket, WebSocketException
 
 from ..preview_target import PreviewTarget
+from . import guest_forward
 
 OPEN_TIMEOUT = 5
 
@@ -37,7 +38,7 @@ def pod_identity(backend, sandbox):
         )
     ):
         raise HTTPException(409, "The workload is unavailable")
-    return meta["namespace"], name, pod.metadata.uid
+    return meta["namespace"], name, pod.metadata.uid, pod.spec.runtime_class_name
 
 
 def target(backend, sandbox):
@@ -47,10 +48,10 @@ def target(backend, sandbox):
     )
 
 
-def open_tunnel(config, namespace, name, port):
+def open_stream(config, namespace, name, subresource, params):
     # The Kubernetes stream helper drops _request_timeout on WebSocket upgrades.
-    path = f"/api/v1/namespaces/{quote(namespace, safe='')}/pods/{quote(name, safe='')}/portforward"
-    url = get_websocket_url(config.host.rstrip("/") + path, [("ports", str(port))])
+    path = f"/api/v1/namespaces/{quote(namespace, safe='')}/pods/{quote(name, safe='')}/{subresource}"
+    url = get_websocket_url(config.host.rstrip("/") + path, params)
     token = config.get_api_key_with_prefix("authorization")
     headers = {"sec-websocket-protocol": "v4.channel.k8s.io"}
     if token:
@@ -89,22 +90,33 @@ def open_tunnel(config, namespace, name, port):
             deadline.cancel()
             deadline.join()
         if ws.status != 101:
-            raise HTTPException(502, "Kubernetes port-forward upgrade failed")
+            raise HTTPException(502, "Kubernetes stream upgrade failed")
         ws.settimeout(None)
-        return PortForward(ws, [port])
+        return ws
     except (OSError, WebSocketException):
         ws.shutdown()
-        raise HTTPException(502, "Kubernetes port-forward unavailable") from None
+        raise HTTPException(502, "Kubernetes stream unavailable") from None
     except BaseException:
         ws.shutdown()
         raise
 
 
 def connect(backend, sandbox, identity, port):
-    namespace, name, _ = identity
-    tunnel = open_tunnel(
-        backend.catalog.core.api_client.configuration, namespace, name, port
-    )
+    namespace, name, _, runtime = identity
+    config = backend.catalog.core.api_client.configuration
+    handler = backend.catalog.kata.handler(runtime) if runtime else None
+    if handler and handler.startswith("kata"):
+        ws = open_stream(config, namespace, name, "exec", guest_forward.params(port))
+        try:
+            if pod_identity(backend, sandbox) != identity:
+                raise HTTPException(409, "The workload changed while connecting")
+            return guest_forward.bridge(ws)
+        except BaseException:
+            ws.shutdown()
+            raise
+
+    ws = open_stream(config, namespace, name, "portforward", [("ports", str(port))])
+    tunnel = PortForward(ws, [port])
     try:
         if pod_identity(backend, sandbox) != identity:
             raise HTTPException(409, "The workload changed while connecting")
