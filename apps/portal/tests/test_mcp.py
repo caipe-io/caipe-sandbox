@@ -210,13 +210,31 @@ def test_standard_client_foreground_background_output_and_cancel(caplog):
                     },
                 )
                 assert not done.is_error
-                d = done.structured_content
+                result = done.structured_content
+                session = result["session_id"]
+                stdout, stderr = result["stdout"], result["stderr"]
+                async with asyncio.timeout(30):
+                    while result["state"] in {"starting", "running"}:
+                        read = await client.call_tool(
+                            "read_execution",
+                            {
+                                "sandbox_id": identity,
+                                "session_id": session,
+                                "cursor": result["next_cursor"],
+                                "wait_ms": 500,
+                            },
+                        )
+                        assert not read.is_error
+                        result = read.structured_content
+                        assert result["session_id"] == session
+                        stdout += result["stdout"]
+                        stderr += result["stderr"]
                 assert (
-                    d["sandbox_id"],
-                    d["state"],
-                    d["stdout"],
-                    d["stderr"],
-                    d["exit_code"],
+                    result["sandbox_id"],
+                    result["state"],
+                    stdout,
+                    stderr,
+                    result["exit_code"],
                 ) == (identity, "completed", "hello", "problem", 7)
                 started = await client.call_tool(
                     "run_command",
