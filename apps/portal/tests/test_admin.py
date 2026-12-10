@@ -410,3 +410,34 @@ def test_two_portals_report_attached_user_and_admin_terminals(monkeypatch):
                 assert ws.receive_json(mode="binary") == {"type": "ready"}
             expect_counts(2, 1)
         expect_counts(0, 0)
+
+
+def test_admin_workspace_inspects_other_owner_without_granting_write_access(admin_setup):
+    browser, store, _ = admin_setup
+    sandbox = store.create(OTHER)
+    workspace = browser.app.state.workspace.run = Mock(return_value={"ok": True})
+    path = BASE + f"/admin/sandboxes/{sandbox.name}/workspace"
+    params = {"namespace": sandbox.scope, "uid": sandbox.uid}
+    ordinary = {**HEADERS, "Cookie": "session=bob"}
+    assert browser.get(path, params=params).status_code == 401
+    assert browser.get(path, params=params, headers=ordinary).status_code == 403
+    for changes, expected in [
+        ({"namespace": "other"}, 404), ({"uid": "stale"}, 409),
+        ({"kind": "service"}, 422), ({"filename": "demo.conf"}, 422),
+        ({"kind": "service", "filename": "../demo.conf"}, 422),
+    ]:
+        assert browser.get(path, params={**params, **changes}, headers=HEADERS).status_code == expected
+    assert browser.post(path, params=params, json={"action": "apply"}, headers=HEADERS).status_code == 405
+    workspace.assert_not_called()
+    for query, operation in [
+        ({}, {"action": "inspect"}),
+        ({"kind": "service", "filename": "demo.conf"}, {"action": "read", "kind": "service", "name": "demo.conf"}),
+        ({"kind": "startup", "filename": "init.sh"}, {"action": "read", "kind": "startup", "name": "init.sh"}),
+    ]:
+        response = browser.get(path, params={**params, **query}, headers=HEADERS)
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        target, body = workspace.call_args.args
+        assert target.sandbox_uid == sandbox.uid and body == operation
+    store.mode(sandbox.name, OTHER, "Suspended")
+    assert browser.get(path, params=params, headers=HEADERS).status_code == 409
+    assert workspace.call_count == 3

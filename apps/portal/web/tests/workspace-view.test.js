@@ -63,3 +63,17 @@ test("unsupported images show the capability message without an editor",()=>{
  const html=workspacePanel({...state,data:null,failed:true,message:"This image does not provide Startup & services"});
  assert.match(html,/role="alert"/);assert.doesNotMatch(html,/<textarea/);
 });
+
+test("admin inspection exposes navigation and file contents without mutation controls", () => {
+  for (const [kind, name] of [["startup", "10-work.sh"], ["service", "omnigent.conf"]]) {
+    const html = workspacePanel({...state, readOnly:true, kind, name});
+    assert.match(html, /Read-only/);
+    assert.match(html, /<textarea[^>]* readonly>echo hello/);
+    assert.match(html, /data-workspace-select=/);
+    assert.match(html, kind === "service" ? /Running/ : /Last run completed/);
+    const actions = [...html.matchAll(/data-workspace-action="([^"]+)"/g)].map(match => match[1]);
+    assert.deepEqual(actions.sort(), ["refresh", "reload-file"]);
+  }
+  const empty = workspacePanel({...state, readOnly:true, name:null});
+  assert.doesNotMatch(empty, /data-workspace-action="new"/);
+});

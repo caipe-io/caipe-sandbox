@@ -1327,3 +1327,30 @@ def test_terminal_activity_upgrade_preserves_existing_sandbox(database):
         assert not store.fresh_terminal_counts(20)
     finally:
         store.close()
+
+
+def test_retired_hostname_can_never_be_claimed_again(store, database):
+    record = create(store)
+    peer = SQLMetadataStore(database)
+    port = 8080
+    desired = {"enabled": True, "route": "shared", "sharing": {"mode": "link", "people": []}}
+
+    def save(hostname, intent):
+        current = store.exposed_port_entries(record.id, port).get(str(port), {})
+        store.save_exposed_port(record.id, port, current.get("revision", "none"), intent,
+                                store.get_sandbox(record.id).revision, new_hostname=hostname)
+
+    try:
+        first, second = "app-a.apps.example.test", "app-b.apps.example.test"
+        save(first, desired)
+        assert peer.lookup_app_route(first) == (record.id, port)
+        save(second, {**desired, "sharing": {"mode": "private", "people": []}})
+        assert peer.lookup_app_route(first) is None
+        with pytest.raises(Conflict):
+            save(first, desired)
+        assert peer.lookup_app_route(second) == (record.id, port)
+        assert peer.exposed_port_entries(record.id, port)[str(port)]["desired"]["sharing"]["mode"] == "private"
+        save(None, {"enabled": False})
+        assert peer.lookup_app_route(second) is None
+    finally:
+        peer.close()

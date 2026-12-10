@@ -404,6 +404,8 @@ const notes = {
   "settings.exposedPorts.ingress.label": "Optional display name for the default class in the port panel. An empty label displays its Kubernetes class name.",
   "settings.exposedPorts.ingress.alternatives": "Additional Ingress classes owners can select per port. Each entry requires className and can supply label, domain and tlsSecret.",
   "settings.exposedPorts.ingress.className": "The installed Kubernetes IngressClass responsible for preview routes.",
+  "settings.exposedPorts.sharedRouting.domain": "Optional wildcard app DNS suffix. Enables a shared app Service on port 8001.",
+  "settings.exposedPorts.sharedRouting.label": "Display name for the shared route in the port editor.",
   "settings.exposedPorts.ingress.tlsSecret": "Name of the operator-managed TLS Secret in the portal namespace.",
   "settings.exposedPorts.allowedPorts": "Optional deployment port limit. Empty allows all application ports.",
   "integrations.agentSandbox.spec":

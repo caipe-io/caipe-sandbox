@@ -34,6 +34,7 @@ from . import (
 from .database import DatabaseSettings
 from .executions import ExecutionRecords
 from .schema import (
+    app_routes,
     attachments,
     controls,
     executions,
@@ -363,9 +364,13 @@ class SQLMetadataStore:
                 columns.revision,
                 columns.ownership,
                 columns.object_uid,
+                columns.reconcile_ingress,
+                app_routes.c.hostname,
                 ports.label("ports"),
             )
+            .select_from(attachments)
             .join(sandboxes, sandboxes.c.id == columns.sandbox_id)
+            .outerjoin(app_routes, sa.and_(app_routes.c.sandbox_id == columns.sandbox_id, app_routes.c.slot == columns.slot))
             .where(
                 columns.sandbox_id == str(sandbox_id),
                 columns.integration == "exposedPorts",
@@ -402,6 +407,7 @@ class SQLMetadataStore:
         )
         query = sa.select(columns.sandbox_id, columns.slot).where(
             columns.integration == "exposedPorts",
+            columns.reconcile_ingress.is_(True),
             sa.or_(
                 columns.next_check.is_(None),
                 columns.next_check <= sa.func.now(),
@@ -417,7 +423,15 @@ class SQLMetadataStore:
                 query.order_by(columns.sandbox_id, columns.slot).limit(limit)
             ).all()
 
-    def save_exposed_port(self, sandbox_id, slot, expected, desired, sandbox_revision):
+    def lookup_app_route(self, hostname):
+        query = sa.select(app_routes.c.sandbox_id, app_routes.c.slot).where(
+            app_routes.c.hostname == hostname, app_routes.c.sandbox_id.is_not(None)
+        )
+        with self._transaction() as connection:
+            row = connection.execute(query).first()
+            return (UUID(row.sandbox_id), int(row.slot)) if row else None
+
+    def save_exposed_port(self, sandbox_id, slot, expected, desired, sandbox_revision, *, new_hostname=None):
         with self._transaction(write=True) as connection:
             manifest = self._locked_manifest(connection, sandbox_id, sandbox_revision)
             integrations = manifest.setdefault("integrations", {})
@@ -426,6 +440,18 @@ class SQLMetadataStore:
                 for p in integrations.get("exposedPorts", {}).get("ports", [])
             }
             number = int(slot)
+            shared = desired.get("route") == "shared"
+            if new_hostname or not (shared and desired["enabled"]):
+                connection.execute(app_routes.update().where(
+                    app_routes.c.sandbox_id == str(sandbox_id), app_routes.c.slot == str(slot)
+                ).values(sandbox_id=None, slot=None))
+            if new_hostname:
+                try:
+                    connection.execute(app_routes.insert().values(
+                        hostname=new_hostname, sandbox_id=str(sandbox_id), slot=str(slot)
+                    ))
+                except sa.exc.IntegrityError:
+                    raise Conflict("App URL already claimed. Generate a new link and save again.") from None
             if desired["enabled"]:
                 ports[number] = {
                     "port": number,
@@ -446,6 +472,7 @@ class SQLMetadataStore:
                         integration="exposedPorts",
                         slot=str(slot),
                         ownership=str(uuid4()),
+                        reconcile_ingress=not shared,
                         **values,
                     )
                 )
@@ -458,7 +485,7 @@ class SQLMetadataStore:
                         attachments.c.slot == str(slot),
                         attachments.c.revision == expected,
                     )
-                    .values(**values)
+                    .values(**values, **({"reconcile_ingress": True} if desired["enabled"] and not shared else {}))
                 ).rowcount
                 != 1
             ):
@@ -1081,6 +1108,10 @@ class SQLMetadataStore:
                     resource_usage=resource_usage,
                     deleted_at=datetime.now(UTC) if deleted else None,
                 )
+                if deleted:
+                    connection.execute(app_routes.update().where(
+                        app_routes.c.sandbox_id == str(sandbox_id)
+                    ).values(sandbox_id=None, slot=None))
                 return self._record(connection, sandbox_id)
         except Conflict:
             # Concurrent inventory reads can confirm the same completed deletion.

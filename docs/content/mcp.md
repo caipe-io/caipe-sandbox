@@ -51,6 +51,20 @@ On an image with `sandbox-control`, agents with shell access and the execution s
 3. Call `save_workspace_file` with the text of the startup `.sh` or service `.conf`. Startup scripts take effect on the next sandbox start.
 4. Call `preview_service_changes` and review the entire pending set, including edits from other collaborators. Pass its revision to `apply_service_changes` as `preview_revision`. Applying can restart the affected services.
 
+For example, if the user wants a static site to return after reboot, confirm permission to persist it.
+Place the site in `~/app/public` and save a service named `web.conf` with this content:
+
+```ini
+[program:web]
+command=python3 -m http.server 8080
+directory=%(ENV_HOME)s/app/public
+autostart=true
+autorestart=true
+```
+
+Preview the changes, apply the reviewed revision, then check the site locally before exposing port 8080.
+The service runs as the sandbox user. Reserve startup scripts for short setup tasks.
+
 After a conflict, read the current file or preview again. After a timeout, inspect the workspace before repeating a change. Files stay in the sandbox. Expose a service separately when it needs a URL.
 
 ### Exposed ports
@@ -62,6 +76,8 @@ When the platform enables exposed ports, MCP also advertises these owner tools.
 | `list_exposed_ports` | Read available ports and current HTTPS routes, including each route’s `ready` flag. |
 | `expose_port` | Request one allowed port on a running sandbox. Repeating the request preserves its existing session. |
 | `remove_exposed_port` | Revoke access to one port. Other ports and the running application are independent. |
+
+`list_exposed_ports` returns the platform’s `ingress_classes` (names and display labels) and `default_route`. Omit `ingress_class` for a new port to accept that default, or pass an offered name. Repeating the request without a class keeps an existing port’s route and audience. To switch routes, confirm the interruption with the owner, call `remove_exposed_port`, then call `expose_port` with the new class. The URL can change. The new exposure starts private and the owner can restore sharing in the portal.
 
 For a website preview, inspect `exposed_ports.allowed_ports` in the `get_sandbox` result.
 If it includes 8080, start the app there. Use `run_command` on the same sandbox to check

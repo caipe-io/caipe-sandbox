@@ -31,6 +31,12 @@ that protection; an arbitrary class name or a badge is not proof of isolation.
 Ordinary container deployments share the node kernel and have a different threat
 model. See [System architecture](architecture.mdx) for the component layout.
 
+### Inspect startup scripts and services
+
+In the admin sandbox inventory, choose **Actions → Startup & services** on a running sandbox with a supported engineering image. The read-only panel shows current files, startup results, service status and pending changes. The portal checks the admin role and sandbox identity on each read and audits the actor, sandbox and operation. Inspection works with MCP disabled. File contents stay out of audit events.
+
+![Admin inspecting a service configuration in read-only mode](/img/admin-workspace-inspection.png)
+
 ## Defaults are not a complete security posture
 
 These are repository defaults, not the settings of a particular installation.

@@ -54,6 +54,12 @@ def setup(monkeypatch, request):
     if getattr(request, "param", None) == "unrestricted":
         del offered["integrations"]["exposedPorts"]
         platform["allowedPorts"] = []
+    if getattr(request, "param", None) in {"shared", "mixed"}:
+        platform["sharedRouting"] = {"domain": "apps.example.test"}
+    if getattr(request, "param", None) == "shared-only":
+        platform = {"enabled": True, "sharedRouting": {"domain": "apps.example.test"}}
+    if getattr(request, "param", None) == "mixed":
+        platform["ingress"] = {**platform["ingress"], "className": "nginx"}
     settings = replace(
         CAIPE, profiles=json.dumps(profiles), exposed_ports=json.dumps(platform),
         admin_emails=json.dumps(["operator@example.test"]),
@@ -104,6 +110,7 @@ def edit(
     action="add",
     sharing=None,
     ingress_class=None,
+    draft=None,
 ):
     form = browser.get(path, headers=headers()).json()
     current = next(
@@ -124,6 +131,7 @@ def edit(
             "configuration": {
                 "action": action,
                 "port": port,
+                **({"draft": draft} if draft else {}),
                 **(
                     {"ingressClass": ingress_class} if ingress_class is not None else {}
                 ),
@@ -1042,3 +1050,222 @@ def test_kata_guest_relay_serves_a_loopback_only_application():
             finally:
                 child.kill()
                 server.join(timeout=3)
+
+
+@pytest.mark.parametrize("setup", ["mixed"], indirect=True)
+def test_nginx_and_shared_ports_on_the_same_sandbox(setup):
+    browser, store, api, _, sandbox = setup
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
+    assert edit(browser, path, 3000).is_success
+    assert edit(browser, path, 8080, ingress_class="@shared").is_success
+    routing = kubernetes_ingress.KubernetesIngress()
+    reconcile.sync(routing, store, sandbox.record.id, "3000")
+    api.create_namespaced_ingress.assert_called_once()
+    spec = api.create_namespaced_ingress.call_args.args[1]["spec"]
+    assert spec["ingressClassName"] == "nginx"
+    nginx_host = f"s-{sandbox.record.id.hex}-p3000.{PLATFORM['domain']}"
+    assert spec["rules"][0]["host"] == nginx_host
+
+    rows = browser.get(path, headers=headers()).json()["exposures"]
+    by_port = {row["port"]: row for row in rows}
+    assert by_port[3000]["url"] == f"https://{nginx_host}/"
+    assert by_port[8080]["ready"] and by_port[8080]["url"].startswith("https://app-")
+    api.reset_mock()
+    reconcile.sync(routing, store, sandbox.record.id, "8080")
+    assert not api.mock_calls
+    assert edit(browser, path, 8080, action="remove").is_success
+    api.reset_mock()
+    reconcile.sync(routing, store, sandbox.record.id, "8080")
+    assert not api.mock_calls
+    remaining, = browser.get(path, headers=headers()).json()["exposures"]
+    assert remaining == by_port[3000]
+
+
+@pytest.mark.parametrize("setup", ["shared"], indirect=True)
+def test_proxy_bounds_concurrent_hostname_lookups(setup, monkeypatch):
+    import asyncio
+    import httpx
+    from portal.integrations.exposed_ports import proxy
+    from portal.integrations.exposed_ports.access import Access
+
+    browser, store, _, _, _ = setup
+    entered, release = threading.Event(), threading.Event()
+
+    def hold_first_lookup(host):
+        if not entered.is_set():
+            entered.set()
+            assert release.wait(5)
+        return None
+
+    lookup = Mock(side_effect=hold_first_lookup)
+    monkeypatch.setattr(store.metadata, "lookup_app_route", lookup)
+    monkeypatch.setattr(proxy, "MAX_CONNECTIONS", 1)
+    app = proxy.PreviewHosts(browser.app, portal=browser.app, access=Access(store.settings), app_port=8001)
+    host = "app-" + "a" * 26 + ".apps.example.test"
+
+    async def exercise():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://127.0.0.1:8001",
+            headers={"host": host},
+        ) as client:
+            first = asyncio.create_task(client.get("/"))
+            try:
+                assert await asyncio.to_thread(entered.wait, 5)
+                second = await asyncio.wait_for(client.get("/"), 2)
+                assert second.status_code == 503
+                lookup.assert_called_once_with(host)
+            finally:
+                release.set()
+                response = await first
+            assert response.status_code == 404
+            assert (await client.get("/")).status_code == 404
+            assert lookup.call_count == 2
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("setup", ["shared"], indirect=True)
+def test_shared_hostname_retirement_across_replicas(setup, monkeypatch):
+    from urllib.parse import urlsplit
+    from portal.sandboxes import Store
+
+    writer, store, ingress, _, sandbox = setup
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
+    catalog = store._backend(sandbox.record).catalog
+    settings = replace(store.settings, database_url=str(store.metadata.engine.url))
+    peer = Store(settings, custom=catalog.custom, core=catalog.core, namespaces=catalog.namespaces)
+    assert peer.metadata.engine is not store.metadata.engine
+    backend_calls = []
+
+    def connect(*args):
+        front, back = socket.socketpair()
+
+        def respond():
+            with back:
+                backend_calls.append(back.recv(4096))
+                back.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+
+        threading.Thread(target=respond, daemon=True).start()
+        return front
+
+    monkeypatch.setattr(preview, "connect", connect)
+    with TestClient(create_app(settings, peer, Omnigent(), app_port=8001), base_url=CAIPE.origin) as reader:
+        def get(host, path="/", **kwargs):
+            return reader.get("http://127.0.0.1:8001" + path, headers={"host": host}, **kwargs)
+
+        def active():
+            return reader.get(path, headers=headers()).json()["exposures"][0]
+
+        draft = writer.post(path + "/ports/8080/draft", headers=headers()).json()
+        first = urlsplit(draft["url"]).hostname
+        assert get(first).status_code == 404
+        assert edit(writer, path, 8080, ingress_class="@shared", sharing={"mode": "link"}, draft=draft["token"]).is_success
+        assert active()["ready"] and active()["url"] == draft["url"]
+        assert get(first).text == "ok"
+        assert get("127.0.0.1:8001", "/readyz").status_code == 200
+        assert get(urlsplit(CAIPE.origin).hostname, API + "/profiles").status_code == 404
+        assert reader.get(draft["url"]).status_code == 404  # Control-plane socket.
+        assert edit(writer, path, 8080, action="share", sharing={"mode": "private"}).is_success
+        second = urlsplit(active()["url"]).hostname
+        assert get(first).status_code == 404 and get(second).status_code == 403
+        launch = writer.post(path + "/ports/8080/launch", headers=headers()).json()
+        assert urlsplit(launch["action"]).hostname == second
+        redeemed = reader.post("https://127.0.0.1:8001/.caipe/launch",
+                               headers={"host": second, "origin": CAIPE.origin},
+                               data={"ticket": launch["ticket"]}, follow_redirects=False)
+        assert redeemed.status_code == 303
+        assert reader.get("https://127.0.0.1:8001/", headers={
+            "host": second, "cookie": f"{COOKIE}={redeemed.cookies[COOKIE]}"
+        }).text == "ok"
+        late_login = writer.post(path + "/ports/8080/launch", headers=headers()).json()
+        assert edit(writer, path, 8080, action="share", sharing={"mode": "link"}, draft=draft["token"]).status_code == 409
+        assert urlsplit(active()["url"]).hostname == second
+        assert edit(writer, path, 8080, action="share", sharing={"mode": "link"}).is_success
+        third = urlsplit(active()["url"]).hostname
+        assert len({first, second, third}) == 3
+        assert get(first).status_code == get(second).status_code == 404
+        stale = reader.post("https://127.0.0.1:8001/.caipe/launch",
+                            headers={"host": second, "origin": CAIPE.origin},
+                            data={"ticket": late_login["ticket"]}, follow_redirects=False)
+        assert stale.status_code == 404
+        assert get(third).text == "ok"
+
+        # Keep a real upstream WebSocket open on B while A revokes the link.
+        from fastapi import FastAPI, WebSocket
+        from starlette.websockets import WebSocketDisconnect
+        from portal.integrations.exposed_ports import proxy
+        from test_caipe_transport import running
+
+        app = FastAPI()
+
+        @app.websocket("/echo")
+        async def echo(ws: WebSocket):
+            await ws.accept()
+            await ws.send_text(await ws.receive_text())
+            await ws.receive()
+
+        with running(app) as upstream:
+            monkeypatch.setattr(proxy, "RECHECK_SECONDS", 0.1)
+            monkeypatch.setattr(preview, "connect", lambda *_: socket.create_connection(
+                ("127.0.0.1", urlsplit(upstream).port), timeout=2
+            ))
+            with reader.websocket_connect("ws://127.0.0.1:8001/echo", headers={
+                "host": third, "origin": f"https://{third}",
+            }) as ws:
+                ws.send_text("connected")
+                assert ws.receive_text() == "connected"
+                assert edit(writer, path, 8080, action="share", sharing={"mode": "private"}).is_success
+                with pytest.raises(WebSocketDisconnect) as closed:
+                    ws.receive_text()
+                assert closed.value.code == 1008
+        assert edit(writer, path, 8080, action="remove").is_success
+        assert get(third).status_code == 404
+        reconcile.sync(None, store, sandbox.record.id, "8080")
+        assert not ingress.mock_calls
+        assert len(backend_calls) == 3
+
+
+@pytest.mark.parametrize("setup", ["shared"], indirect=True)
+def test_portal_and_app_sockets_dispatch_by_local_port(setup):
+    import time
+    import httpx
+    import uvicorn
+    from portal.sandboxes import Store
+
+    _, store, _, _, sandbox = setup
+    catalog = store._backend(sandbox.record).catalog
+    settings = replace(store.settings, database_url=str(store.metadata.engine.url))
+    peer = Store(settings, custom=catalog.custom, core=catalog.core, namespaces=catalog.namespaces)
+    with socket.create_server(("127.0.0.1", 0)) as portal, socket.create_server(("127.0.0.1", 0)) as apps:
+        app_port = apps.getsockname()[1]
+        app = create_app(settings, peer, Omnigent(), app_port=app_port)
+        server = uvicorn.Server(uvicorn.Config(app, lifespan="on", log_config=None))
+        worker = threading.Thread(target=server.run, kwargs={"sockets": [portal, apps]}, daemon=True)
+        worker.start()
+        try:
+            until = time.monotonic() + 10
+            while not server.started:
+                assert worker.is_alive() and time.monotonic() < until
+                time.sleep(0.01)
+            with httpx.Client(trust_env=False) as client:
+                front = f"http://127.0.0.1:{portal.getsockname()[1]}"
+                edge = f"http://127.0.0.1:{app_port}"
+                assert client.get(front + "/healthz").status_code == 200
+                assert client.get(edge + "/readyz").status_code == 200
+                assert client.get(edge + "/healthz", headers={"Host": "portal.example.test"}).status_code == 404
+        finally:
+            server.should_exit = True
+            worker.join(timeout=10)
+            assert not worker.is_alive()
+
+@pytest.mark.parametrize(("setup", "expected"), [("mixed", "nginx"), ("shared-only", "@shared")], indirect=["setup"])
+def test_advertised_default_matches_new_exposure(setup, expected):
+    browser, _, _, _, sandbox = setup
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
+    state = browser.get(path, headers=headers()).json()
+    assert state["default_route"] == expected
+    assert expected in {route["name"] for route in state["ingress_classes"]}
+    assert edit(browser, path, 8080).is_success
+    exposure, = browser.get(path, headers=headers()).json()["exposures"]
+    assert exposure["ingress_class"] == expected

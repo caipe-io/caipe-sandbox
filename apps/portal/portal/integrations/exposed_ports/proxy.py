@@ -4,6 +4,7 @@ import asyncio
 import http.client
 import re
 import socket
+from uuid import uuid4
 from urllib.parse import parse_qs, urlencode
 
 from fastapi import HTTPException
@@ -16,6 +17,7 @@ from websockets.asyncio.client import connect as websocket_connect
 from websockets.exceptions import WebSocketException
 
 from ...storage import StorageError
+from ...telemetry import event
 from .access import COOKIE, LAUNCH_PATH, SignInRequired, destination
 
 HOST = re.compile(r"s-[a-f0-9]{32}-p[0-9]+\.")
@@ -150,7 +152,8 @@ def close_unused_socket(task):
 
 
 class PreviewHosts:
-    def __init__(self, app, *, portal, access):
+    def __init__(self, app, *, portal, access, app_port=None):
+        self.app_port = app_port
         self.app, self.portal, self.access = app, portal, access
         self.slots = asyncio.Semaphore(MAX_CONNECTIONS)
         self.connecting = set()
@@ -163,23 +166,67 @@ class PreviewHosts:
             "",
         )
         host = host.removesuffix(":443").rstrip(".")
-        if not HOST.match(host):
-            return await self.app(scope, receive, send)
+        local_host, local_port = scope.get("server") or ("", 0)
+        app_listener = self.app_port is not None and local_port == self.app_port
+        if app_listener:
+            if (
+                scope["type"] == "http"
+                and scope["method"] == "GET"
+                and scope["path"] == "/readyz"
+                and host in {local_host, f"{local_host}:{local_port}", f"[{local_host}]:{local_port}"}
+            ):
+                try:
+                    self.portal.state.drain.require_accepting()
+                    await asyncio.to_thread(
+                        self.portal.state.store.metadata.check_schema
+                    )
+                    result = Response(status_code=200)
+                except (StorageError, HTTPException):
+                    result = Response(status_code=503)
+                return await result(scope, receive, send)
+        elif not HOST.match(host):
+            domain = self.access.platform.sharedRouting.domain
+            if not domain or not host.endswith("." + domain):
+                return await self.app(scope, receive, send)
         ws = WebSocket(scope, receive, send) if scope["type"] == "websocket" else None
         request = ws if ws is not None else Request(scope, receive)
+        route = None
+        request_id = str(uuid4())
         try:
-            self.access.route(host)
+            if app_listener:
+                if (
+                    not host.startswith("app-")
+                    or len([h for h, _ in scope["headers"] if h == b"host"]) != 1
+                ):
+                    raise HTTPException(404, "App unavailable")
+                self.portal.state.drain.require_accepting()
+            elif host.startswith("app-"):
+                raise HTTPException(404, "App unavailable")
             if self.slots.locked():
                 raise HTTPException(503, "Preview capacity reached")
             async with self.slots:
+                route = await asyncio.to_thread(
+                    self.access.route, host, self.portal.state.store
+                )
                 result = await self.serve(request, ws, host)
         except HTTPException as exc:
+            event(
+                "exposed_port_access",
+                category="audit",
+                outcome="denied",
+                request_id=request_id,
+                sandbox_id=str(route[0]) if route else None,
+                port=route[1] if route else None,
+                status=exc.status_code,
+                protocol=scope["type"],
+            )
             result = PlainTextResponse(exc.detail, status_code=exc.status_code)
         except ERRORS:
             result = PlainTextResponse("Application unavailable", status_code=502)
         except WebSocketDisconnect:
             return
         if ws is None:
+            result.headers["X-Request-ID"] = request_id
             await result(scope, receive, send)
         elif ws.client_state.name != "DISCONNECTED":
             await ws.close(code=1008 if result is not None else 1000)
@@ -233,10 +280,15 @@ class PreviewHosts:
                 or request.headers.get("sec-fetch-dest") != "document"
             ):
                 raise
-            sandbox, port_number = self.access.route(host)
+            sandbox, port_number = await asyncio.to_thread(
+                self.access.route, host, store
+            )
             settings = store.settings
             url = f"{settings.origin.rstrip('/')}{settings.base_path}/preview/{sandbox.hex}/{port_number}"
-            query = urlencode({"path": destination(target_path(request.scope))})
+            params = {"path": destination(target_path(request.scope))}
+            if host.startswith("app-"):
+                params["app_host"] = host
+            query = urlencode(params)
             return RedirectResponse(
                 f"{url}?{query}",
                 303,

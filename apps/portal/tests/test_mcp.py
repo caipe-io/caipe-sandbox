@@ -210,13 +210,31 @@ def test_standard_client_foreground_background_output_and_cancel(caplog):
                     },
                 )
                 assert not done.is_error
-                d = done.structured_content
+                result = done.structured_content
+                session = result["session_id"]
+                stdout, stderr = result["stdout"], result["stderr"]
+                async with asyncio.timeout(30):
+                    while result["state"] in {"starting", "running"}:
+                        read = await client.call_tool(
+                            "read_execution",
+                            {
+                                "sandbox_id": identity,
+                                "session_id": session,
+                                "cursor": result["next_cursor"],
+                                "wait_ms": 500,
+                            },
+                        )
+                        assert not read.is_error
+                        result = read.structured_content
+                        assert result["session_id"] == session
+                        stdout += result["stdout"]
+                        stderr += result["stderr"]
                 assert (
-                    d["sandbox_id"],
-                    d["state"],
-                    d["stdout"],
-                    d["stderr"],
-                    d["exit_code"],
+                    result["sandbox_id"],
+                    result["state"],
+                    stdout,
+                    stderr,
+                    result["exit_code"],
                 ) == (identity, "completed", "hello", "problem", 7)
                 started = await client.call_tool(
                     "run_command",
@@ -523,6 +541,9 @@ def test_owner_manages_allowed_ports_through_mcp(monkeypatch):
         tools = {tool.name: tool for tool in (await client.list_tools()).tools}
         assert tools["list_exposed_ports"].annotations.read_only_hint
         assert tools["expose_port"].annotations.idempotent_hint
+        assert "save_workspace_file" in tools["expose_port"].description
+        assert "remove_exposed_port" in tools["expose_port"].description
+        assert "default_route" in tools["list_exposed_ports"].description
         assert tools["remove_exposed_port"].annotations.destructive_hint
         details = await client.call_tool("get_sandbox", target)
         assert details.structured_content["exposed_ports"] == {
@@ -531,6 +552,7 @@ def test_owner_manages_allowed_ports_through_mcp(monkeypatch):
         }
         listing = await client.call_tool("list_exposed_ports", target)
         assert listing.structured_content["available_ports"] == [3000, 8080]
+        assert listing.structured_content["default_route"] == "internal"
         for port in (9999, 8000, True):
             assert (
                 await client.call_tool("expose_port", {**target, "port": port})
@@ -541,6 +563,8 @@ def test_owner_manages_allowed_ports_through_mcp(monkeypatch):
                 await client.call_tool("expose_port", {**target, "port": port, "ingress_class": "external" if port == 8080 else "internal"})
             ).is_error
         original = store.metadata.exposed_port_entries(identity)
+        conflict = await client.call_tool("expose_port", {**target, "port": 3000, "ingress_class": "external"})
+        assert conflict.is_error
         assert not (
             await client.call_tool("expose_port", {**target, "port": 3000})
         ).is_error
@@ -617,6 +641,8 @@ def test_workspace_tools_recheck_access_and_forward_reviewed_revisions(caplog):
 
     async def workflow(client):
         await client.initialize()
+        tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+        assert "[program:web]" in tools["save_workspace_file"].description
         for tool, args, expected in (
             ("inspect_workspace", {}, "inspect"),
             ("read_workspace_file", file, "read"),

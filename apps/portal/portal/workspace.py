@@ -2,7 +2,7 @@
 
 import json
 import time
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -12,6 +12,10 @@ from .execution import connect
 
 MAX_OUTPUT = 256 * 1024
 EXEC_TIMEOUT = 15
+
+
+WorkspaceKind = Literal["startup", "service"]
+WorkspaceFilename = Annotated[str, Field(max_length=70, pattern=r"^[a-z0-9][a-z0-9._-]*\.(sh|conf)$")]
 
 
 class WorkspaceRequest(BaseModel):
@@ -30,10 +34,8 @@ class WorkspaceRequest(BaseModel):
         "logs",
         "startup-logs",
     ]
-    kind: Literal["startup", "service"] | None = None
-    name: str | None = Field(
-        default=None, max_length=70, pattern=r"^[a-z0-9][a-z0-9._-]*\.(sh|conf)$"
-    )
+    kind: WorkspaceKind | None = None
+    name: WorkspaceFilename | None = None
     content: str | None = Field(default=None, max_length=65536)
     revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     source: Literal["applied", "previous", "default"] | None = None
@@ -44,12 +46,15 @@ class WorkspaceRequest(BaseModel):
     )
 
 
-def workspace_target(store, sandbox, actor, uid):
+def workspace_target(store, sandbox, actor, uid, *, admin=False):
     if sandbox.uid != uid:
         raise HTTPException(409, "Sandbox changed; refresh and retry")
     if sandbox.requested_mode == "Suspended" or sandbox.deleting:
-        raise HTTPException(409, "Resume the sandbox before editing startup and services")
-    target = store.execution(str(sandbox.record.id), actor, sandbox.owner)
+        raise HTTPException(409, "Resume the sandbox to access startup and services")
+    if admin:
+        target = store.admin_execution(str(sandbox.record.id), sandbox.scope)
+    else:
+        target = store.execution(str(sandbox.record.id), actor, sandbox.owner)
     if target.sandbox_uid != uid:
         raise HTTPException(409, "Sandbox changed; refresh and retry")
     return target

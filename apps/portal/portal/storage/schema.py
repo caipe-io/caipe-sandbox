@@ -82,10 +82,20 @@ attachments = sa.Table(
     sa.Column("slot", sa.String(40), primary_key=True),
     sa.Column("revision", sa.String(36), nullable=False),
     sa.Column("deferred_by_policy", sa.Boolean, nullable=False, server_default=sa.false()),
+    sa.Column("reconcile_ingress", sa.Boolean, nullable=False, server_default=sa.true()),
     sa.Column("ownership", sa.String(36), nullable=False),
     sa.Column("object_uid", sa.String(128)),
     sa.Column("launch_hash", sa.String(64)),
     sa.Column("next_check", sa.DateTime(timezone=True)),
+)
+
+app_routes = sa.Table(
+    "app_routes",
+    metadata,
+    sa.Column("hostname", sa.String(253), primary_key=True),
+    sa.Column("sandbox_id", sa.String(36)),
+    sa.Column("slot", sa.String(40)),
+    sa.UniqueConstraint("sandbox_id", "slot", name="uq_app_route_attachment"),
 )
 
 preview_launches = sa.Table(

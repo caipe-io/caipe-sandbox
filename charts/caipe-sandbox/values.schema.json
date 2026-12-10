@@ -437,16 +437,37 @@
           "type": "object", "additionalProperties": false,
           "if": {"required": ["enabled"], "properties": {"enabled": {"const": true}}},
           "then": {
-            "required": ["domain", "ingress"],
-            "properties": {
-              "domain": {"minLength": 1},
-              "ingress": {
-                "required": ["className", "tlsSecret"],
-                "properties": {"className": {"minLength": 1}, "tlsSecret": {"minLength": 1}}
+            "anyOf": [
+              {
+                "required": ["domain", "ingress"],
+                "properties": {
+                  "domain": {"minLength": 1},
+                  "ingress": {
+                    "required": ["className", "tlsSecret"],
+                    "properties": {"className": {"minLength": 1}, "tlsSecret": {"minLength": 1}}
+                  }
+                }
+              },
+              {
+                "required": ["sharedRouting"],
+                "properties": {
+                  "sharedRouting": {"required": ["domain"], "properties": {"domain": {"minLength": 1}}},
+                  "domain": {"maxLength": 0},
+                  "ingress": {
+                    "properties": {
+                      "className": {"maxLength": 0},
+                      "tlsSecret": {"maxLength": 0},
+                      "alternatives": {"maxItems": 0}
+                    }
+                  }
+                }
               }
-            }
+            ]
           },
           "properties": {
+            "sharedRouting": {"type": "object", "additionalProperties": false, "properties": {
+              "domain": {"type": "string", "maxLength": 210}, "label": {"type": "string", "minLength": 1, "maxLength": 80}
+            }},
             "enabled": {"type": "boolean"},
             "domain": {"type": "string"},
             "ingress": {

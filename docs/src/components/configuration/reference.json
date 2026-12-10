@@ -857,6 +857,16 @@
       "default": ""
     },
     {
+      "path": "settings.exposedPorts.sharedRouting.domain",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "path": "settings.exposedPorts.sharedRouting.label",
+      "type": "string",
+      "default": "Shared app endpoint"
+    },
+    {
       "path": "settings.exposedPorts.ingress.className",
       "type": "string",
       "default": ""

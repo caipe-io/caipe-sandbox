@@ -159,6 +159,9 @@ settings:
   exposedPorts:
     enabled: false
     domain: ""
+    sharedRouting:
+      domain: ""  # A nonempty suffix offers the shared app route.
+      label: "Shared app endpoint"
     ingress:
       className: ""
       tlsSecret: ""

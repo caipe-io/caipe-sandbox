@@ -56,7 +56,10 @@ from .telemetry import RequestTelemetry, Tracing, bind, event, span
 from .terminal_activity import TerminalActivity
 from .terminal import TerminalDrain, TerminalIO, attach_exec, warn_restart
 from .tools import ToolStatus
-from .workspace import Workspace, WorkspaceRequest, workspace_target as resolve_workspace_target
+from .workspace import (
+    Workspace, WorkspaceFilename, WorkspaceKind, WorkspaceRequest,
+    workspace_target as resolve_workspace_target,
+)
 
 STATIC = Path(__file__).parent / "static"
 AUTH_RECHECK_SECONDS = 30
@@ -127,7 +130,7 @@ class MCPPeerRequest(BaseModel):
     wait_ms: int = Field(default=1000, ge=0, le=20000)
 
 
-def create_app(settings=None, store=None, upstream=None, workspace=None):
+def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_port=None):
     settings = settings or Settings.from_env()
     DatabaseSettings(
         url=settings.database_url, expected_backend=settings.database_backend
@@ -329,7 +332,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
     from .integrations.exposed_ports.proxy import PreviewHosts
 
     previews = Access(settings)
-    app.add_middleware(PreviewHosts, portal=app, access=previews)
+    app.add_middleware(PreviewHosts, portal=app, access=previews, app_port=app_port)
 
     async def current_principal(connection):
         principal = await auth.principal(connection, app.state.upstream)
@@ -514,8 +517,10 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
             prefix + "/" + ("?owner=" + quote(sharing_owner) if sharing_owner else "")
         )
         if preview_return:
-            sandbox_id, port, path = preview_return
+            sandbox_id, port, path, *app_host = preview_return
             target = f"{prefix}/preview/{sandbox_id}/{port}?path={quote(path, safe='')}"
+            if app_host:
+                target += "&app_host=" + quote(app_host[0], safe="")
         return RedirectResponse(target, status_code=303)
 
     @app.post(prefix + "/auth/logout")
@@ -577,6 +582,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
             "portal.css",
             "licenses.txt",
             "caipe-sandbox-logo.png",
+            "sandbox-glass.svg",
         }:
             raise HTTPException(404)
         return FileResponse(
@@ -994,6 +1000,30 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
             headers={"Cache-Control": "no-store"},
         )
 
+    @app.get(prefix + "/api/admin/sandboxes/{name}/workspace")
+    async def admin_workspace(
+        name: str, request: Request, namespace: str, uid: str = Query(min_length=1),
+        kind: WorkspaceKind | None = None, filename: WorkspaceFilename | None = None,
+    ):
+        principal = await current_principal(request)
+        principal.require_admin()
+        if (kind is None) != (filename is None):
+            raise HTTPException(422, "Supply both kind and filename to inspect a file")
+        body = {"action": "inspect"} if kind is None else {
+            "action": "read", "kind": kind, "name": filename,
+        }
+        drain.require_accepting()
+        store = app.state.store
+        sandbox = await asyncio.to_thread(store.admin_get, name, namespace)
+        with span("admin_workspace_inspection", category="audit", actor=principal.owner,
+                  sandbox_id=str(sandbox.record.id), workspace_action=body["action"]):
+            target = await asyncio.to_thread(
+                resolve_workspace_target, store, sandbox, principal.owner, uid, admin=True
+            )
+            result = await asyncio.to_thread(app.state.workspace.run, target, body)
+            event("admin_workspace_inspected", outcome="confirmed")
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
     async def workspace_target(name, request, uid, owner, write=False):
         drain.require_accepting()
         actor = await mutate(request) if write else await identity(request, write=True)
@@ -1052,17 +1082,21 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
 
     @app.get(prefix + "/preview/{sandbox_id}/{port}")
     async def open_preview(
-        request: Request, sandbox_id: UUID, port: int, path: str = "/"
+        request: Request, sandbox_id: UUID, port: int, path: str = "/", app_host: str | None = None
     ):
         if not previews.platform.enabled or not 1 <= port <= 65535:
             raise HTTPException(404, "Preview unavailable")
         path = destination(path)
+        if app_host is not None:
+            current_route = await asyncio.to_thread(previews.route, app_host, app.state.store)
+            if current_route != (sandbox_id, port):
+                raise HTTPException(404, "App unavailable")
         try:
             principal = await current_principal(request)
         except HTTPException as exc:
             if not auth.oidc or exc.status_code != 401:
                 raise
-            return await start_oidc(request, preview=[sandbox_id.hex, port, path])
+            return await start_oidc(request, preview=[sandbox_id.hex, port, path, *([app_host] if app_host else [])])
         expires = (
             request.state.terminal_identity
             if auth.hosted
@@ -1076,6 +1110,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
             port,
             expires,
             path,
+            host=app_host,
         )
         return handoff_page(grant)
 
@@ -1095,6 +1130,17 @@ def create_app(settings=None, store=None, upstream=None, workspace=None):
             previews.issue, app.state.store, name, owner, port, identity["expires"]
         )
         return JSONResponse(launch, headers={"Cache-Control": "no-store"})
+
+    @app.post(prefix + "/api/sandboxes/{name}/integrations/exposedPorts/ports/{port}/draft")
+    async def draft_app_url(name: str, port: int, request: Request, namespace: str | None = None):
+        store = app.state.store
+        if namespace is not None:
+            actor = await administrator(request)
+            sandbox = await asyncio.to_thread(store.admin_get, name, namespace)
+        else:
+            actor = await user_target(request, name)
+            sandbox = await asyncio.to_thread(store.get, name, actor)
+        return JSONResponse(previews.draft(sandbox.record, actor, port), headers={"Cache-Control": "no-store"})
 
     @app.get(prefix + "/api/sandboxes/{name}/integrations/{panel}")
     async def integration_panel(

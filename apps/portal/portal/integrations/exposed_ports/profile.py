@@ -35,18 +35,38 @@ class IngressSettings(BaseModel):
     alternatives: list[IngressChoice] = Field(default_factory=list, max_length=32)
 
 
+SHARED = "@shared"
+
+
+class SharedRoute(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    domain: str = Field(default="", max_length=210, pattern=rf"^$|{DNS_NAME}")
+    label: str = Field(default="Shared app endpoint", min_length=1, max_length=80)
+
+
 class Platform(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     enabled: bool = False
     sessionSeconds: int = Field(default=3600, ge=60, le=86400)
     domain: str = Field(default="", max_length=210, pattern=rf"^$|{DNS_NAME}")
+    sharedRouting: SharedRoute = Field(default_factory=SharedRoute)
     ingress: IngressSettings = Field(default_factory=IngressSettings)
     allowedPorts: Ports = Field(default_factory=list)
 
     @model_validator(mode="after")
     def configured(self):
-        if self.enabled and not (
-            self.domain and self.ingress.className and self.ingress.tlsSecret
+        ingress_requested = any(
+            (
+                self.domain,
+                self.ingress.className,
+                self.ingress.tlsSecret,
+                self.ingress.alternatives,
+            )
+        )
+        if (
+            self.enabled
+            and (ingress_requested or not self.sharedRouting.domain)
+            and not (self.domain and self.ingress.className and self.ingress.tlsSecret)
         ):
             raise ValueError(
                 "Enabled exposedPorts require domain, ingress.className and ingress.tlsSecret"
@@ -61,7 +81,7 @@ class Platform(BaseModel):
 
     @cached_property
     def routes(self) -> dict[str, IngressChoice]:
-        if not self.enabled:
+        if not self.enabled or not self.domain:
             return {}
         default = IngressChoice(
             className=self.ingress.className,
@@ -79,7 +99,15 @@ class Platform(BaseModel):
             for choice in (default, *self.ingress.alternatives)
         }
 
+    @property
+    def default_route(self) -> str | None:
+        if self.enabled:
+            return self.ingress.className or SHARED
+        return None
+
     def selected(self, entry):
+        if entry["desired"].get("route") == "shared":
+            return self.sharedRouting if self.enabled and self.sharedRouting.domain else None
         name = entry["desired"].get("ingressClass", self.ingress.className)
         return self.routes.get(name)
 
@@ -89,7 +117,8 @@ class Platform(BaseModel):
             host == choice.domain
             or host.endswith("." + choice.domain)
             or choice.domain.endswith("." + host)
-            for choice in self.routes.values()
+            for choice in (*self.routes.values(), self.sharedRouting)
+            if choice.domain
         ):
             raise ValueError("Use a preview DNS zone separate from the portal")
 
@@ -123,5 +152,8 @@ def policy(store):
     return Platform.model_validate_json(store.settings.exposed_ports)
 
 
-def hostname(record, route, port):
+def hostname(record, route, port, entry=None):
+    if isinstance(route, SharedRoute):
+        host = entry.get("hostname") if entry else None
+        return host if host and host.partition(".")[2] == route.domain else None
     return f"s-{record.id.hex}-p{port}.{route.domain}"

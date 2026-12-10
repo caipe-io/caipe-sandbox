@@ -4,8 +4,8 @@ description: Give each selected HTTP port on Agent Sandbox or OpenShell a privat
 ---
 
 An owner can expose several applications from a running Agent Sandbox or OpenShell sandbox. Each
-exposed port has a stable HTTPS hostname, a Kubernetes Ingress and an independent
-preview session. Applications can listen on loopback.
+exposed port has an HTTPS hostname, its own sharing policy and an independent
+browser session. Operators can offer per-port Kubernetes Ingresses, a shared app endpoint, or both. Applications can listen on loopback.
 
 | Who | Where | Example |
 | --- | --- | --- |
@@ -32,6 +32,64 @@ settings:
       tlsSecret: preview-wildcard-tls
     allowedPorts: [3000, 8000, 8080]
 ```
+
+### Shared app routing with an ALB
+
+Set `settings.exposedPorts.sharedRouting.domain` to offer a shared route. An empty
+domain (the default) disables it. The optional label is shown in the port editor.
+In a shared-only installation omit the Ingress settings. When both routes are
+configured, Ingress remains the default. The route choice is fixed on exposure.
+
+```yaml
+settings:
+  exposedPorts:
+    enabled: true
+    sharedRouting:
+      domain: apps.example.net
+      label: Public apps
+```
+
+The chart creates a ClusterIP Service named `<release>-apps` on port 8001.
+Point wildcard DNS and a matching certificate at the dedicated app ALB.
+Forward HTTPS traffic with the original Host to an HTTP/1.1 IP target group.
+Bind that group to the Service with the platform's AWS Load Balancer Controller
+TargetGroupBinding. Allow the ALB to reach the app port. Set an HTTP health check
+on `/readyz` using the target IP Host and a fixed 404 default listener action.
+Keep the control-plane Service on its separate ALB. The portal checks per-port
+sharing on HTTP and WebSocket requests. An ALB-wide sign-in rule would prevent
+anonymous sharing. Configure edge logging and retention with the understanding
+that app hostnames can grant anonymous access.
+
+Exposing a port records an opaque hostname in the shared metadata database.
+One transaction saves the manifest and claims the name. The shared route needs
+no per-port Kubernetes objects, DNS entries or certificates. Every portal replica
+must use the same database and signing secret. Use the chart's PostgreSQL
+deployment configuration for multiple replicas.
+
+![Shared app route in the port editor](/img/shared-app-route.png)
+
+Selecting **Anyone with the link** shows a URL that becomes active on **Save**.
+Switching back to **Only me** or **Specific people** retires the anonymous URL
+permanently. New requests to it return 404, including after the port is shared
+again. Existing streams recheck access every five seconds plus lookup time.
+Removing the port also retires its name. Rebooting the sandbox preserves its URL.
+Route readiness confirms registration. To verify the edge, open the exact HTTPS
+URL and check an HTTP response and a WebSocket upgrade from the intended network.
+
+### Move existing NGINX exposures to shared routing
+
+1. Keep the existing `settings.exposedPorts.domain` and `ingress` settings, NGINX controller, wildcard DNS and TLS Secret in place. Add `settings.exposedPorts.sharedRouting.domain` in the same Helm release. Both routes can run indefinitely in this configuration. Existing links keep working and new exposures default to NGINX.
+2. Check that the shared endpoint reports healthy targets on `/readyz`. Expose a test port using the shared route, then open its HTTPS URL and verify the app from the intended network. If the app uses WebSockets, verify a connection there too.
+3. For each port moving to shared routing, record its audience, remove the exposure, then expose the port again with the shared route. Reapply the intended audience on Save and distribute the new URL. The old link stops working on removal. To give users an overlap, serve the app on a second port and verify its shared URL before removing the original exposure.
+4. After the last NGINX exposure is removed, keep the old settings until CAIPE has deleted its per-port Ingresses. Set `PORTAL_NAMESPACE` and `PORTAL_SERVICE_ACCOUNT` to the release's portal namespace and ServiceAccount name, then check for remaining Ingresses.
+
+   ```sh
+   kubectl -n "$PORTAL_NAMESPACE" get ingress -l "sandbox.caipe.io/preview-instance=$PORTAL_SERVICE_ACCOUNT"
+   ```
+
+   When the list is empty, clear `settings.exposedPorts.domain`, `ingress.className`, `ingress.tlsSecret` and `ingress.alternatives` in the release values. Keep `enabled: true` and the shared domain. Removing the old domain earlier drops the reconciler and its Ingress permissions before cleanup finishes.
+
+### Configure ports per profile
 
 Supported profiles allow any application port by default when the platform enables previews. An omitted or empty `allowedPorts` list adds no restriction. To restrict one profile, configure its administrator policy.
 

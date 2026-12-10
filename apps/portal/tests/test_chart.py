@@ -6,7 +6,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from portal.integrations.exposed_ports.profile import Platform
 from portal.profile_migration import convert_values
+from pydantic import ValidationError
 from portal.profiles import Profile
 
 CHART = Path(__file__).resolve().parents[3] / "charts/caipe-sandbox"
@@ -1206,3 +1208,41 @@ def test_ingress_example_policy_and_permissions(tmp_path):
     assert any("pods/portforward" in rule["resources"] for item in objects if item["kind"] == "ClusterRole" for rule in item["rules"])
     assert "pods/portforward" not in render(tmp_path, {}).stdout
     assert render(tmp_path, {"exposedPorts":{"enabled":True}}).returncode != 0
+
+
+def test_shared_apps_chart_has_one_dedicated_service_without_ingress_permissions(tmp_path):
+    result = render(tmp_path, {"exposedPorts": {"enabled": True, "sharedRouting": {"domain": "apps.example.test"}}})
+    assert result.returncode == 0, result.stderr
+    objects = [r for r in yaml.safe_load_all(result.stdout) if r]
+    service = next(r for r in objects if r["kind"] == "Service" and r["metadata"]["name"] == "portal-apps")
+    assert service["spec"]["ports"] == [{"name": "apps", "port": 8001, "targetPort": "apps"}]
+    deployment = next(r for r in objects if r["kind"] == "Deployment" and r["metadata"]["name"] == "portal")
+    assert service["spec"]["selector"].items() <= deployment["spec"]["template"]["metadata"]["labels"].items()
+    portal = deployment["spec"]["template"]["spec"]["containers"][0]
+    assert portal["command"] == ["python", "-m", "portal.app_listener"]
+    assert {item["containerPort"] for item in portal["ports"]} == {8000, 8001}
+    assert not any(rule.get("resources") == ["ingresses"] for obj in objects for rule in obj.get("rules", []))
+    assert "name: portal-apps" not in render(tmp_path, {}).stdout
+
+
+@pytest.mark.parametrize(("ingress_settings", "valid"), [
+    ({}, True),
+    ({"ingress": {"label": "Internal"}}, True),
+    ({"domain": "internal.example.test", "ingress": {"className": "nginx", "tlsSecret": "apps-tls"}}, True),
+    ({"domain": "internal.example.test", "ingress": {"className": "nginx"}}, False),
+    ({"domain": "internal.example.test", "ingress": {"tlsSecret": "apps-tls"}}, False),
+    ({"ingress": {"className": "nginx", "tlsSecret": "apps-tls"}}, False),
+    ({"ingress": {"alternatives": [{"className": "nginx"}]}}, False),
+])
+def test_shared_routing_helm_and_runtime_agree_on_ingress_settings(tmp_path, ingress_settings, valid):
+    ports = {"enabled": True, "sharedRouting": {"domain": "apps.example.test"}, **ingress_settings}
+    result = render(tmp_path, {"exposedPorts": ports})
+    if valid:
+        Platform.model_validate(ports)
+        assert result.returncode == 0, result.stderr
+        assert "name: portal-apps" in result.stdout
+        assert ("name: portal-preview-routes" in result.stdout) == bool(ports.get("domain"))
+    else:
+        with pytest.raises(ValidationError):
+            Platform.model_validate(ports)
+        assert result.returncode != 0 and "exposedPorts" in result.stderr
