@@ -185,7 +185,7 @@ class PreviewHosts:
                     result = Response(status_code=503)
                 return await result(scope, receive, send)
         elif not HOST.match(host):
-            domain = self.access.platform.sharedAlb.domain
+            domain = self.access.platform.sharedRouting.domain
             if not domain or not host.endswith("." + domain):
                 return await self.app(scope, receive, send)
         ws = WebSocket(scope, receive, send) if scope["type"] == "websocket" else None
@@ -202,12 +202,12 @@ class PreviewHosts:
                 self.portal.state.drain.require_accepting()
             elif host.startswith("app-"):
                 raise HTTPException(404, "App unavailable")
-            route = await asyncio.to_thread(
-                self.access.route, host, self.portal.state.store
-            )
             if self.slots.locked():
                 raise HTTPException(503, "Preview capacity reached")
             async with self.slots:
+                route = await asyncio.to_thread(
+                    self.access.route, host, self.portal.state.store
+                )
                 result = await self.serve(request, ws, host)
         except HTTPException as exc:
             event(

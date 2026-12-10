@@ -79,8 +79,8 @@ def read(backend, native, record):
             for choice in platform.routes.values()
         ]
         + (
-            [{"name": SHARED, "label": platform.sharedAlb.label, "shared": True}]
-            if platform.enabled and platform.sharedAlb.domain
+            [{"name": SHARED, "label": platform.sharedRouting.label, "shared": True}]
+            if platform.enabled and platform.sharedRouting.domain
             else []
         ),
         "available": [
@@ -150,7 +150,7 @@ def _apply(store, sandbox, update, actor, change):
         raise HTTPException(422, "Sharing cannot be set when removing a port")
     platform = policy(store)
     offered = set(platform.routes)
-    if platform.enabled and platform.sharedAlb.domain:
+    if platform.enabled and platform.sharedRouting.domain:
         offered.add(SHARED)
     if change.ingressClass is not None and (
         change.action != "add" or change.ingressClass not in offered
@@ -192,7 +192,7 @@ def _apply(store, sandbox, update, actor, change):
     if rotate:
         if (
             not platform.enabled
-            or not platform.sharedAlb.domain
+            or not platform.sharedRouting.domain
             or change.port not in platform.ports(options(record))
         ):
             raise HTTPException(
@@ -203,7 +203,7 @@ def _apply(store, sandbox, update, actor, change):
                 change.draft, record, actor, change.port
             )
             if change.draft
-            else fresh_hostname(platform.sharedAlb.domain)
+            else fresh_hostname(platform.sharedRouting.domain)
         )
     store.metadata.save_exposed_port(
         record.id,

@@ -61,7 +61,7 @@ class Access:
         )
 
     def draft(self, record, actor, port):
-        domain = self.platform.sharedAlb.domain
+        domain = self.platform.sharedRouting.domain
         if (
             not domain
             or not profile.supports_sandbox(record)
@@ -80,7 +80,7 @@ class Access:
                 str(record.id),
                 actor,
                 port,
-            ] or host.partition(".")[2] != self.platform.sharedAlb.domain:
+            ] or host.partition(".")[2] != self.platform.sharedRouting.domain:
                 raise ValueError
             return host
         except (BadData, TypeError, ValueError):
@@ -217,7 +217,7 @@ class Access:
         label, _, domain = host.partition(".")
         if (
             self.platform.enabled
-            and domain == self.platform.sharedAlb.domain
+            and domain == self.platform.sharedRouting.domain
             and re.fullmatch(r"app-[a-z2-7]{26}", label)
         ):
             target = store.metadata.lookup_app_route(host) if store else None

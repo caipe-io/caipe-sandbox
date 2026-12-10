@@ -54,8 +54,10 @@ def setup(monkeypatch, request):
     if getattr(request, "param", None) == "unrestricted":
         del offered["integrations"]["exposedPorts"]
         platform["allowedPorts"] = []
-    if getattr(request, "param", None) == "shared":
-        platform["sharedAlb"] = {"domain": "apps.example.test"}
+    if getattr(request, "param", None) in {"shared", "mixed"}:
+        platform["sharedRouting"] = {"domain": "apps.example.test"}
+    if getattr(request, "param", None) == "mixed":
+        platform["ingress"] = {**platform["ingress"], "className": "nginx"}
     settings = replace(
         CAIPE, profiles=json.dumps(profiles), exposed_ports=json.dumps(platform),
         admin_emails=json.dumps(["operator@example.test"]),
@@ -1046,6 +1048,79 @@ def test_kata_guest_relay_serves_a_loopback_only_application():
             finally:
                 child.kill()
                 server.join(timeout=3)
+
+
+@pytest.mark.parametrize("setup", ["mixed"], indirect=True)
+def test_nginx_and_shared_ports_on_the_same_sandbox(setup):
+    browser, store, api, _, sandbox = setup
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
+    assert edit(browser, path, 3000).is_success
+    assert edit(browser, path, 8080, ingress_class="@shared").is_success
+    routing = kubernetes_ingress.KubernetesIngress()
+    reconcile.sync(routing, store, sandbox.record.id, "3000")
+    api.create_namespaced_ingress.assert_called_once()
+    spec = api.create_namespaced_ingress.call_args.args[1]["spec"]
+    assert spec["ingressClassName"] == "nginx"
+    nginx_host = f"s-{sandbox.record.id.hex}-p3000.{PLATFORM['domain']}"
+    assert spec["rules"][0]["host"] == nginx_host
+
+    rows = browser.get(path, headers=headers()).json()["exposures"]
+    by_port = {row["port"]: row for row in rows}
+    assert by_port[3000]["url"] == f"https://{nginx_host}/"
+    assert by_port[8080]["ready"] and by_port[8080]["url"].startswith("https://app-")
+    api.reset_mock()
+    reconcile.sync(routing, store, sandbox.record.id, "8080")
+    assert not api.mock_calls
+    assert edit(browser, path, 8080, action="remove").is_success
+    api.reset_mock()
+    reconcile.sync(routing, store, sandbox.record.id, "8080")
+    assert not api.mock_calls
+    remaining, = browser.get(path, headers=headers()).json()["exposures"]
+    assert remaining == by_port[3000]
+
+
+@pytest.mark.parametrize("setup", ["shared"], indirect=True)
+def test_proxy_bounds_concurrent_hostname_lookups(setup, monkeypatch):
+    import asyncio
+    import httpx
+    from portal.integrations.exposed_ports import proxy
+    from portal.integrations.exposed_ports.access import Access
+
+    browser, store, _, _, _ = setup
+    entered, release = threading.Event(), threading.Event()
+
+    def hold_first_lookup(host):
+        if not entered.is_set():
+            entered.set()
+            assert release.wait(5)
+        return None
+
+    lookup = Mock(side_effect=hold_first_lookup)
+    monkeypatch.setattr(store.metadata, "lookup_app_route", lookup)
+    monkeypatch.setattr(proxy, "MAX_CONNECTIONS", 1)
+    app = proxy.PreviewHosts(browser.app, portal=browser.app, access=Access(store.settings), app_port=8001)
+    host = "app-" + "a" * 26 + ".apps.example.test"
+
+    async def exercise():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://127.0.0.1:8001",
+            headers={"host": host},
+        ) as client:
+            first = asyncio.create_task(client.get("/"))
+            try:
+                assert await asyncio.to_thread(entered.wait, 5)
+                second = await asyncio.wait_for(client.get("/"), 2)
+                assert second.status_code == 503
+                lookup.assert_called_once_with(host)
+            finally:
+                release.set()
+                response = await first
+            assert response.status_code == 404
+            assert (await client.get("/")).status_code == 404
+            assert lookup.call_count == 2
+
+    asyncio.run(exercise())
 
 
 @pytest.mark.parametrize("setup", ["shared"], indirect=True)

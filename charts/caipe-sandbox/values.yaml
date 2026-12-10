@@ -159,7 +159,7 @@ settings:
   exposedPorts:
     enabled: false
     domain: ""
-    sharedAlb:
+    sharedRouting:
       domain: ""  # A nonempty suffix offers the shared app route.
       label: "Shared app endpoint"
     ingress:

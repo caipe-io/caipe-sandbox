@@ -49,7 +49,7 @@ class Platform(BaseModel):
     enabled: bool = False
     sessionSeconds: int = Field(default=3600, ge=60, le=86400)
     domain: str = Field(default="", max_length=210, pattern=rf"^$|{DNS_NAME}")
-    sharedAlb: SharedRoute = Field(default_factory=SharedRoute)
+    sharedRouting: SharedRoute = Field(default_factory=SharedRoute)
     ingress: IngressSettings = Field(default_factory=IngressSettings)
     allowedPorts: Ports = Field(default_factory=list)
 
@@ -65,7 +65,7 @@ class Platform(BaseModel):
         )
         if (
             self.enabled
-            and (ingress_requested or not self.sharedAlb.domain)
+            and (ingress_requested or not self.sharedRouting.domain)
             and not (self.domain and self.ingress.className and self.ingress.tlsSecret)
         ):
             raise ValueError(
@@ -101,7 +101,7 @@ class Platform(BaseModel):
 
     def selected(self, entry):
         if entry["desired"].get("route") == "shared":
-            return self.sharedAlb if self.enabled and self.sharedAlb.domain else None
+            return self.sharedRouting if self.enabled and self.sharedRouting.domain else None
         name = entry["desired"].get("ingressClass", self.ingress.className)
         return self.routes.get(name)
 
@@ -111,7 +111,7 @@ class Platform(BaseModel):
             host == choice.domain
             or host.endswith("." + choice.domain)
             or choice.domain.endswith("." + host)
-            for choice in (*self.routes.values(), self.sharedAlb)
+            for choice in (*self.routes.values(), self.sharedRouting)
             if choice.domain
         ):
             raise ValueError("Use a preview DNS zone separate from the portal")

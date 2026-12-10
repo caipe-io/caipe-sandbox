@@ -857,12 +857,12 @@
       "default": ""
     },
     {
-      "path": "settings.exposedPorts.sharedAlb.domain",
+      "path": "settings.exposedPorts.sharedRouting.domain",
       "type": "string",
       "default": ""
     },
     {
-      "path": "settings.exposedPorts.sharedAlb.label",
+      "path": "settings.exposedPorts.sharedRouting.label",
       "type": "string",
       "default": "Shared app endpoint"
     },

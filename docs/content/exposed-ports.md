@@ -35,7 +35,7 @@ settings:
 
 ### Shared app routing with an ALB
 
-Set `settings.exposedPorts.sharedAlb.domain` to offer a shared route. An empty
+Set `settings.exposedPorts.sharedRouting.domain` to offer a shared route. An empty
 domain (the default) disables it. The optional label is shown in the port editor.
 In a shared-only installation omit the Ingress settings. When both routes are
 configured, Ingress remains the default. The route choice is fixed on exposure.
@@ -44,7 +44,7 @@ configured, Ingress remains the default. The route choice is fixed on exposure.
 settings:
   exposedPorts:
     enabled: true
-    sharedAlb:
+    sharedRouting:
       domain: apps.example.net
       label: Public apps
 ```
@@ -75,6 +75,21 @@ again. Existing streams recheck access every five seconds plus lookup time.
 Removing the port also retires its name. Rebooting the sandbox preserves its URL.
 Route readiness confirms registration. To verify the edge, open the exact HTTPS
 URL and check an HTTP response and a WebSocket upgrade from the intended network.
+
+### Move existing NGINX exposures to shared routing
+
+1. Keep the existing `settings.exposedPorts.domain` and `ingress` settings, NGINX controller, wildcard DNS and TLS Secret in place. Add `settings.exposedPorts.sharedRouting.domain` in the same Helm release. Both routes can run indefinitely in this configuration. Existing links keep working and new exposures default to NGINX.
+2. Check that the shared endpoint reports healthy targets on `/readyz`. Expose a test port using the shared route, then open its HTTPS URL and verify the app from the intended network. If the app uses WebSockets, verify a connection there too.
+3. For each port moving to shared routing, record its audience, remove the exposure, then expose the port again with the shared route. Reapply the intended audience on Save and distribute the new URL. The old link stops working on removal. To give users an overlap, serve the app on a second port and verify its shared URL before removing the original exposure.
+4. After the last NGINX exposure is removed, keep the old settings until CAIPE has deleted its per-port Ingresses. Set `PORTAL_NAMESPACE` and `PORTAL_SERVICE_ACCOUNT` to the release's portal namespace and ServiceAccount name, then check for remaining Ingresses.
+
+   ```sh
+   kubectl -n "$PORTAL_NAMESPACE" get ingress -l "sandbox.caipe.io/preview-instance=$PORTAL_SERVICE_ACCOUNT"
+   ```
+
+   When the list is empty, clear `settings.exposedPorts.domain`, `ingress.className`, `ingress.tlsSecret` and `ingress.alternatives` in the release values. Keep `enabled: true` and the shared domain. Removing the old domain earlier drops the reconciler and its Ingress permissions before cleanup finishes.
+
+### Configure ports per profile
 
 Supported profiles allow any application port by default when the platform enables previews. An omitted or empty `allowedPorts` list adds no restriction. To restrict one profile, configure its administrator policy.
 

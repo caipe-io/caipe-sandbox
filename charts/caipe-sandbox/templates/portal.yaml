@@ -109,7 +109,7 @@ spec:
       containers:
         - name: portal
           image: "{{ required "image.repository is required" .Values.image.repository }}@{{ required "image.digest is required" .Values.image.digest }}"
-          {{- if and .Values.settings.exposedPorts.enabled .Values.settings.exposedPorts.sharedAlb.domain }}
+          {{- if and .Values.settings.exposedPorts.enabled .Values.settings.exposedPorts.sharedRouting.domain }}
           command: [python, -m, portal.app_listener]
           {{- end }}
           lifecycle:
@@ -119,7 +119,7 @@ spec:
           ports:
             - containerPort: 8000
               name: http
-            {{- if and .Values.settings.exposedPorts.enabled .Values.settings.exposedPorts.sharedAlb.domain }}
+            {{- if and .Values.settings.exposedPorts.enabled .Values.settings.exposedPorts.sharedRouting.domain }}
             - containerPort: 8001
               name: apps
             {{- end }}
@@ -299,7 +299,7 @@ spec:
     - name: http
       port: 8000
       targetPort: http
-{{- if and .Values.settings.exposedPorts.enabled .Values.settings.exposedPorts.sharedAlb.domain }}
+{{- if and .Values.settings.exposedPorts.enabled .Values.settings.exposedPorts.sharedRouting.domain }}
 ---
 apiVersion: v1
 kind: Service
