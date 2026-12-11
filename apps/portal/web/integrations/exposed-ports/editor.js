@@ -157,10 +157,22 @@ export function openPortEditor(state, exposure, searchPeople, save, draftAppUrl)
     try { await navigator.clipboard.writeText(url.value); feedback.textContent = "Link copied."; }
     catch { url.focus(); url.select(); feedback.textContent = "Copy the selected URL."; }
   };
-  toggle.addEventListener("change", () => { preview(); if (toggle.checked) name.focus(); });
+  let restoreCurrentName = false;
+  toggle.addEventListener("change", () => {
+    restoreCurrentName = false;
+    if (toggle.checked && revokingLink() && name.value === exposure.custom_name) name.value = "";
+    preview();
+    if (toggle.checked) name.focus();
+  });
   name.addEventListener("input", preview);
   audience.addEventListener("change", () => {
-    if (revokingLink() && name.value === exposure?.custom_name) toggle.checked = false;
+    if (revokingLink() && toggle.checked && name.value === exposure.custom_name) {
+      toggle.checked = false;
+      restoreCurrentName = true;
+    } else if (!revokingLink() && restoreCurrentName) {
+      toggle.checked = true;
+      restoreCurrentName = false;
+    }
     preview();
   });
   port.addEventListener("input", preview);

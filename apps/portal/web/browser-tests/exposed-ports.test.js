@@ -442,6 +442,12 @@ test("editing a public hostname previews locally and keeps the original on cance
   await edit.click();
   assert.ok(await page.getByLabel("Request custom domain").isChecked());
   assert.equal(await name.inputValue(), "first");
+  const audience = page.getByLabel("Sharing with");
+  await audience.selectOption("private");
+  assert.ok(!await page.getByLabel("Request custom domain").isChecked());
+  await audience.selectOption("link");
+  assert.ok(await page.getByLabel("Request custom domain").isChecked());
+  assert.equal(await page.getByLabel("App URL").inputValue(), original.url);
   await name.fill("second");
   assert.equal(await page.getByLabel("App URL").inputValue(), "https://second.apps.example.net/");
   await page.getByRole("button", {name:"Close port editor"}).click();
