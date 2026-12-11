@@ -49,8 +49,11 @@ has image build commands and integration boundaries.
 
 The workflow `.github/workflows/ci.yml` validates code/docs, tests both database
 engines, packages the chart, and audits/scans images on native Linux amd64/arm64
-runners. Pull requests publish no packages. Successful publish runs pin tested
-multi-platform image digests into the chart.
+runners. Both images build in parallel on each runner while tests and docs run.
+Pull requests publish no packages. On main and release tags, the publish job
+waits for all three checks, loads the scanned images from this workflow run,
+verifies their image IDs and architectures, and pins the published multi-platform
+digests into the chart.
 
 | Trigger                           | Published artifacts                                                          |
 | --------------------------------- | ---------------------------------------------------------------------------- |

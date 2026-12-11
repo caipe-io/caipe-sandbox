@@ -125,12 +125,10 @@ jobs:
 
   images:
     name: Images (${{ matrix.arch }})
-    needs: [test, docs]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
       contents: read
-      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -147,28 +145,39 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
         run: |
+          pids=()
           for dockerfile in apps/portal/Dockerfile sandbox-images/default/Dockerfile; do
             image=$(basename "$(dirname "$dockerfile")")
             bash build/build-docker.sh --image "sandbox-$image:test" \
-              --path "$dockerfile" --args "--platform linux/$ARCH"
+              --path "$dockerfile" --args "--platform linux/$ARCH" > "$RUNNER_TEMP/$image.log" 2>&1 &
+            pids+=("$!")
           done
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4
+          status=0
+          for pid in "${pids[@]}"; do wait "$pid" || status=1; done
+          for image in portal default; do
+            echo "::group::$image build and scan"
+            cat "$RUNNER_TEMP/$image.log"
+            echo "::endgroup::"
+          done
+          exit "$status"
+      - name: Archive scanned images for publication
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/scanned-images"
+          for image in portal default; do
+            cp "security-reports/sandbox-${image}_test/image-id.txt" "$RUNNER_TEMP/scanned-images/$image.id"
+          done
+          docker save sandbox-portal:test sandbox-default:test | zstd -T2 -1 -o "$RUNNER_TEMP/scanned-images/images.tar.zst"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - name: Push verified platform images
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-        env:
-          ARCH: ${{ matrix.arch }}
-          OWNER: ${{ github.repository_owner }}
-        run: |
-          for image in portal default; do
-            ref="ghcr.io/${OWNER,,}/caipe-sandbox-$image:build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$ARCH"
-            docker tag "sandbox-$image:test" "$ref"
-            docker push "$ref"
-          done
+          name: scanned-images-${{ matrix.arch }}
+          path: ${{ runner.temp }}/scanned-images/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+          overwrite: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
@@ -184,6 +193,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -206,6 +216,25 @@ jobs:
         run: |
           uv sync --project apps/portal --locked --no-install-project --no-build
           uv run --project apps/portal --locked --no-sync python scripts/prepare-release.py --check
+      - name: Push the verified images from this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+        shell: bash
+        run: |
+          for arch in amd64 arm64; do
+            archive="$RUNNER_TEMP/scanned-images-$arch"
+            gh run download "$GITHUB_RUN_ID" --name "scanned-images-$arch" --dir "$archive"
+            zstd -dc "$archive/images.tar.zst" | docker load
+            for image in portal default; do
+              tag="sandbox-$image:test"
+              test "$(docker image inspect --format '{{.Id}}' "$tag")" = "$(cat "$archive/$image.id")"
+              test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$tag")" = "linux/$arch"
+              ref="ghcr.io/${OWNER,,}/caipe-sandbox-$image:build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$arch"
+              docker tag "$tag" "$ref"
+              docker push "$ref"
+            done
+          done
       - name: Assemble multi-platform images and pin chart digests
         env:
           OWNER: ${{ github.repository_owner }}
