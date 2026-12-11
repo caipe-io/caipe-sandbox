@@ -128,15 +128,24 @@ function showSignin(message = "") {
 byId("sso-signin").onclick = () => location.assign(loginUrl);
 async function api(path, method = "GET", payload) {
   const response = await fetch(base + "/api" + path + (scope ? (path.includes("?") ? "&" + scope.slice(1) : scope) : ""), {method, credentials: "same-origin", headers: {"Accept": "application/json", ...(payload ? {"Content-Type": "application/json"} : {})}, body: payload ? JSON.stringify(payload) : undefined});
-  const body = await response.json();
   if (response.status === 401) {
     showSignin();
     const err = new Error("Sign in to access the sandbox portal");
     err.loginRequired = true;
     throw err;
   }
+  if (response.status === 204) return null;
+  let body;
+  try {
+    body = await response.json();
+  } catch (cause) {
+    if (!(cause instanceof SyntaxError)) throw cause;
+    const err = new Error(`The portal received a non-JSON response (HTTP ${response.status}). Refresh and try again.`);
+    err.status = response.status;
+    throw err;
+  }
   if (!response.ok) {
-    const detail = body.detail;
+    const detail = body?.detail;
     const err = new Error(Array.isArray(detail) ? detail.map(e => e.msg).join("; ") : detail || "Request failed");
     err.status = response.status; throw err;
   }
@@ -1214,12 +1223,12 @@ async function handleAction(event) {
     if (!row) return;
     const params = new URLSearchParams({uid:row.uid});
     if (readOnly) params.set("namespace", namespace);
-    const target = `${readOnly ? "/admin" : ""}/sandboxes/${encodeURIComponent(id)}/workspace?${params}`;
+    const target = `${readOnly ? "/admin" : ""}/sandboxes/${encodeURIComponent(id)}/workspace`;
     const request = body => {
-      if (!body) return api(target);
-      if (!readOnly) return api(target, "POST", body);
+      if (!body) return api(`${target}?${params}`);
+      if (!readOnly) return api(`${target}?${params}`, "POST", body);
       if (body.action !== "read") throw new Error("Admin workspace inspection is read-only.");
-      return api(target + "&" + new URLSearchParams({kind:body.kind, filename:body.name}));
+      return api(`${target}/read?${params}`, "POST", {kind:body.kind, name:body.name});
     };
     await openWorkspace(byId("workspace-dialog"), request, row, {readOnly});
     return;

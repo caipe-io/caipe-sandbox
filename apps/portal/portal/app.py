@@ -57,7 +57,7 @@ from .terminal_activity import TerminalActivity
 from .terminal import TerminalDrain, TerminalIO, attach_exec, warn_restart
 from .tools import ToolStatus
 from .workspace import (
-    Workspace, WorkspaceFilename, WorkspaceKind, WorkspaceRequest,
+    Workspace, WorkspaceFilename, WorkspaceFileRead, WorkspaceKind, WorkspaceRequest,
     workspace_target as resolve_workspace_target,
 )
 
@@ -1000,11 +1000,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
             headers={"Cache-Control": "no-store"},
         )
 
-    @app.get(prefix + "/api/admin/sandboxes/{name}/workspace")
-    async def admin_workspace(
-        name: str, request: Request, namespace: str, uid: str = Query(min_length=1),
-        kind: WorkspaceKind | None = None, filename: WorkspaceFilename | None = None,
-    ):
+    async def inspect_admin_workspace(name, request, namespace, uid, kind, filename):
         principal = await current_principal(request)
         principal.require_admin()
         if (kind is None) != (filename is None):
@@ -1023,6 +1019,19 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
             result = await asyncio.to_thread(app.state.workspace.run, target, body)
             event("admin_workspace_inspected", outcome="confirmed")
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+    @app.get(prefix + "/api/admin/sandboxes/{name}/workspace")
+    async def admin_workspace(
+        name: str, request: Request, namespace: str, uid: str = Query(min_length=1),
+        kind: WorkspaceKind | None = None, filename: WorkspaceFilename | None = None,
+    ):
+        return await inspect_admin_workspace(name, request, namespace, uid, kind, filename)
+
+    @app.post(prefix + "/api/admin/sandboxes/{name}/workspace/read")
+    async def admin_workspace_file(name: str, request: Request, namespace: str,
+                                   body: WorkspaceFileRead, uid: str = Query(min_length=1)):
+        origin(request)
+        return await inspect_admin_workspace(name, request, namespace, uid, body.kind, body.name)
 
     async def workspace_target(name, request, uid, owner, write=False):
         drain.require_accepting()
