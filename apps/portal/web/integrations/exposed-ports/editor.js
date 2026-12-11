@@ -39,6 +39,7 @@ export function openPortEditor(state, exposure, searchPeople, save, draftAppUrl)
       wrapper.append(span);
     } else wrapper.append(control);
     fields.append(wrapper);
+    return wrapper;
   }
   function locked(value) {
     const input = document.createElement("input");
@@ -62,7 +63,10 @@ export function openPortEditor(state, exposure, searchPeople, save, draftAppUrl)
     route = document.createElement("select");
     route.replaceChildren(...classes.map(choice => new Option(choice.label, choice.name)));
   }
-  field("Application port", port);
+  const portError = document.createElement("small");
+  portError.id = "port-number-error";
+  portError.setAttribute("role", "alert");
+  field("Application port", port).append(portError);
   if (exposure || classes.length > 1) field(classes.some(item => item.shared) ? "Route" : "Ingress class", route);
   const usedPorts = (state.exposures || []).map(item => item.port);
   if (exposure || (!state.any_port && usedPorts.length)) {
@@ -147,9 +151,17 @@ export function openPortEditor(state, exposure, searchPeople, save, draftAppUrl)
     }
     if (!validPort || (!exposure && usedPorts.includes(portNumber()))) {
       submit.disabled = true;
-      if (port.value || port.validity.badInput) warn(validPort ? "This port is already exposed." : "Enter a port from 1 to 65535.");
+      portError.textContent = validPort ? "This port is already exposed."
+        : port.validity.badInput || port.value ? "Enter a port from 1 to 65535."
+        : "Enter the port your app listens on, for example 8080.";
+      portError.hidden = false;
+      port.setAttribute("aria-invalid", "true");
+      port.setAttribute("aria-describedby", portError.id);
       return;
     }
+    portError.hidden = true;
+    port.removeAttribute("aria-invalid");
+    port.removeAttribute("aria-describedby");
     if (toggle.checked) {
       if (!name.validity.valid || !domain) {
         warn(!domain ? "Custom domains are unavailable on this route." : !name.value

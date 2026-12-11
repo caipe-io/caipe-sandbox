@@ -48,6 +48,7 @@
 .port-editor .dialog-top h2 .icon { width: 20px; height: 20px; color: var(--accent); }
 .port-editor-fields {
   display: grid;
+  align-items: start;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px 12px;
   padding: 12px 14px;
@@ -73,9 +74,9 @@
 .port-editor-url button { flex-shrink: 0; }
 .port-editor [data-link] { display: grid; gap: 5px; }
 .port-validation { min-height: 1.5em; font-size: 12px; }
-.port-editor #port-link-error { padding: 0; border: 0; margin: 0; color: #a34108; font-size: 12px; }
+.port-editor :is(#port-link-error, #port-number-error) { padding: 0; border: 0; margin: 0; color: #a34108; font-size: 12px; }
 @media (prefers-color-scheme: dark) {
-  .port-editor #port-link-error { color: #ffb078; }
+  .port-editor :is(#port-link-error, #port-number-error) { color: #ffb078; }
 }
 .port-editor [data-link] > button { justify-self: start; }
 .port-copy-message:empty { display: none; }
