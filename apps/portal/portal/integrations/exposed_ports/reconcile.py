@@ -43,6 +43,7 @@ def sync(routing, store, sandbox_id, slot):
             enabled=enabled,
             check_lease=lease.check,
             bind_uid=bind_uid,
+            activate_hostname=lambda: store.metadata.activate_ingress_hostname(record.id, entry, record.revision),
         )
         if absent and not enabled:
             store.metadata.defer_attachment_check(

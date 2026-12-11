@@ -392,6 +392,8 @@ class SQLMetadataStore:
             entry["desired"] = (
                 {"enabled": False} if port is None else {"enabled": True, **port}
             )
+            if port and port.get("hostname") and port["hostname"] != row["hostname"]:
+                entry["pending_hostname"] = port["hostname"]
             entries[row["slot"]] = entry
         return entries
 
@@ -425,13 +427,13 @@ class SQLMetadataStore:
 
     def lookup_app_route(self, hostname):
         query = sa.select(app_routes.c.sandbox_id, app_routes.c.slot).where(
-            app_routes.c.hostname == hostname, app_routes.c.sandbox_id.is_not(None)
+            app_routes.c.hostname == hostname, app_routes.c.slot.is_not(None)
         )
         with self._transaction() as connection:
             row = connection.execute(query).first()
             return (UUID(row.sandbox_id), int(row.slot)) if row else None
 
-    def save_exposed_port(self, sandbox_id, slot, expected, desired, sandbox_revision, *, new_hostname=None):
+    def save_exposed_port(self, sandbox_id, slot, expected, desired, sandbox_revision, *, new_hostname=None, stage_ingress=False):
         with self._transaction(write=True) as connection:
             manifest = self._locked_manifest(connection, sandbox_id, sandbox_revision)
             integrations = manifest.setdefault("integrations", {})
@@ -441,17 +443,8 @@ class SQLMetadataStore:
             }
             number = int(slot)
             shared = desired.get("route") == "shared"
-            if new_hostname or not ((shared or desired.get("hostname")) and desired["enabled"]):
-                connection.execute(app_routes.update().where(
-                    app_routes.c.sandbox_id == str(sandbox_id), app_routes.c.slot == str(slot)
-                ).values(sandbox_id=None, slot=None))
-            if new_hostname:
-                try:
-                    connection.execute(app_routes.insert().values(
-                        hostname=new_hostname, sandbox_id=str(sandbox_id), slot=str(slot)
-                    ))
-                except sa.exc.IntegrityError:
-                    raise Conflict("App URL already claimed or retired. Choose a new name or generate another link.") from None
+            self._save_port_hostname(connection, sandbox_id, slot, ports.get(number, {}), desired,
+                                     new_hostname, stage_ingress)
             if desired["enabled"]:
                 ports[number] = {
                     "port": number,
@@ -490,6 +483,68 @@ class SQLMetadataStore:
                 != 1
             ):
                 raise Conflict("Exposure changed; refresh the panel")
+
+    def _save_port_hostname(self, connection, sandbox_id, slot, previous, desired, new_hostname, stage_ingress):
+        shared = desired.get("route") == "shared"
+        old_requested = previous.get("hostname")
+        reservation = app_routes.update().where(
+            app_routes.c.hostname == old_requested,
+            app_routes.c.sandbox_id == str(sandbox_id), app_routes.c.slot.is_(None),
+        )
+        if old_requested and (new_hostname or not desired["enabled"]):
+            connection.execute(reservation.values(sandbox_id=None))
+        # A reservation has a sandbox but no slot. Only active rows route traffic.
+        if stage_ingress:
+            # Legacy Ingresses derive their active hostname from the sandbox and port.
+            active = connection.execute(sa.select(app_routes.c.hostname).where(
+                app_routes.c.sandbox_id == str(sandbox_id), app_routes.c.slot == str(slot)
+            )).scalar_one_or_none()
+            if active is None:
+                domain = new_hostname.partition(".")[2]
+                active = f"s-{UUID(str(sandbox_id)).hex}-p{slot}.{domain}"
+                connection.execute(app_routes.insert().values(
+                    hostname=active, sandbox_id=str(sandbox_id), slot=str(slot)
+                ))
+        elif new_hostname or not ((shared or desired.get("hostname")) and desired["enabled"]):
+            connection.execute(app_routes.update().where(
+                app_routes.c.sandbox_id == str(sandbox_id), app_routes.c.slot == str(slot)
+            ).values(sandbox_id=None, slot=None))
+        if new_hostname:
+            try:
+                connection.execute(app_routes.insert().values(
+                    hostname=new_hostname, sandbox_id=str(sandbox_id), slot=None if stage_ingress else str(slot)
+                ))
+            except sa.exc.IntegrityError:
+                raise Conflict("App URL already claimed or retired. Choose a new name or generate another link.") from None
+        elif old_requested and desired["enabled"] and previous.get("sharing") != desired.get("sharing"):
+            # Never broaden access on a retiring hostname.
+            pending = connection.execute(sa.select(app_routes.c.hostname).where(
+                app_routes.c.hostname == old_requested, app_routes.c.sandbox_id == str(sandbox_id),
+                app_routes.c.slot.is_(None),
+            )).scalar_one_or_none()
+            if pending:
+                self._activate_ingress_hostname(connection, sandbox_id, slot, pending)
+
+    @staticmethod
+    def _activate_ingress_hostname(connection, sandbox_id, slot, hostname):
+        routes = app_routes.c
+        connection.execute(app_routes.update().where(
+            routes.sandbox_id == str(sandbox_id), routes.slot == str(slot),
+        ).values(sandbox_id=None, slot=None))
+        activated = connection.execute(app_routes.update().where(
+            routes.hostname == hostname, routes.sandbox_id == str(sandbox_id), routes.slot.is_(None),
+        ).values(slot=str(slot)))
+        if activated.rowcount != 1:
+            raise Conflict("Replacement hostname is no longer reserved")
+
+    def activate_ingress_hostname(self, sandbox_id, entry, sandbox_revision):
+        with self._transaction(write=True) as connection:
+            manifest = self._locked_manifest(connection, sandbox_id, sandbox_revision)
+            port = next((p for p in manifest["integrations"]["exposedPorts"]["ports"]
+                         if str(p["port"]) == entry["slot"]), None)
+            if not port or port.get("hostname") != entry["pending_hostname"]:
+                raise Conflict("Replacement hostname changed")
+            self._activate_ingress_hostname(connection, sandbox_id, entry["slot"], entry["pending_hostname"])
 
     def bind_attachment_object(self, sandbox_id, integration, slot, previous, current):
         with self._transaction(write=True) as connection:

@@ -28,13 +28,16 @@ def route_metadata(record, settings, entry):
 def desired_route(record, platform, settings, entry):
     route = platform.selected(entry)
     host = profile.hostname(record, route, entry["slot"], entry)
+    hosts = [host]
+    if entry.get("pending_hostname"):
+        hosts.append(entry["pending_hostname"])
     return {
         "apiVersion": "networking.k8s.io/v1",
         "kind": "Ingress",
         "metadata": route_metadata(record, settings, entry),
         "spec": {
             "ingressClassName": route.className,
-            "tls": [{"hosts": [host], "secretName": route.tlsSecret}],
+            "tls": [{"hosts": hosts, "secretName": route.tlsSecret}],
             "rules": [
                 {
                     "host": host,
@@ -52,7 +55,7 @@ def desired_route(record, platform, settings, entry):
                             }
                         ]
                     },
-                }
+                } for host in hosts
             ],
         },
     }
@@ -68,6 +71,8 @@ def compare_route(api, entry, live, expected):
         return {"status": "Removing Ingress", "ready": False}
     if api.api_client.sanitize_for_serialization(live.spec) != expected["spec"]:
         return {"status": "Updating Ingress", "ready": False}
+    if entry.get("pending_hostname"):
+        return {"status": "Preparing replacement hostname", "ready": False}
     return {"status": "Ingress configured", "ready": True}
 
 
@@ -122,7 +127,7 @@ class KubernetesIngress:
         return result
 
     def reconcile(
-        self, settings, record, platform, entry, *, enabled, check_lease, bind_uid
+        self, settings, record, platform, entry, *, enabled, check_lease, bind_uid, activate_hostname=None
     ):
         """Apply the desired route and return whether its absence was confirmed."""
         api = self.api
@@ -179,4 +184,7 @@ class KubernetesIngress:
             live.spec = want["spec"]
             check_lease()
             api.replace_namespaced_ingress(name, ns, live, _request_timeout=5)
+        elif entry.get("pending_hostname"):
+            check_lease()
+            activate_hostname()
         return False
