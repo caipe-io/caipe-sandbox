@@ -195,7 +195,7 @@ rules have been removed.
 
 The editor defaults to **Only me**. Choose an audience when exposing the port, or use **Edit** on its row to change sharing later. **Save** applies the port and its audience together. Ports created through MCP start private.
 
-With **Anyone with the link** selected, the editor shows the HTTPS URL for the chosen port and Ingress class. **Copy link** works before saving. Copying leaves the port and its permissions unchanged. After saving a new port, allow time for the Ingress, DNS and TLS to become ready.
+The editor keeps **Link preview** and **Copy link** visible for every audience. Once a valid URL is available, you can copy it before saving. Invalid, reserved, or claimed names show an inline warning. Copying leaves the port and its permissions unchanged. After saving a new port, allow time for the Ingress, DNS and TLS to become ready.
 
 | Choice | Who can use the app |
 | --- | --- |
@@ -354,8 +354,11 @@ names stops new claims and the proxy rejects custom names while disabled.
 
 In **Expose ports and apps**, choose **Expose new port** or **Edit**, then check
 **Request custom domain**. Enter a label to preview the full HTTPS link. **Save**
-claims the name. **Cancel** or closing the dialog discards the draft. To switch
-a custom name back to a generated URL, uncheck the box and save.
+claims the name. **Cancel** or closing the dialog discards the draft. Unchecking
+**Request custom domain** restores the saved URL on an existing port or the
+generated preview on a new one. Use **Generate another link** for a fresh draft
+on a new managed route. Turning off public sharing still retires its managed
+public URL on Save.
 
 Renaming preserves the port, route and current audience unless you explicitly
 change sharing. Distribute the replacement URL after saving. The old link is

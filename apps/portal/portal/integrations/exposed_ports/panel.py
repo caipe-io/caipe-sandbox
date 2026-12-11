@@ -222,7 +222,11 @@ def _apply(store, sandbox, update, actor, change):
             new_hostname = candidate
         desired["customName"] = change.customName
     elif change.draft:
-        if not (public and not was_public or change.action == "edit" and previous.get("customName")):
+        if not (
+            change.action == "add"
+            or public and not was_public
+            or change.action == "edit" and previous.get("customName")
+        ):
             raise HTTPException(
                 422, "Choose a new public link or replace the current custom name"
             )

@@ -1277,6 +1277,19 @@ def test_advertised_default_matches_new_exposure(setup, expected):
 
 @pytest.mark.parametrize("setup", ["custom"], indirect=True)
 @pytest.mark.parametrize("route", ["@shared", "internal"])
+@pytest.mark.parametrize("sharing", [{"mode": "private"}, {"mode": "people", "people": ["dev@example.org"]}])
+def test_new_restricted_exposure_keeps_generated_preview(setup, route, sharing):
+    writer, _, _, _, sandbox = setup
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
+    draft = writer.post(path + "/ports/8080/draft", params={"route": route}, headers=headers()).json()
+    assert edit(writer, path, 8080, ingress_class=route, sharing=sharing, draft=draft["token"]).is_success
+    exposure, = writer.get(path, headers=headers()).json()["exposures"]
+    assert exposure["url"] == draft["url"]
+    assert exposure["sharing"]["mode"] == sharing["mode"]
+
+
+@pytest.mark.parametrize("setup", ["custom"], indirect=True)
+@pytest.mark.parametrize("route", ["@shared", "internal"])
 def test_custom_hostname_claim_and_permanent_retirement(setup, route):
     from portal.sandboxes import Store
     from portal.integrations.exposed_ports.access import Access
@@ -1305,6 +1318,7 @@ def test_custom_hostname_claim_and_permanent_retirement(setup, route):
     shared = route == "@shared"
     assert peer.metadata.lookup_app_route(host) is None
     assert edit(writer, path, 8080, ingress_class=route, sharing={"mode": "link"}, draft=draft["token"]).is_success
+    assert writer.post(draft_path, params=params, headers=headers()).status_code == 409
     assert access.route(host, peer, app_listener=shared)[1] == 8080
     with pytest.raises(HTTPException) as denied:
         access.route(host, peer, app_listener=not shared)
@@ -1315,6 +1329,7 @@ def test_custom_hostname_claim_and_permanent_retirement(setup, route):
         assert route_spec["rules"][0]["host"] == host and route_spec["tls"][0]["hosts"] == [host]
     assert edit(writer, path, 8080, action="share", sharing={"mode":"private"}).is_success
     assert peer.metadata.lookup_app_route(host) is None
+    assert writer.post(draft_path, params=params, headers=headers()).status_code == 409
     assert edit(writer, path, 8080, action="share", sharing={"mode":"link"}, draft=draft["token"]).status_code == 409
     assert edit(writer, path, 8080, action="share", sharing={"mode":"link"}).is_success
     with pytest.raises(HTTPException) as retired:

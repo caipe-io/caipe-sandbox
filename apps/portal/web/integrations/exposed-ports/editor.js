@@ -7,16 +7,18 @@ export function openPortEditor(state, exposure, searchPeople, save, draftAppUrl)
   const dialog = openSharing({
     title: exposure ? `Edit port ${exposure.port}` : "Expose new port",
     searchPeople, mode:access.mode, members:new Map(access.people.map(email => [email, "view"])),
-    save: async (mode, members) => {
-      if (needsDraft() && !draft?.token) {
-        await preview({saving:true});
-        if (!draft?.token) throw new Error("Generate an app link before saving.");
+    onSaveError: error => {
+      if ((wantsName() || needsDraft()) && [409, 422].includes(error.status)) {
+        form.querySelector(".form-error").hidden = true;
+        warn(error.message);
       }
+    },
+    save: async (mode, members) => {
       await save({
-        action:exposure ? (wantsName() || resetCustom() ? "edit" : "share") : "add", port:portNumber(),
+        action:exposure ? (wantsName() ? "edit" : "share") : "add", port:portNumber(),
         sharing:{mode, people:mode === "people" ? [...members.keys()] : []},
         ...(!exposure && classes.length ? {ingressClass:route.value} : {}),
-        ...(needsDraft() ? {draft:draft.token} : {}),
+        ...(needsDraft() ? {draft:generated.token} : {}),
         ...(wantsName() ? {customName:name.value} : {}),
       });
     },
@@ -77,16 +79,20 @@ export function openPortEditor(state, exposure, searchPeople, save, draftAppUrl)
   const portNumber = () => Number(port.value);
   const audience = form.elements.mode;
   audience.closest("label").before(fields);
-  form.querySelector('[type="submit"]').textContent = "Save";
+  const submit = form.querySelector('[type="submit"]');
+  submit.textContent = "Save";
   const close = form.querySelector("[data-close-dialog]");
   close.setAttribute("aria-label", "Close port editor");
   close.title = "Close port editor";
   const link = form.querySelector("[data-link]");
-  link.innerHTML = `<div class="port-editor-url"><label>App URL<input type="text" readonly></label><button type="button" class="secondary">${icon("copy")}Copy link</button></div><p role="status" class="hint port-copy-message"></p>`;
+  link.hidden = false;
+  link.innerHTML = `<div class="port-editor-url"><label>Link preview<input type="text" readonly aria-describedby="port-link-hint port-link-error"></label><button type="button" class="secondary">${icon("copy")}Copy link</button></div><p id="port-link-hint" class="hint"></p><p role="status" class="hint port-copy-message"></p><div class="port-validation"><p role="alert" id="port-link-error" hidden></p></div>`;
   const url = link.querySelector("input");
   const copy = link.querySelector("button");
   const feedback = link.querySelector("[role=status]");
-  let draft, generation = 0;
+  const hint = link.querySelector("#port-link-hint");
+  const error = link.querySelector("#port-link-error");
+  let generated, draftRequest, draftKey, generation = 0, validationTimer;
   const choice = () => classes.find(item => item.name === (exposure?.ingress_class || route.value));
   const naming = document.createElement("div");
   naming.className = "port-editor-name";
@@ -98,60 +104,97 @@ export function openPortEditor(state, exposure, searchPeople, save, draftAppUrl)
   name.value = exposure?.custom_name || "";
   const wantsName = () => toggle.checked && (!exposure || name.value !== exposure.custom_name);
   const revokingLink = () => access.mode === "link" && audience.value !== "link";
-  const resetCustom = () => state.custom_names && exposure?.custom_name && !toggle.checked && !revokingLink();
-  const isNewPublic = () => audience.value === "link" && access.mode !== "link";
-  const needsDraft = () => !toggle.checked && (resetCustom() ||
-    isNewPublic() && !exposure?.custom_name && (choice()?.shared || state.custom_names));
+  const managed = () => choice()?.shared || state.custom_names;
+  const needsDraft = () => !toggle.checked && managed() && (!exposure ||
+    (audience.value === "link" && access.mode !== "link" && !exposure.custom_name));
   const regenerate = document.createElement("button");
   regenerate.type = "button";
   regenerate.className = "secondary button-compact";
   regenerate.textContent = "Generate another link";
   link.append(regenerate);
-  regenerate.onclick = () => preview();
+  regenerate.onclick = () => { draftRequest = null; preview(); };
+  dialog.addEventListener("close", () => clearTimeout(validationTimer), {once:true});
 
-  async function preview({saving = false} = {}) {
+  function warn(message) {
+    error.textContent = message;
+    error.hidden = false;
+    copy.disabled = submit.disabled = true;
+  }
+  async function preview() {
     const version = ++generation;
-    draft = null;
+    clearTimeout(validationTimer);
+    const current = () => version === generation && dialog.open;
+    generated = null;
+    error.hidden = true;
+    form.querySelector(".form-error").hidden = true;
+    feedback.textContent = "";
+    copy.disabled = true;
+    submit.disabled = false;
     regenerate.hidden = true;
-    copy.disabled = false;
     name.parentElement.hidden = !toggle.checked;
     name.disabled = !toggle.checked;
     name.required = toggle.checked;
-    if (toggle.checked) {
-      const domain = choice()?.domain;
-      url.value = domain && name.value && name.validity.valid ? `https://${name.value}.${domain}/` : "";
-      link.hidden = !url.value;
-      copy.disabled = !url.value;
-      feedback.textContent = wantsName() ? (exposure
-        ? "Saving permanently retires the current link." : "Becomes active when you save.")
-        : exposure?.pending_url ? "Preparing replacement hostname." : "";
-      return;
-    }
     const validPort = port.value && port.validity.valid;
-    if (needsDraft() && validPort) {
-      link.hidden = false;
-      url.value = "";
-      copy.disabled = true;
-      feedback.textContent = "Preparing link…";
-      try {
-        const candidate = await draftAppUrl(portNumber(), "", choice()?.name);
-        if (version !== generation || !dialog.open) return;
-        draft = candidate;
-        url.value = draft.url;
-        copy.disabled = false;
-        feedback.textContent = resetCustom() ? "Saving permanently retires the current link." : "Becomes active when you save.";
-      } catch (error) {
-        if (version !== generation) return;
-        feedback.textContent = saving ? "" : error.message;
-        if (saving) throw error;
-      }
-      regenerate.hidden = false;
+    const domain = choice()?.domain;
+    const retires = exposure && (wantsName() || (revokingLink() && managed()) || needsDraft());
+    hint.textContent = retires ? "Saving permanently retires the current link." : !exposure
+      ? "Becomes active when you save." : exposure.pending_url ? "Preparing replacement hostname." : "Current app link.";
+    url.value = "";
+    url.placeholder = "Enter an application port";
+    if (toggle.checked && domain) {
+      url.placeholder = `https://<name>.${domain}/`;
+      if (name.value) url.value = `https://${name.value}.${domain}/`;
+    }
+    if (!validPort || (!exposure && usedPorts.includes(portNumber()))) {
+      submit.disabled = true;
+      if (port.value || port.validity.badInput) warn(validPort ? "This port is already exposed." : "Enter a port from 1 to 65535.");
       return;
     }
-    const address = exposure ? exposure.url : validPort && choice()?.url_template?.replace("{port}", String(portNumber()));
-    link.hidden = !address || revokingLink() || (!exposure && audience.value !== "link");
-    url.value = address || "";
-    feedback.textContent = "";
+    if (toggle.checked) {
+      if (!name.validity.valid || !domain) {
+        warn(!domain ? "Custom domains are unavailable on this route." : !name.value
+          ? "Enter a custom subdomain." : "Use lowercase letters, numbers, and hyphens. Start and end with a letter or number.");
+        return;
+      }
+      if (!wantsName()) { copy.disabled = false; return; }
+      submit.disabled = true;
+      validationTimer = setTimeout(async () => {
+        try {
+          await draftAppUrl(portNumber(), name.value, choice()?.name);
+          if (current()) copy.disabled = submit.disabled = false;
+        } catch (failure) {
+          if (current()) warn(failure.message);
+        }
+      }, 250);
+      return;
+    }
+    if (needsDraft()) {
+      const key = `${portNumber()}/${choice()?.name}`;
+      regenerate.hidden = false;
+      url.placeholder = "Preparing link…";
+      submit.disabled = true;
+      if (!draftRequest || key !== draftKey) {
+        draftKey = key;
+        draftRequest = draftAppUrl(portNumber(), "", choice()?.name);
+      }
+      try {
+        const candidate = await draftRequest;
+        if (!current()) return;
+        generated = candidate;
+        url.value = generated.url;
+        copy.disabled = submit.disabled = false;
+      } catch (failure) {
+        if (current()) { draftRequest = null; url.placeholder = "Generate another link"; warn(failure.message); }
+      }
+      return;
+    }
+    if (revokingLink() && managed()) {
+      url.placeholder = "New private link assigned on Save";
+      return;
+    }
+    url.value = exposure?.url || choice()?.url_template?.replace("{port}", String(portNumber())) || "";
+    url.placeholder = "Link assigned on Save";
+    copy.disabled = !url.value;
   }
   copy.onclick = async () => {
     try { await navigator.clipboard.writeText(url.value); feedback.textContent = "Link copied."; }
@@ -160,6 +203,7 @@ export function openPortEditor(state, exposure, searchPeople, save, draftAppUrl)
   let restoreCurrentName = false;
   toggle.addEventListener("change", () => {
     restoreCurrentName = false;
+    if (!toggle.checked) name.value = exposure?.custom_name || "";
     if (toggle.checked && revokingLink() && name.value === exposure.custom_name) name.value = "";
     preview();
     if (toggle.checked) name.focus();

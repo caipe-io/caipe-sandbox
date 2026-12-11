@@ -20,7 +20,7 @@ export function openNamespaceSharing(sandbox, siblings, url, searchPeople, save)
   });
 }
 
-export function openSharing({title, namespace, sandboxes, url, searchPeople, mode, members, save}) {
+export function openSharing({title, namespace, sandboxes, url, searchPeople, mode, members, save, onSaveError}) {
   const dialog = document.getElementById("sharing-template").content.firstElementChild.cloneNode(true);
   const find = selector => dialog.querySelector(selector);
   const form = find("form");
@@ -130,15 +130,18 @@ export function openSharing({title, namespace, sandboxes, url, searchPeople, mod
     const controls = [...form.querySelectorAll("button, input, select")].filter(control => !control.disabled);
     controls.forEach(control => { control.disabled = true; });
     error.hidden = true;
+    let failure;
     try {
       await save(audience.value, members);
       dialog.close();
     } catch (err) {
+      failure = err;
       error.textContent = err.message;
       error.hidden = false;
     } finally {
       saving = false;
       controls.forEach(control => { control.disabled = false; });
+      if (failure) onSaveError?.(failure);
     }
   };
   dialog.addEventListener("close", () => { clearPicker?.(); dialog.remove(); }, {once:true});
