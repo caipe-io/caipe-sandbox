@@ -360,9 +360,12 @@ test("shared app URL previews are inactive until the exact draft is saved", asyn
   t.after(() => browser.close());
   const page = await browser.newPage();
   const writes = [];
-  const denied = "This subdomain is reserved by your platform. Choose another name or leave it blank for a generated URL.";
+  const denied = "This subdomain is reserved by your platform. Choose another name or use a generated URL.";
   let drafts = 0;
-  await page.exposeFunction("savePort", edit => writes.push(edit.configuration));
+  await page.exposeFunction("savePort", ({configuration}) => {
+    if (configuration.customName === "sso") throw new Error(denied);
+    writes.push(configuration);
+  });
   await page.exposeFunction("prepare", (port, name) => {
     if (name === "sso") throw new Error(denied);
     drafts++;
@@ -375,7 +378,7 @@ test("shared app URL previews are inactive until the exact draft is saved", asyn
     Object.defineProperty(navigator, "clipboard", {value:{writeText: value => { window.copied = value; }}});
     return window.panel.openPanel(document.querySelector("dialog"), {
       read:() => ({uid:"demo", revision:1, custom_names:true, can_edit:true, editable:true, available:[{port:8080,revision:"none"}],
-        exposures:[], ingress_classes:[{name:"internal",label:"Internal"}, {name:"@shared",label:"Public apps",shared:true}]}),
+        exposures:[], ingress_classes:[{name:"internal",label:"Internal"}, {name:"@shared",label:"Public apps",shared:true,domain:"apps.example.net"}]}),
       apply:window.savePort, draftAppUrl:window.prepare,
     }, {state:"Running"});
   });
@@ -393,11 +396,11 @@ test("shared app URL previews are inactive until the exact draft is saved", asyn
   const second = await showDraft();
   assert.notEqual(first, second);
   assert.equal(await page.getByLabel("App URL").inputValue(), second);
-  await page.getByText("Advanced", {exact:true}).click();
+  await page.getByRole("checkbox", {name:"Request custom domain"}).check();
   const input = page.getByLabel("Custom subdomain");
   await input.fill("sso");
   await input.press("Tab");
-  await page.getByText(denied, {exact:true}).waitFor();
+  assert.equal(await page.getByLabel("App URL").inputValue(), "https://sso.apps.example.net/");
   await page.getByRole("button", {name:"Save",exact:true}).click();
   await page.getByRole("alert").filter({hasText:denied}).waitFor();
   assert.equal(writes.length, 0);
@@ -406,5 +409,57 @@ test("shared app URL previews are inactive until the exact draft is saved", asyn
   await page.waitForFunction(() => document.querySelector('[data-link] input').value.includes("xyz."));
   assert.equal(await page.getByLabel("App URL").inputValue(), "https://xyz.apps.example.net/");
   await page.getByRole("button", {name:"Save",exact:true}).click();
-  assert.deepEqual(writes, [{action:"add",port:8080,sharing:{mode:"link",people:[]},ingressClass:"@shared",draft:"draft-" + drafts}]);
+  assert.deepEqual(writes, [{action:"add",port:8080,sharing:{mode:"link",people:[]},ingressClass:"@shared",customName:"xyz"}]);
+});
+
+test("editing a public hostname previews locally and keeps the original on cancel or conflict", async t => {
+  const bundle = await build({entryPoints:["web/integrations/exposed-ports/index.js"], bundle:true,
+    write:false, format:"iife", globalName:"panel", loader:{".css":"empty"}});
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const original = {port:8080, url:"https://first.apps.example.net/", custom_name:"first", ingress_class:"@shared",
+    revision:"r1", ready:true, status:"App route configured", sharing:{mode:"link",people:[]}};
+  let exposure = original;
+  const saves = [];
+  await page.exposeFunction("readPort", () => ({uid:"demo", revision:1, editable:true, can_edit:true,
+    custom_names:true, available:[], exposures:[exposure],
+    ingress_classes:[{name:"@shared",label:"Public apps",domain:"apps.example.net",shared:true}]}));
+  await page.exposeFunction("savePort", ({configuration}) => {
+    saves.push(configuration);
+    if (configuration.customName === "taken") throw new Error("App URL already claimed or retired.");
+    exposure = {...original, custom_name:configuration.customName, url:`https://${configuration.customName}.apps.example.net/`};
+  });
+  await page.setContent(dialogs);
+  await page.addStyleTag({content:styles});
+  await page.addScriptTag({content:bundle.outputFiles[0].text});
+  await page.evaluate(() => window.panel.openPanel(document.querySelector("dialog"), {
+    read:window.readPort, apply:window.savePort,
+  }, {state:"Running"}));
+  const edit = page.getByRole("button", {name:"Edit port 8080"});
+  const name = page.getByLabel("Custom subdomain");
+  const save = page.getByRole("button", {name:"Save",exact:true});
+  await edit.click();
+  assert.ok(await page.getByLabel("Request custom domain").isChecked());
+  assert.equal(await name.inputValue(), "first");
+  const audience = page.getByLabel("Sharing with");
+  await audience.selectOption("private");
+  assert.ok(!await page.getByLabel("Request custom domain").isChecked());
+  await audience.selectOption("link");
+  assert.ok(await page.getByLabel("Request custom domain").isChecked());
+  assert.equal(await page.getByLabel("App URL").inputValue(), original.url);
+  await name.fill("second");
+  assert.equal(await page.getByLabel("App URL").inputValue(), "https://second.apps.example.net/");
+  await page.getByRole("button", {name:"Close port editor"}).click();
+  assert.deepEqual(saves, []);
+  await edit.click();
+  assert.equal(await name.inputValue(), "first");
+  await name.fill("taken");
+  await save.click();
+  await page.getByRole("alert").filter({hasText:"already claimed"}).waitFor();
+  assert.equal(exposure, original);
+  await name.fill("second");
+  await save.click();
+  await page.getByRole("listitem").getByText("https://second.apps.example.net/").waitFor();
+  assert.deepEqual(saves.at(-1), {action:"edit",port:8080,customName:"second",sharing:original.sharing});
 });

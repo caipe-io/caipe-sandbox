@@ -1354,3 +1354,47 @@ def test_retired_hostname_can_never_be_claimed_again(store, database):
         assert peer.lookup_app_route(second) is None
     finally:
         peer.close()
+
+
+def test_ingress_hostname_reservation_survives_conflict_and_stale_reconciliation(store, database):
+    record = create(store)
+    peer = SQLMetadataStore(database)
+    desired = {"enabled": True, "ingressClass": "internal", "sharing": {"mode": "link", "people": []}}
+    port = 8080
+    def save(host=None, *, stage=False, remove=False):
+        entry = store.exposed_port_entries(record.id, port).get(str(port), {})
+        intent = {"enabled": False} if remove else dict(desired)
+        if host:
+            intent["hostname"] = host
+        store.save_exposed_port(record.id, port, entry.get("revision", "none"), intent,
+                                store.get_sandbox(record.id).revision, new_hostname=host, stage_ingress=stage)
+
+    first = "first.apps.example.test"
+    second = "second.apps.example.test"
+    try:
+        # A legacy Ingress has an active URL without an app_routes row.
+        save()
+        save(first, stage=True)
+        stale = peer.exposed_port_entries(record.id, port)[str(port)]
+        legacy = f"s-{record.id.hex}-p8080.apps.example.test"
+        assert stale["hostname"] == legacy
+        assert peer.lookup_app_route(first) is None
+        revision = store.get_sandbox(record.id).revision
+        save(second, stage=True)
+        with pytest.raises(Conflict):
+            peer.activate_ingress_hostname(record.id, stale, revision)
+        with pytest.raises(Conflict):
+            save(first, stage=True)
+        assert peer.lookup_app_route(legacy) == (record.id, port)
+        entry = peer.exposed_port_entries(record.id, port)[str(port)]
+        assert entry["pending_hostname"] == second
+        peer.activate_ingress_hostname(record.id, entry, store.get_sandbox(record.id).revision)
+        assert store.lookup_app_route(second) == (record.id, port)
+        assert store.lookup_app_route(legacy) is None
+        save("unpublished.apps.example.test", stage=True)
+        save(remove=True)
+        assert peer.lookup_app_route(second) is None
+        with pytest.raises(Conflict):
+            save("unpublished.apps.example.test")
+    finally:
+        peer.close()

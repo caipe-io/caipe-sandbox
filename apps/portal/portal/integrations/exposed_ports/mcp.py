@@ -15,7 +15,9 @@ Confirm exit_code 0 before reporting that the app responds locally.
 list_exposed_ports returns ingress_classes with platform labels and a default_route name for new ports.
 If custom_names is true, ask the user to approve the exact custom subdomain before passing
 custom_name. Otherwise omit custom_name and use the generated URL. Never invent or claim a name
-on the user's behalf. Choosing a name does not authorize public sharing.
+on the user's behalf. To rename an existing port, confirm the exact name and retirement of the old
+link, then call expose_port on the same port with custom_name. Its route and audience are preserved.
+Never remove the exposure to rename it. Choosing a name does not authorize public sharing.
 Omit ingress_class to accept that default. An existing port keeps its route when the class is omitted.
 To switch routes, confirm the interruption and reset of sharing with the owner before removing the
 exposure and creating it again. The new exposure is private and its URL can change.
@@ -54,7 +56,10 @@ def register(service):
         """Expose an allowed HTTP port of your running sandbox at an HTTPS hostname. New ports are private and use list_exposed_ports.default_route unless you select another ingress_class by name. Repeating without a class preserves an existing exposure. To change its class, confirm with the owner, remove_exposed_port, then expose_port again. This interrupts access, resets sharing and can change the URL.
 
         When list_exposed_ports.custom_names is true, request the user's permission for the exact
-        custom_name first. Without approval omit custom_name to use the generated hostname. A name
+        custom_name first. To replace a generated or custom hostname on an existing port, confirm retirement
+        of the old link and call this tool with the same port and new custom_name. This preserves the route
+        and sharing. A rejected name leaves the current link active. If pending_url is returned, poll
+        list_exposed_ports until it becomes the active url. Without approval omit custom_name. A name
         never changes sharing. Turning off public sharing permanently retires the public name.
 
         Exposing a port only routes traffic. For example, to keep a web server running after
@@ -115,6 +120,7 @@ def summary(state):
             {
                 "port": entry["port"],
                 "url": entry["url"],
+                **({"pending_url": entry["pending_url"]} if entry.get("pending_url") else {}),
                 "ingress_class": entry["ingress_class"],
                 "ready": entry["ready"],
                 "status": entry["status"],
@@ -134,8 +140,7 @@ def set_port(store, sandbox, actor, port, *, enabled, ingress_class=None, custom
     active = next(
         (entry for entry in state["exposures"] if entry["port"] == port), None
     )
-    if custom_name is not None and active and active.get("custom_name") != custom_name:
-        raise HTTPException(409, "Existing exposure has a different hostname. Confirm before removing and re-exposing it.")
+    rename = enabled and active and custom_name is not None and active.get("custom_name") != custom_name
     if enabled and active and not active["url"]:
         raise HTTPException(422, "Port is outside the profile or platform policy")
     if (
@@ -148,7 +153,7 @@ def set_port(store, sandbox, actor, port, *, enabled, ingress_class=None, custom
             409,
             "This port is already exposed with another Ingress class. Remove the exposure and expose the port again to choose a new class.",
         )
-    if bool(active) == enabled:
+    if bool(active) == enabled and not rename:
         return summary(state)
     entry = active or next(
         (entry for entry in state["available"] if entry["port"] == port), None
@@ -162,17 +167,14 @@ def set_port(store, sandbox, actor, port, *, enabled, ingress_class=None, custom
         revision=state["revision"],
         native_revision=entry["revision"],
         configuration={
-            "action": "add" if enabled else "remove",
+            "action": "edit" if rename else "add" if enabled else "remove",
             **({"customName": custom_name} if custom_name is not None else {}),
             "port": port,
-            **({"ingressClass": ingress_class} if ingress_class is not None else {}),
+            **({"ingressClass": ingress_class} if not active and ingress_class is not None else {}),
         },
     )
     try:
         sandbox = store.update_integration(sandbox, "exposedPorts", update, actor)
-    except Conflict:
-        raise HTTPException(
-            409,
-            "Exposure changed concurrently. Call list_exposed_ports before retrying.",
-        ) from None
+    except Conflict as exc:
+        raise HTTPException(409, str(exc)) from None
     return list_ports(store, sandbox, actor)

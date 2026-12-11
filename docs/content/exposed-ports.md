@@ -352,9 +352,20 @@ syntax. Invalid patterns prevent configuration from loading. Generated route
 prefixes and internationalized domain prefixes are reserved. Disabling custom
 names stops new claims and the proxy rejects custom names while disabled.
 
-In **Expose ports and apps → Expose new port → Advanced**, enter a label or leave
-it empty for the generated URL. A draft claims nothing until **Save**. Concurrent
-claims have one winner. An existing or retired name cannot be reclaimed.
+In **Expose ports and apps**, choose **Expose new port** or **Edit**, then check
+**Request custom domain**. Enter a label to preview the full HTTPS link. **Save**
+claims the name. **Cancel** or closing the dialog discards the draft. To switch
+a custom name back to a generated URL, uncheck the box and save.
+
+Renaming preserves the port, route and current audience unless you explicitly
+change sharing. Distribute the replacement URL after saving. The old link is
+retired without a redirect. A reserved, previously claimed or retired name, or
+a stale edit, leaves the current exposure intact. On shared routing the switch
+is atomic. For an Ingress rename with unchanged sharing, the old hostname stays
+active until the reconciler observes both host rules and the wildcard TLS Secret
+reference on the owned Ingress. The next reconciliation removes the old rule.
+Ingress status describes Kubernetes configuration. Edge reloads can take longer.
+
 All ports start owner-only unless the owner explicitly selects another audience.
 Turning off anonymous sharing retires the public name immediately for new requests,
 including while the Ingress controller updates. Removing the port also retires it.
@@ -364,4 +375,9 @@ existing exposed-port access recheck interval.
 MCP exposes `custom_names` in `list_exposed_ports`. An agent must ask the user to
 approve the exact label (for example, `xyz`) before passing `custom_name` to
 `expose_port`. Without permission it omits the argument. MCP creates a private
-exposure and reports the URL. The owner controls anonymous sharing in the portal.
+exposure and reports the URL. On an existing exposure, call the same tool with
+the same port and the approved replacement label. Confirm that the old URL will
+be retired. The controller preserves sharing, including the specific-person list.
+If the response includes `pending_url`, poll `list_exposed_ports` until it
+becomes the active `url`. Only a change of Ingress class requires removal and
+re-exposure. The owner controls anonymous sharing in the portal.

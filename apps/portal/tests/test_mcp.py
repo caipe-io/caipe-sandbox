@@ -610,6 +610,24 @@ def test_owner_manages_allowed_ports_through_mcp(monkeypatch, custom_names):
             == original["8080"]
         )
 
+        if custom_names:
+            # Browser sharing is owner-managed. MCP must preserve the exact audience.
+            entry = original["8080"]
+            record = store.metadata.get_sandbox(UUID(identity))
+            people = {"mode": "people", "people": [OTHER]}
+            store.metadata.save_exposed_port(record.id, 8080, entry["revision"],
+                                            {**entry["desired"], "sharing": people}, record.revision)
+            updated = {**target, "port": 8080, "custom_name": "new-name"}
+            for _ in range(2):
+                response = await client.call_tool("expose_port", updated)
+                assert not response.is_error, response.structured_content
+                item, = response.structured_content["exposures"]
+                assert item["ingress_class"] == "external" and item["sharing"] == "people"
+                assert item["pending_url"] == "https://new-name.apps.example.net/"
+            assert store.metadata.exposed_port_entries(identity)["8080"]["desired"]["sharing"] == people
+            conflict = await client.call_tool("expose_port", {**updated, "custom_name": "xyz"})
+            assert conflict.structured_content["code"] == "EXPOSURE_CONFLICT"
+
     async def denied(client):
         await client.initialize()
         for tool, args in [

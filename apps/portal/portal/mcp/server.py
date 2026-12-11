@@ -431,6 +431,12 @@ class MCPService:
                 "retryable": False,
             }, error=True)
         except HTTPException as exc:
+            if action == "expose_port" and exc.status_code == 409 and arguments.get("custom_name"):
+                return self.response({
+                    **identity, "code": "EXPOSURE_CONFLICT", "message": str(exc.detail),
+                    "next_action": "Refresh list_exposed_ports. If the name is claimed or retired, ask for another exact name.",
+                    "retryable": False,
+                }, error=True)
             if action in workspace.ACTIONS:
                 event("mcp_workspace", category="audit", action=action, **identity,
                       status_code=exc.status_code, outcome="failed")

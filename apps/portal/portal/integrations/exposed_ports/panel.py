@@ -30,7 +30,7 @@ def supports_profile(profile):
 
 class Change(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["add", "remove", "share"]
+    action: Literal["add", "remove", "share", "edit"]
     ingressClass: str | None = None
     sharing: PortSharing | None = None
     port: Port
@@ -77,12 +77,13 @@ def read(backend, native, record):
             {
                 "name": choice.className,
                 "label": choice.label or choice.className,
+                "domain": choice.domain,
                 "url_template": f"https://{hostname(record, choice, '{port}')}/",
             }
             for choice in platform.routes.values()
         ]
         + (
-            [{"name": SHARED, "label": platform.sharedRouting.label, "shared": True}]
+            [{"name": SHARED, "label": platform.sharedRouting.label, "shared": True, "domain": platform.sharedRouting.domain}]
             if platform.enabled and platform.sharedRouting.domain
             else []
         ),
@@ -99,6 +100,8 @@ def read(backend, native, record):
                 "port": int(key),
                 "revision": active[key]["revision"],
                 "custom_name": active[key]["desired"].get("customName"),
+                **({"pending_url": f"https://{active[key]['pending_hostname']}/"}
+                   if active[key].get("pending_hostname") else {}),
                 "sharing": sharing(active[key]).model_dump(),
                 "ingress_class": SHARED
                 if active[key]["desired"].get("route") == "shared"
@@ -166,10 +169,12 @@ def _apply(store, sandbox, update, actor, change):
         )
     previous = next((p for p in saved_ports(record) if p["port"] == change.port), None)
     desired = {"enabled": change.action != "remove"}
-    if change.action == "share":
+    if change.action in {"share", "edit"}:
         if previous is None:
             raise HTTPException(409, "Expose this port before sharing it")
-        desired.update(previous, sharing=change.sharing.model_dump())
+        desired.update(previous)
+        if change.sharing is not None:
+            desired["sharing"] = change.sharing.model_dump()
     if change.action == "add":
         if change.port not in platform.ports(options(record)):
             raise HTTPException(422, "Port is outside the profile or platform policy")
@@ -203,15 +208,23 @@ def _apply(store, sandbox, update, actor, change):
         and desired["enabled"]
         and (previous is None or was_public != public and not keep_name)
     )
+    if change.customName is not None or change.draft or rotate:
+        if (not desired["enabled"] or not choice or not choice.domain
+                or change.port not in platform.ports(options(record))):
+            raise HTTPException(422, "Route unavailable; remove the exposure to revoke it")
     if change.customName is not None:
-        if change.action != "add" or change.draft:
+        if change.draft:
             raise HTTPException(422, "Custom subdomain unavailable")
-        new_hostname = platform.customNames.hostname(change.customName, choice.domain)
+        candidate = platform.customNames.hostname(change.customName, choice.domain)
+        if was_public and not public and change.customName == previous.get("customName"):
+            raise HTTPException(422, "Turning off link sharing retires the current public name")
+        if not previous or change.customName != previous.get("customName"):
+            new_hostname = candidate
         desired["customName"] = change.customName
     elif change.draft:
-        if not public or was_public:
+        if not (public and not was_public or change.action == "edit" and previous.get("customName")):
             raise HTTPException(
-                422, "A draft is only valid for a new anonymous app URL"
+                422, "Choose a new public link or replace the current custom name"
             )
         new_hostname = Access(store.settings).draft_hostname(
             change.draft, record, actor, change.port, selected
@@ -221,17 +234,8 @@ def _apply(store, sandbox, update, actor, change):
         if platform.customNames.permits(label):
             desired["customName"] = label
     elif rotate:
-        if (
-            not platform.enabled
-            or not choice
-            or not choice.domain
-            or change.port not in platform.ports(options(record))
-        ):
-            raise HTTPException(
-                422, "Route unavailable; remove the exposure to revoke it"
-            )
         new_hostname = fresh_hostname(choice.domain)
-    if was_public and not public:
+    if was_public and not public and change.customName is None and not change.draft:
         desired.pop("customName", None)
     if new_hostname and not shared:
         desired["hostname"] = new_hostname
@@ -242,6 +246,8 @@ def _apply(store, sandbox, update, actor, change):
         desired,
         update.revision,
         new_hostname=new_hostname,
+        stage_ingress=bool(new_hostname and previous and not shared
+                           and previous.get("sharing") == desired.get("sharing")),
     )
     event(
         "exposed_port_update",
@@ -251,6 +257,7 @@ def _apply(store, sandbox, update, actor, change):
         sandbox_owner=record.owner,
         sandbox_id=str(record.id),
         action=change.action,
+        hostname_replaced=bool(previous and new_hostname),
         port=change.port,
         route=desired.get("route", "ingress")
         if desired["enabled"]

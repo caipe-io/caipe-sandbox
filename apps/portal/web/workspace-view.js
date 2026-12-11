@@ -47,6 +47,8 @@ function fileDetail(state) {
   const versions = readOnly ? [] : file?.recovery_sources || [];
   const header = `<div class="ws-detail-header"><div>${isNew ? `<label class="ws-filename-label">Filename<input data-workspace-name aria-label="Filename" value="${esc(name)}" maxlength="70" ${disabled}></label>` : `<span class="section-kicker">${kind === "service" ? "SERVICE CONFIGURATION" : "STARTUP SCRIPT"}</span><h3>${esc(name)}</h3>`}</div><div class="ws-detail-actions">${badge(file,kind)}${!isNew ? `<button type="button" class="secondary icon-button" data-workspace-action="reload-file" aria-label="Reload file" title="Reload file" ${disabled}>${icon("refresh")}</button>` : ""}${versions.length ? `<details class="ws-versions"><summary>${icon("refresh")}Restore</summary><div>${versions.map(source => `<button type="button" class="secondary" data-workspace-action="read-version" data-source="${source}" ${disabled}>${sourceLabel(source,kind)}</button>`).join("")}</div></details>` : ""}</div></div>`;
   const processStrip = kind === "service" ? `<div class="ws-process-strip"><span class="ws-process-dot ${process?.statename === "RUNNING" ? "running" : ""}"></span><strong>${process ? esc(process.statename.charAt(0) + process.statename.slice(1).toLowerCase()) : "Not loaded"}</strong><span class="ws-support">${process?.pid ? `PID ${esc(process.pid)} · ` : ""}Process state</span>${process && !readOnly ? `<div>${["STOPPED","EXITED","FATAL"].includes(process.statename) ? `<button type="button" class="secondary" data-workspace-action="start" data-service="${esc(process.name)}" ${disabled}>${icon("play")}Start</button>` : `<button type="button" class="secondary" data-workspace-action="stop" data-service="${esc(process.name)}" ${disabled}>${icon("power")}Stop</button>`}<button type="button" class="secondary" data-workspace-action="restart" data-service="${esc(process.name)}" ${disabled}>${icon("refresh")}Restart</button><button type="button" class="secondary" data-workspace-action="logs" data-service="${esc(process.name)}" ${disabled}>${icon("logs")}Logs</button></div>` : ""}</div>` : `<div class="ws-process-strip">${icon("terminal")}<strong>${result ? result.timed_out ? "Last run timed out" : result.exit_code === 0 ? "Last run completed" : "Last run failed" : "Runs at next start"}</strong>${readOnly ? "" : `<button type="button" class="secondary" data-workspace-action="startup-logs" ${disabled}>${icon("logs")}Last startup logs</button>`}</div>`;
+  if (!isNew && file?.exists !== false && content === null)
+    return `${header}<p class="ws-empty-small">${busy ? "Loading file…" : "File contents are unavailable. Reload the file to try again."}</p>`;
   if (readOnly && file?.exists === false) return `${header}${processStrip}<p class="ws-empty-small">No current configuration file on disk.</p>`;
   if (state.mode === "restore") {
     const version = state.restore;
@@ -90,8 +92,9 @@ export async function openWorkspace(dialog, request, row, {readOnly = false} = {
   const refresh = async () => { state.data = await request(); };
   const read = async name => {
     const file = state.data.files[state.kind].find(file=>file.name === name);
-    Object.assign(state,{name,isNew:false,dirty:false,mode:"edit",content:"",revision:null});
+    Object.assign(state,{name,isNew:false,dirty:false,mode:"edit",content:null,revision:null});
     if (file?.exists === false) return;
+    render();
     const data = await request({action:"read",kind:state.kind,name});
     Object.assign(state,{content:data.content,revision:data.revision});
   };
@@ -122,7 +125,7 @@ export async function openWorkspace(dialog, request, row, {readOnly = false} = {
   };
   container.onclick=event=>{
     const tab=event.target.closest("[data-workspace-kind]");
-    if(tab){if(!discard())return;state.kind=tab.dataset.workspaceKind;state.mode="edit";void perform(async()=>{const first=state.data.files[state.kind][0];if(first)await read(first.name);else Object.assign(state,{name:null,dirty:false,isNew:false});});return;}
+    if(tab){if(!discard())return;void perform(async()=>{state.kind=tab.dataset.workspaceKind;state.mode="edit";const first=state.data.files[state.kind][0];if(first)await read(first.name);else Object.assign(state,{name:null,dirty:false,isNew:false});});return;}
     const selected=event.target.closest("[data-workspace-select]");
     if(selected){if(!discard())return;void perform(()=>read(selected.dataset.workspaceSelect));return;}
     const button=event.target.closest("[data-workspace-action]");if(!button || button.disabled)return;

@@ -77,6 +77,6 @@
   .port-editor-fields { padding: 10px; }
 }
 
-.port-editor-advanced summary { cursor: pointer; color: var(--muted); font-weight: 600; }
-.port-editor-advanced[open] summary { margin-bottom: 10px; }
-.port-editor-advanced small { display: block; margin-top: 6px; color: var(--muted); }
+.port-editor-name { display: grid; gap: 8px; }
+.port-editor-name .port-name-toggle { flex-direction: row; align-items: center; gap: 8px; cursor: pointer; }
+.port-name-toggle input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }

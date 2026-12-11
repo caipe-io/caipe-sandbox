@@ -438,6 +438,24 @@ def test_admin_workspace_inspects_other_owner_without_granting_write_access(admi
         assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
         target, body = workspace.call_args.args
         assert target.sandbox_uid == sandbox.uid and body == operation
+    read = path + "/read"
+    for filename, kind in [("demo.conf", "service"), ("10-init.sh", "startup")]:
+        body = {"kind": kind, "name": filename}
+        response = browser.post(read, params=params, json=body, headers=HEADERS)
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        assert workspace.call_args.args[1] == {"action": "read", **body}
+    for hdr, query, payload, expected in [
+        ({}, params, body, 403),
+        ({**HEADERS, "Cookie": ""}, params, body, 401),
+        (ordinary, params, body, 403),
+        ({**HEADERS, "Origin": "https://other.example"}, params, body, 403),
+        (HEADERS, {**params, "uid":"stale"}, body, 409),
+        (HEADERS, {**params, "namespace":"other"}, body, 404),
+        (HEADERS, params, {**body, "action":"save"}, 422),
+        (HEADERS, params, {**body, "name":"../demo.conf"}, 422),
+    ]:
+        assert browser.post(read, params=query, json=payload, headers=hdr).status_code == expected
     store.mode(sandbox.name, OTHER, "Suspended")
     assert browser.get(path, params=params, headers=HEADERS).status_code == 409
-    assert workspace.call_count == 3
+    assert browser.post(read, params=params, json=body, headers=HEADERS).status_code == 409
+    assert workspace.call_count == 5

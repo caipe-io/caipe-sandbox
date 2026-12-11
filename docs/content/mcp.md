@@ -78,7 +78,9 @@ When the platform enables exposed ports, MCP also advertises these owner tools.
 | `expose_port` | Request one allowed port on a running sandbox. Repeating the request preserves its existing session. |
 | `remove_exposed_port` | Revoke access to one port. Other ports and the running application are independent. |
 
-`list_exposed_ports` returns the platform’s `ingress_classes` (names and display labels) and `default_route`. Omit `ingress_class` for a new port to accept that default, or pass an offered name. Repeating the request without a class keeps an existing port’s route and audience. To switch routes, confirm the interruption with the owner, call `remove_exposed_port`, then call `expose_port` with the new class. The URL can change. The new exposure starts private and the owner can restore sharing in the portal.
+`list_exposed_ports` returns the platform’s `ingress_classes` (names and display labels) and `default_route`. Omit `ingress_class` for a new port to accept that default, or pass an offered name. Repeating the request without a class keeps an existing port’s route and audience. When `custom_names` is enabled, ask the owner to approve the exact label and retirement of the old URL. To rename port 8080 to e.g. `my-app`, call `expose_port(sandbox_id=…, port=8080, custom_name="my-app")` on the existing exposure. Its audience and route stay the same. A conflict leaves the old URL active. When `pending_url` is present, poll until it becomes the active `url`.
+
+To switch routes, confirm the interruption with the owner, call `remove_exposed_port`, then call `expose_port` with the new class. The URL can change. The new exposure starts private and the owner can restore sharing in the portal.
 
 For a website, start the app on a port allowed by the profile (`any_port: true` allows any port).
 Call `check_app_health` on the same sandbox before exposing it. For example:

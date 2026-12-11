@@ -18,6 +18,12 @@ WorkspaceKind = Literal["startup", "service"]
 WorkspaceFilename = Annotated[str, Field(max_length=70, pattern=r"^[a-z0-9][a-z0-9._-]*\.(sh|conf)$")]
 
 
+class WorkspaceFileRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: WorkspaceKind
+    name: WorkspaceFilename
+
+
 class WorkspaceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal[

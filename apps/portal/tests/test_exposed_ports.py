@@ -1326,3 +1326,58 @@ def test_custom_names_reject_invalid_policy():
     from portal.integrations.exposed_ports.profile import CustomNames
     with pytest.raises(ValueError, match="Invalid custom hostname deny pattern"):
         CustomNames(deniedPatterns=["("])
+
+
+@pytest.mark.parametrize("setup", ["custom"], indirect=True)
+@pytest.mark.parametrize("route", ["@shared", "internal"])
+@pytest.mark.parametrize("audience", [{"mode": "private", "people": []}, {"mode": "link", "people": []},
+                                      {"mode": "people", "people": [OTHER]}])
+def test_rename_keeps_route_and_audience_and_rejects_stale_or_taken_names(setup, route, audience):
+    from urllib.parse import urlsplit
+    from portal.integrations.exposed_ports.access import Access
+    from portal.sandboxes import Store
+
+    writer, store, api, _, sandbox = setup
+    record = sandbox.record
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
+    settings = replace(store.settings, database_url=str(store.metadata.engine.url))
+    catalog = store._backend(record).catalog
+    reader = Store(settings, custom=catalog.custom, core=catalog.core, namespaces=catalog.namespaces)
+    access = Access(settings)
+    assert edit(writer, path, 8080, ingress_class=route, sharing=audience).is_success
+    assert edit(writer, path, 3000, ingress_class=route, custom_name="taken").is_success
+    current = lambda: reader.metadata.exposed_port_entries(record.id, 8080)["8080"]
+    original = current()
+    old = original["hostname"]
+    target = "my-app." + PLATFORM["domain"]
+    draft = writer.post(path + "/ports/8080/draft", params={"route": route, "custom_name": "my-app"}, headers=headers()).json()
+    assert urlsplit(draft["url"]).hostname == target
+    assert reader.metadata.lookup_app_route(target) is None
+    for name, revision, code in [("taken", None, 409), ("www", None, 422), ("my-app", "stale", 409)]:
+        assert edit(writer, path, 8080, action="edit", custom_name=name, revision=revision).status_code == code
+        assert current() == original
+        assert access.route(old, reader) == (record.id, 8080)
+    assert edit(writer, path, 8080, action="edit", custom_name="my-app").is_success
+    if route != "@shared":
+        assert access.route(old, reader) == (record.id, 8080)
+        assert reader.metadata.lookup_app_route(target) is None
+        routing = kubernetes_ingress.KubernetesIngress()
+        reconcile.sync(routing, store, record.id, "8080")
+        _, dual = api.create_namespaced_ingress.call_args.args
+        assert dual["spec"]["tls"][0]["hosts"] == [old, target]
+        assert [rule["host"] for rule in dual["spec"]["rules"]] == [old, target]
+        assert reader.metadata.lookup_app_route(target) is None
+        api.read_namespaced_ingress.side_effect = None
+        live = api.read_namespaced_ingress.return_value
+        live.metadata.labels = dual["metadata"]["labels"]
+        live.metadata.uid = "ingress-one"
+        live.metadata.deletion_timestamp = None
+        api.api_client.sanitize_for_serialization.return_value = dual["spec"]
+        reconcile.sync(routing, store, record.id, "8080")
+        reconcile.sync(routing, store, record.id, "8080")
+        assert live.spec["tls"][0]["hosts"] == [target]
+    assert access.route(target, reader) == (record.id, 8080)
+    assert reader.metadata.lookup_app_route(old) is None
+    assert current()["desired"]["sharing"] == audience
+    assert edit(writer, path, 8080, action="edit", custom_name="another").is_success
+    assert edit(writer, path, 3000, action="edit", custom_name="my-app").status_code == 409

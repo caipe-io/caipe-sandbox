@@ -49,7 +49,7 @@ class SharedRoute(BaseModel):
 
 class CustomNameDenied(HTTPException):
     def __init__(self):
-        super().__init__(422, "This subdomain is reserved by your platform. Choose another name or leave it blank for a generated URL.")
+        super().__init__(422, "This subdomain is reserved by your platform. Choose another name or use a generated URL.")
 
 
 class CustomNames(BaseModel):
