@@ -60,7 +60,7 @@ class Access:
             signer_kwargs={"digest_method": hashlib.sha256},
         )
 
-    def draft(self, record, actor, port, name=None, route=profile.SHARED):
+    def draft(self, metadata, record, actor, port, name=None, route=profile.SHARED):
         choice = (
             self.platform.sharedRouting
             if route == profile.SHARED
@@ -79,6 +79,8 @@ class Access:
             host = fresh_hostname(domain)
         elif name is not None:
             host = self.platform.customNames.hostname(name, domain)
+            if metadata.app_hostname_claimed(host):
+                raise HTTPException(409, "App URL already claimed or retired. Choose a new name or generate another link.")
         else:
             raise HTTPException(422, "Choose an available lowercase DNS label")
 

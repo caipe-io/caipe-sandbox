@@ -425,6 +425,12 @@ class SQLMetadataStore:
                 query.order_by(columns.sandbox_id, columns.slot).limit(limit)
             ).all()
 
+    def app_hostname_claimed(self, hostname):
+        # Pending and retired names also occupy the unique hostname.
+        query = sa.select(app_routes.c.hostname).where(app_routes.c.hostname == hostname)
+        with self._transaction() as connection:
+            return connection.execute(query).scalar_one_or_none() is not None
+
     def lookup_app_route(self, hostname):
         query = sa.select(app_routes.c.sandbox_id, app_routes.c.slot).where(
             app_routes.c.hostname == hostname, app_routes.c.slot.is_not(None)

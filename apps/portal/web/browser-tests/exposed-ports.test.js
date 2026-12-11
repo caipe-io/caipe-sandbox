@@ -168,14 +168,17 @@ test("owners choose a class only when adding or re-exposing a port", async t => 
   assert.equal(await select.inputValue(), "internal");
   assert.equal(await select.locator("option:checked").textContent(), "Internal network");
   const audience = page.getByLabel("Sharing with");
-  const url = page.getByLabel("App URL");
+  const url = page.getByLabel("Link preview");
   const warning = page.locator("#sharing-description.sharing-warning");
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {value:{
     writeText: async value => { window.copiedUrl = value; },
   }}));
   await audience.selectOption("link");
   assert.match(await warning.innerText(), /without signing in to CAIPE.*Save to apply/);
-  assert.ok(await url.isHidden());
+  assert.ok(await url.isVisible());
+  assert.ok(await page.getByRole("button", {name:"Copy link", exact:true}).isDisabled());
+  await page.getByRole("spinbutton").fill("65536");
+  await page.getByRole("alert").filter({hasText:"Enter a port from 1 to 65535."}).waitFor();
   await page.getByRole("spinbutton").fill("3000");
   assert.equal(await url.inputValue(), "https://s-demo-p3000.internal.example.net/");
   await select.selectOption("external");
@@ -186,7 +189,8 @@ test("owners choose a class only when adding or re-exposing a port", async t => 
   assert.equal(exposures.length, 0);
   await add.click();
   assert.equal(await audience.inputValue(), "private");
-  assert.ok(await url.isHidden());
+  assert.ok(await url.isVisible());
+  assert.ok(await page.getByRole("button", {name:"Copy link", exact:true}).isDisabled());
   await page.getByRole("spinbutton").fill("8080");
   await select.selectOption("external");
   await audience.selectOption("link");
@@ -368,8 +372,8 @@ test("shared app URL previews are inactive until the exact draft is saved", asyn
   });
   await page.exposeFunction("prepare", (port, name) => {
     if (name === "sso") throw new Error(denied);
-    drafts++;
-    return {url:"https://" + (name || "app-" + (drafts === 1 ? "g" : "h").repeat(26)) + ".apps.example.net/", token:"draft-" + drafts};
+    if (!name) drafts++;
+    return {url:"https://" + (name || "app-" + String(drafts).padStart(26, "g")) + ".apps.example.net/", token:"draft-" + drafts};
   });
   await page.setContent(dialogs);
   await page.addStyleTag({content:styles});
@@ -395,21 +399,47 @@ test("shared app URL previews are inactive until the exact draft is saved", asyn
   assert.equal(writes.length, 0);
   const second = await showDraft();
   assert.notEqual(first, second);
-  assert.equal(await page.getByLabel("App URL").inputValue(), second);
+  assert.equal(await page.getByLabel("Link preview").inputValue(), second);
   await page.getByRole("checkbox", {name:"Request custom domain"}).check();
   const input = page.getByLabel("Custom subdomain");
+  await input.fill("bad.name");
+  await page.getByRole("alert").filter({hasText:"Use lowercase letters"}).waitFor();
+  assert.equal(await page.getByLabel("Link preview").inputValue(), "https://bad.name.apps.example.net/");
+  assert.ok(await page.getByRole("button", {name:"Copy link",exact:true}).isDisabled());
   await input.fill("sso");
   await input.press("Tab");
-  assert.equal(await page.getByLabel("App URL").inputValue(), "https://sso.apps.example.net/");
-  await page.getByRole("button", {name:"Save",exact:true}).click();
+  assert.equal(await page.getByLabel("Link preview").inputValue(), "https://sso.apps.example.net/");
   await page.getByRole("alert").filter({hasText:denied}).waitFor();
+  assert.ok(await page.getByRole("button", {name:"Save",exact:true}).isDisabled());
+  await page.getByLabel("Request custom domain").uncheck();
+  await page.getByRole("button", {name:"Copy link",exact:true}).click();
+  assert.equal(await page.evaluate(() => window.copied), second);
+  assert.ok(await page.getByRole("alert").isHidden());
+  await page.getByLabel("Request custom domain").check();
   assert.equal(writes.length, 0);
   await input.fill("xyz");
   await page.getByLabel("Custom subdomain").press("Tab");
   await page.waitForFunction(() => document.querySelector('[data-link] input').value.includes("xyz."));
-  assert.equal(await page.getByLabel("App URL").inputValue(), "https://xyz.apps.example.net/");
+  assert.equal(await page.getByLabel("Link preview").inputValue(), "https://xyz.apps.example.net/");
   await page.getByRole("button", {name:"Save",exact:true}).click();
   assert.deepEqual(writes, [{action:"add",port:8080,sharing:{mode:"link",people:[]},ingressClass:"@shared",customName:"xyz"}]);
+
+  await page.getByRole("button", {name:"Expose new port"}).click();
+  await page.getByLabel("Route", {exact:true}).selectOption("@shared");
+  const copy = page.getByRole("button", {name:"Copy link",exact:true});
+  await copy.click();
+  const generated = await page.evaluate(() => window.copied);
+  const draftCount = drafts;
+  await page.getByLabel("Request custom domain").check();
+  await input.fill("alternate");
+  await page.getByLabel("Request custom domain").uncheck();
+  await copy.click();
+  assert.equal(await page.evaluate(() => window.copied), generated);
+  assert.equal(drafts, draftCount);
+  await page.getByRole("button", {name:"Save",exact:true}).click();
+  assert.deepEqual(writes.at(-1), {action:"add",port:8080,sharing:{mode:"private",people:[]},
+    ingressClass:"@shared",draft:"draft-" + draftCount});
+
 });
 
 test("editing a public hostname previews locally and keeps the original on cancel or conflict", async t => {
@@ -428,13 +458,17 @@ test("editing a public hostname previews locally and keeps the original on cance
   await page.exposeFunction("savePort", ({configuration}) => {
     saves.push(configuration);
     if (configuration.customName === "taken") throw new Error("App URL already claimed or retired.");
+    if (!configuration.customName) return;
     exposure = {...original, custom_name:configuration.customName, url:`https://${configuration.customName}.apps.example.net/`};
   });
   await page.setContent(dialogs);
   await page.addStyleTag({content:styles});
   await page.addScriptTag({content:bundle.outputFiles[0].text});
   await page.evaluate(() => window.panel.openPanel(document.querySelector("dialog"), {
-    read:window.readPort, apply:window.savePort,
+    read:window.readPort, draftAppUrl:async () => ({}), apply:async edit => {
+      try { await window.savePort(edit); }
+      catch (error) { error.status = 409; throw error; }
+    },
   }, {state:"Running"}));
   const edit = page.getByRole("button", {name:"Edit port 8080"});
   const name = page.getByLabel("Custom subdomain");
@@ -447,9 +481,9 @@ test("editing a public hostname previews locally and keeps the original on cance
   assert.ok(!await page.getByLabel("Request custom domain").isChecked());
   await audience.selectOption("link");
   assert.ok(await page.getByLabel("Request custom domain").isChecked());
-  assert.equal(await page.getByLabel("App URL").inputValue(), original.url);
+  assert.equal(await page.getByLabel("Link preview").inputValue(), original.url);
   await name.fill("second");
-  assert.equal(await page.getByLabel("App URL").inputValue(), "https://second.apps.example.net/");
+  assert.equal(await page.getByLabel("Link preview").inputValue(), "https://second.apps.example.net/");
   await page.getByRole("button", {name:"Close port editor"}).click();
   assert.deepEqual(saves, []);
   await edit.click();
@@ -458,6 +492,14 @@ test("editing a public hostname previews locally and keeps the original on cance
   await save.click();
   await page.getByRole("alert").filter({hasText:"already claimed"}).waitFor();
   assert.equal(exposure, original);
+  assert.ok(await save.isDisabled());
+  assert.ok(await page.getByRole("button", {name:"Copy link",exact:true}).isDisabled());
+  await page.getByLabel("Request custom domain").uncheck();
+  assert.equal(await page.getByLabel("Link preview").inputValue(), original.url);
+  await save.click();
+  await page.locator("#sharing-dialog").waitFor({state:"detached"});
+  assert.deepEqual(saves.at(-1), {action:"share",port:8080,sharing:original.sharing});
+  await edit.click();
   await name.fill("second");
   await save.click();
   await page.getByRole("listitem").getByText("https://second.apps.example.net/").waitFor();

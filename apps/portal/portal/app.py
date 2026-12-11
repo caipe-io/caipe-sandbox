@@ -1149,7 +1149,8 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
         else:
             actor = await user_target(request, name)
             sandbox = await asyncio.to_thread(store.get, name, actor)
-        return JSONResponse(previews.draft(sandbox.record, actor, port, custom_name, route), headers={"Cache-Control": "no-store"})
+        candidate = await asyncio.to_thread(previews.draft, store.metadata, sandbox.record, actor, port, custom_name, route)
+        return JSONResponse(candidate, headers={"Cache-Control": "no-store"})
 
     @app.get(prefix + "/api/sandboxes/{name}/integrations/{panel}")
     async def integration_panel(
