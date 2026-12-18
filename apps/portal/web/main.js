@@ -481,7 +481,7 @@ function sandboxCard(s) {
       <div class="capacity" title="${esc(a.memory_request_mib/1024)} GiB reserved; ${esc(a.memory_limit_mib/1024)} GiB limit"><span>${icon("memory")}Memory</span><strong>${esc(a.memory_limit_mib/1024)}<small>GiB</small></strong></div>
       <div class="capacity" title="Persistent disk"><span>${icon("disk")}Disk</span><strong>${esc(a.workspace_gib)}<small>GiB</small></strong></div>
     </div>` : ""}
-    <div class="machine-feature-row">${mcpEnabledBadge(s,mcpConfiguration)}${namespaceSharingBadge(s,`data-id="${esc(s.id)}"`)}${sandboxPortBadges(s,`data-id="${esc(s.id)}"`)}${s.profile_update ? button("profile-update","Profile update","refresh",false,"machine-feature-badge profile-update-badge") : ""}</div>
+    <div class="machine-feature-row">${mcpEnabledBadge(s,mcpConfiguration)}${namespaceSharingBadge(s,`data-id="${esc(s.id)}"`)}${sandboxPortBadges(s,`data-id="${esc(s.id)}"`)}${s.profile_update ? button("profile-update","Sandbox Update","refresh",false,"machine-feature-badge profile-update-badge") : ""}</div>
     <section class="helper-section" aria-label="Profile helpers" ${helpers ? "" : "hidden"}>${helpers}</section>
     <div class="machine-actions">${button("terminal","Open terminal","terminal",!running,"terminal-button")}</div>
     <footer class="machine-footer">${sandboxMetadata(s)}</footer>

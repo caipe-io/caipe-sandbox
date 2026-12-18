@@ -15,7 +15,7 @@ export function sandboxConfiguration(data, sandbox) {
   const detail = (label, value, abbreviated = false) =>
     `<div><dt>${label}</dt><dd${abbreviated ? ` title="${esc(value ?? "—")}"` : ""}>${esc(value ?? "—")}</dd></div>`;
   const count = Object.keys(changes.overrides || {}).length + (changes.resource_override_count || 0);
-  const status = changes.updated ? "Profile update available" : changes.latest_revision ? "Profile up to date" : "Latest profile unavailable";
+  const status = changes.updated ? "Sandbox update available" : changes.latest_revision ? "Profile up to date" : "Latest profile unavailable";
   const syncReason = changes.blocked || (sandbox?.state !== "Suspended" ? "Please turn off microVM to sync" : "");
   const identifiers = sandbox ? Object.entries({
     Name: sandbox.title, ID: sandbox.id, Owner: sandbox.owner, Namespace: sandbox.namespace,
