@@ -1,0 +1,46 @@
+name: Expire temporary portal images
+on:
+  schedule:
+    - cron: "31 4 * * *"
+  workflow_dispatch:
+permissions: {}
+jobs:
+  expire:
+    if: github.ref == 'refs/heads/main' && github.ref_protected && github.event.repository.fork == false
+    permissions:
+      packages: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Authorize manual cleanup and reruns
+        if: github.event_name != 'schedule' || github.run_attempt != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for actor in "$GITHUB_ACTOR" "$GITHUB_TRIGGERING_ACTOR"; do
+            role=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$actor/permission" --jq .permission)
+            if [[ "$role" != admin ]]; then
+              echo "::error::This operation requires repository admin access."
+              exit 1
+            fi
+            if [[ "$GITHUB_ACTOR" == "$GITHUB_TRIGGERING_ACTOR" ]]; then break; fi
+          done
+      - name: Remove only old PR versions from the temporary package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          package="orgs/$GITHUB_REPOSITORY_OWNER/packages/container/caipe-sandbox-portal-pr"
+          # Finish pagination before deleting anything. Never remove unknown or mixed tags.
+          gh api --paginate --slurp "$package/versions?per_page=100" |
+            jq -r '.[][] | select((.updated_at | fromdateiso8601) < (now - 14*86400))
+              | select(.metadata.container.tags | length > 0 and
+                all(.[]; test("^pr-[0-9]+-[0-9a-f]{40}-[0-9]+-[0-9]+(-amd64|-arm64)?$")))
+              | .id' > "$RUNNER_TEMP/expired"
+          while read -r id; do
+            [[ "$id" =~ ^[0-9]+$ ]]
+            gh api --method DELETE "$package/versions/$id"
+          done < "$RUNNER_TEMP/expired"

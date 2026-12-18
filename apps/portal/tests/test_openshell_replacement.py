@@ -158,7 +158,10 @@ def test_namespace_revocation_preserves_source_and_workspace(resize, monkeypatch
     )
 
 
-def test_separate_replica_resumes_with_existing_route(resize):
+@pytest.mark.parametrize(
+    "interrupt", ["queued", "deleted", "created", "transferred", "committed"]
+)
+def test_separate_replica_resumes_with_existing_route(resize, monkeypatch, interrupt):
     from portal.sandboxes import Store
     from portal.storage import open_store
     from portal.storage.database import DatabaseSettings
@@ -178,7 +181,26 @@ def test_separate_replica_resumes_with_existing_route(resize):
         route,
         store.metadata.get_sandbox(key).revision,
     )
+    disk_uid = pvc["metadata"]["uid"]
     begin(resize)
+    if interrupt != "queued":
+        obj, method = {
+            "deleted": (native, "DeleteSandbox"),
+            "created": (native, "CreateSandbox"),
+            "transferred": (store.metadata, "finish_replacement"),
+            "committed": (store.metadata, "finish_replacement"),
+        }[interrupt]
+        original = getattr(obj, method)
+
+        def lost(*args, **kwargs):
+            if interrupt != "transferred":
+                original(*args, **kwargs)
+            raise SystemExit("Lost controller")
+
+        with monkeypatch.context() as m:
+            m.setattr(obj, method, lost)
+            with pytest.raises(SystemExit, match="Lost controller"):
+                store.retry(str(key), OWNER)
     settings = store._backend(vm.record).settings
     replica = Store(
         settings,
@@ -195,6 +217,11 @@ def test_separate_replica_resumes_with_existing_route(resize):
     try:
         final = replica.retry(str(key), OWNER)
         assert not final.record.operation and final.uid != vm.uid
+        assert final.record.id == key and final.requested_mode == "Suspended"
+        assert final.record.profile_snapshot == vm.record.profile_snapshot
+        assert pvc["metadata"]["uid"] == disk_uid
+        assert pvc["spec"]["volumeName"] == "bound-test-volume"
+        assert HANDOFF not in pvc["metadata"]["annotations"]
         assert (
             replica.metadata.exposed_port_entries(key, 8080)["8080"]["desired"]
             == route
@@ -208,7 +235,21 @@ def test_separate_replica_resumes_with_existing_route(resize):
         replica.metadata.close()
 
 
-@pytest.mark.parametrize("change", ["missing", "same-name-new-disk"])
+def test_legacy_mount_mismatch_blocks_before_retention(resize):
+    store, vm, kube, native, pvc, size = resize
+    cr = kube.items[vm.scope, vm.name]
+    containers = cr["spec"]["podTemplate"]["spec"]["containers"]
+    agent = next(c for c in containers if c["name"] == "agent")
+    agent["volumeMounts"][0]["mountPath"] = "/sandbox"
+    before = deepcopy(pvc)
+    with pytest.raises(HTTPException, match="mount"):
+        store.configure(vm.name, OWNER, size)
+    assert pvc == before and native.create_calls == 1
+    assert kube.items[vm.scope, vm.name]["metadata"]["uid"] == vm.uid
+    assert store.metadata.get_sandbox(vm.record.id).operation is None
+
+
+@pytest.mark.parametrize("change", ["missing", "same-name-new-disk", "rebound"])
 def test_missing_original_disk_never_provisions_an_empty_replacement(
     resize, monkeypatch, change
 ):
@@ -227,6 +268,8 @@ def test_missing_original_disk_never_provisions_an_empty_replacement(
             store.retry(vm.name, OWNER)
     if change == "missing":
         kube.pvcs.pop((vm.scope, pvc["metadata"]["name"]))
+    elif change == "rebound":
+        pvc["spec"]["volumeName"] = "different-volume"
     else:
         pvc["metadata"]["uid"] = str(uuid4())
     with pytest.raises(HTTPException, match="disk"):

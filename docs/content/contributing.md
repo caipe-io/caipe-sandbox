@@ -50,16 +50,29 @@ has image build commands and integration boundaries.
 The workflow `.github/workflows/ci.yml` validates code/docs, tests both database
 engines, packages the chart, and audits/scans images on native Linux amd64/arm64
 runners. Both images build in parallel on each runner while tests and docs run.
-Pull requests publish no packages. On main and release tags, the publish job
+On main and release tags, the publish job
 waits for all three checks, loads the scanned images from this workflow run,
 verifies their image IDs and architectures, and pins the published multi-platform
 digests into the chart.
 
+External fork PRs require maintainer approval for checks. Publishing requires
+a repository admin, including the original actor and the person rerunning
+a publisher. Manual builds require a protected main branch or version tag.
+The first scheduled cleanup runs automatically. See the [CI permissions and
+repository settings](https://github.com/caipe-io/caipe-sandbox/blob/main/CONTRIBUTING.md#who-can-run-ci-and-publish).
+
 | Trigger                           | Published artifacts                                                          |
 | --------------------------------- | ---------------------------------------------------------------------------- |
-| Pull request                      | Test/build artifacts for review; no registry publication.                    |
+| Standard or fork PR               | Test and build artifacts only. |
+| Same-repository `dev-image/*` PR to `main` | Temporary portal image in `caipe-sandbox-portal-pr` after checks pass. |
 | Main push                         | Images tagged `sha-<commit>` and chart `<version>-dev.<commit>`.             |
 | Matching `vMAJOR.MINOR.PATCH` tag | Versioned images and stable chart with the matching committed chart version. |
+
+For dev testing, copy the repository and digest from the successful PR run
+summary. It identifies the tested merge commit and PR head. Use the existing
+chart when compatible. The temporary package may need registry read access.
+Replace the pin before cleanup after 14 days. The workflow never deploys,
+publishes a PR chart or changes release tags. See the [dev testing steps](https://github.com/caipe-io/caipe-sandbox/blob/main/CONTRIBUTING.md#test-an-unmerged-portal-in-dev).
 
 For a release, update the main chart's `version` and `appVersion` together,
 merge the reviewed change, then push the matching version tag. The workflow

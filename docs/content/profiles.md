@@ -264,7 +264,7 @@ override. Changing a terminal command takes effect on the next terminal session.
 OpenShell workload environment entries and supported Agent Sandbox application
 container fields are creation-only.
 
-When a newer revision is available, the **Profile update** badge on the sandbox card opens its configuration.
+When a newer revision is available, the **Sandbox Update** badge on the sandbox card opens its configuration.
 **View/Edit configuration** shows the applied profile and the latest revision.
 The **Edit configuration** dropdown includes **Edit Resources**, **Edit Network & Security**, and available integration panels. When the applied profile declares custom fields, the creation form groups them under **Other options** at the bottom. Expand that section to override a default, or select **Edit other options** on an existing sandbox.
 Suspend the VM to adopt compatible profile changes. Review the compact diff
@@ -273,6 +273,13 @@ CPU, memory, disk, and editable options retain their current values, including o
 that inherited an earlier default. If a retained option differs from its new default,
 it appears as an override in the editor. Incompatible bounds, a newly locked field
 with a conflicting value, or a change requiring a different workload blocks adoption. **Reapply saved configuration** repairs provider drift separately.
+
+Publish an image update by changing the profile's image digest. Rebuilding
+an unchanged tag leaves the profile revision unchanged. For an image-only
+workload difference on a portal-managed OpenShell workspace, the configuration
+response can include `profile_changes.image_update` with pinned `source` and
+`target` references. This comparison does not inspect the live disk or
+authorize a replacement. **Sync** remains blocked for workload changes.
 
 Legacy `ui.resources` inputs are supported through the 0.x series, with removal
 targeted for 1.0. Convert profiles before upgrading to 1.0. Existing sandboxes

@@ -28,6 +28,33 @@ jobs:
     env:
       PORTAL_TEST_DATABASE_URL: postgresql://portal:portal-test@localhost:5432/portal_metadata_test
     steps:
+      - &manual-check
+        name: Authorize manual runs before checkout
+        if: github.event_name == 'workflow_dispatch'
+        env: &auth-env
+          GH_TOKEN: ${{ github.token }}
+          IS_FORK: ${{ toJSON(github.event.repository.fork) }}
+        shell: bash
+        run: &require-admin |
+          set -euo pipefail
+          deny_ref() { echo "::error::This repository or ref cannot publish."; exit 1; }
+          [[ "$IS_FORK" == false ]] || deny_ref
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) [[ "$GITHUB_HEAD_REF" == dev-image/* ]] || deny_ref ;;
+            push|workflow_dispatch)
+              [[ "$GITHUB_REF_PROTECTED" == true ]] || deny_ref
+              [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" =~ ^refs/tags/v[0-9][^/]*$ ]] || deny_ref
+              ;;
+            *) exit 1 ;;
+          esac
+          for actor in "$GITHUB_ACTOR" "$GITHUB_TRIGGERING_ACTOR"; do
+            role=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$actor/permission" --jq .permission)
+            if [[ "$role" != admin ]]; then
+              echo "::error::This operation requires repository admin access."
+              exit 1
+            fi
+            if [[ "$GITHUB_ACTOR" == "$GITHUB_TRIGGERING_ACTOR" ]]; then break; fi
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           persist-credentials: false
@@ -51,7 +78,10 @@ jobs:
           uv run --locked --no-sync python ../../docs/scripts/export-configuration-reference.py --check
           uv run --locked --no-sync python -m unittest discover -s ../../scripts/tests
       - name: Check publish version
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        if: &release-ref >-
+          github.event.repository.fork == false &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         run: uv run --project apps/portal --locked --no-sync python scripts/prepare-release.py --check
       - name: Test and bundle browser
         working-directory: apps/portal
@@ -81,6 +111,7 @@ jobs:
       contents: read
       pages: read
     steps:
+      - *manual-check
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           persist-credentials: false
@@ -89,7 +120,9 @@ jobs:
           node-version: "24.22.1"
       - name: Configure GitHub Pages
         id: pages
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: &pages-ref >-
+          github.event.repository.fork == false && github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
       - name: Test and build documentation
         working-directory: docs
@@ -101,7 +134,7 @@ jobs:
           npm test
           npm run build
       - name: Upload documentation site
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: *pages-ref
         uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:
           path: docs/build
@@ -109,7 +142,7 @@ jobs:
   docs-deploy:
     name: Deploy documentation
     needs: docs
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: *pages-ref
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -119,6 +152,12 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # A targeted rerun can skip previously successful jobs. Recheck before any writes.
+      - &publish-check
+        name: Authorize the publisher and any rerun
+        env: *auth-env
+        shell: bash
+        run: *require-admin
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
@@ -138,6 +177,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     steps:
+      - *manual-check
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           persist-credentials: false
@@ -161,16 +201,26 @@ jobs:
           done
           exit "$status"
       - name: Archive scanned images for publication
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        id: archive
+        if: >-
+          github.event.repository.fork == false && (
+            ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+             (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) ||
+            (github.event_name == 'pull_request' && github.base_ref == 'main' &&
+             github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'dev-image/')))
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/scanned-images"
-          for image in portal default; do
+          images=(portal)
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then images+=(default); fi
+          tags=()
+          for image in "${images[@]}"; do
             cp "security-reports/sandbox-${image}_test/image-id.txt" "$RUNNER_TEMP/scanned-images/$image.id"
+            tags+=("sandbox-$image:test")
           done
-          docker save sandbox-portal:test sandbox-default:test | zstd -T2 -1 -o "$RUNNER_TEMP/scanned-images/images.tar.zst"
+          docker save "${tags[@]}" | zstd -T2 -1 -o "$RUNNER_TEMP/scanned-images/images.tar.zst"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        if: steps.archive.outcome == 'success'
         with:
           name: scanned-images-${{ matrix.arch }}
           path: ${{ runner.temp }}/scanned-images/
@@ -185,10 +235,67 @@ jobs:
           path: security-reports/
           if-no-files-found: warn
 
+  pr-image:
+    name: Publish temporary portal image
+    needs: [test, docs, images]
+    if: >-
+      github.event.repository.fork == false && github.event_name == 'pull_request' && github.base_ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.head_ref, 'dev-image/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    steps:
+      - *publish-check
+      # No checkout or execution of PR scripts in the publisher.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish the scanned portal from this run only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          owner=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+          repo="ghcr.io/$owner/caipe-sandbox-portal-pr"
+          ref="$repo:pr-$PR-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          for arch in amd64 arm64; do
+            archive="$RUNNER_TEMP/scanned-images-$arch"
+            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "scanned-images-$arch" --dir "$archive"
+            zstd -dc "$archive/images.tar.zst" | docker load
+            test "$(docker image inspect --format '{{.Id}}' sandbox-portal:test)" = "$(cat "$archive/portal.id")"
+            test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' sandbox-portal:test)" = "linux/$arch"
+            docker tag sandbox-portal:test "$ref-$arch"
+            docker push "$ref-$arch"
+          done
+          docker buildx imagetools create -t "$ref" "$ref-amd64" "$ref-arm64"
+          digest=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -er .digest)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          {
+            echo "### Dev only · PR #$PR · expires after 14 days"
+            echo "Head \`$HEAD_SHA\` · tested merge \`$GITHUB_SHA\`"
+            echo
+            echo "\`$ref\`"
+            echo '```yaml'
+            echo "image:"
+            echo "  repository: $repo"
+            echo "  digest: $digest"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   publish:
     name: Publish images and Helm chart
     needs: [test, docs, images]
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: *release-ref
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -196,6 +303,7 @@ jobs:
       actions: read
       packages: write
     steps:
+      - *publish-check
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           persist-credentials: false
