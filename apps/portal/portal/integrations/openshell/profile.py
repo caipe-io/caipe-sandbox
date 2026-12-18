@@ -1,6 +1,7 @@
 """Native SandboxSpec validation and portal resource choices."""
 
 import json
+import re
 from copy import deepcopy
 from decimal import DecimalException
 
@@ -11,7 +12,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ...config import runtime_classes
 from ...resources import Allocation, chosen, policy
-from .volumes import enabled, home_path
+from .volumes import enabled, home_path, managed
 
 
 class OpenShell(BaseModel):
@@ -121,6 +122,26 @@ def render(profile, allocation, settings):
     if enabled(settings):
         home_path(spec)
     return spec
+
+
+def image_update(current, target, manifest, settings):
+    """Describe an image-only change. Disk and gateway checks still require live state."""
+    before = current["template"]["image"]
+    after = target["template"]["image"]
+    if before == after:
+        return None
+    candidate = deepcopy(current)
+    candidate["template"]["image"] = after
+    if candidate != target:
+        return None
+    if not enabled(settings) or not managed(manifest):
+        raise ValueError("An OpenShell image change requires a portal-managed workspace")
+    if manifest["spec"]["template"]["image"] != before:
+        raise ValueError("The saved workload image differs from the applied profile")
+    for image in (before, after):
+        if not re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", image):
+            raise ValueError("Both OpenShell images must be pinned by SHA-256 digest")
+    return {"source": before, "target": after}
 
 
 def supervisor_resources(settings):

@@ -428,6 +428,17 @@ class Store:
             result["current"] = profile_fields.comparison_document(current, excluded)
             result["latest"] = profile_fields.comparison_document(after, excluded)
             if old_spec != new_spec:
+                describe = getattr(backend.profile, "image_update", None)
+                if describe:
+                    image = describe(
+                        old_spec, new_spec, sandbox.record.provider_manifest, self.settings
+                    )
+                    if image:
+                        result["image_update"] = image
+                        raise ValueError(
+                            "This image change requires runtime replacement. "
+                            "Profile sync cannot replace the runtime."
+                        )
                 raise ValueError(
                     "This profile changes the native workload. Create a sandbox with the new profile."
                 )

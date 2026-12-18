@@ -274,6 +274,13 @@ that inherited an earlier default. If a retained option differs from its new def
 it appears as an override in the editor. Incompatible bounds, a newly locked field
 with a conflicting value, or a change requiring a different workload blocks adoption. **Reapply saved configuration** repairs provider drift separately.
 
+Publish an image update by changing the profile's image digest. Rebuilding
+an unchanged tag leaves the profile revision unchanged. For an image-only
+workload difference on a portal-managed OpenShell workspace, the configuration
+response can include `profile_changes.image_update` with pinned `source` and
+`target` references. This comparison does not inspect the live disk or
+authorize a replacement. **Sync** remains blocked for workload changes.
+
 Legacy `ui.resources` inputs are supported through the 0.x series, with removal
 targeted for 1.0. Convert profiles before upgrading to 1.0. Existing sandboxes
 continue using their saved revision until their owner syncs.
