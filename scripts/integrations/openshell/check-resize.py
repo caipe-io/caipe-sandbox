@@ -103,6 +103,13 @@ def proof(stub, core, custom):
         },
     )
     pvc_uid = pvc.metadata.uid
+    boots = HOME + "/startup-count"
+    startup = [
+        "python3",
+        "-c",
+        "import os,sys; open(sys.argv[1],'ab').write(b'x'); os.execlp('sleep','sleep','infinity')",
+        boots,
+    ]
 
     def pods_using_claim():
         return [
@@ -159,7 +166,7 @@ def proof(stub, core, custom):
                     },
                 },
                 "environment": {"HOME": HOME},
-                "command": command or ["sleep", "infinity"],
+                "command": command or startup,
             },
             pb.SandboxSpec(),
         )
@@ -185,6 +192,8 @@ def proof(stub, core, custom):
             raise RuntimeError("Expected exactly one pod mounting the workspace")
         pod = pods[0]
         agent = next(c for c in pod.spec.containers if c.name == "agent")
+        status = next(c for c in pod.status.container_statuses if c.name == "agent")
+        print(f"Agent image requested {agent.image}, observed {status.image_id}", flush=True)
         for kind, requested in resources.items():
             actual = getattr(agent.resources, kind)
             if any(
@@ -266,13 +275,19 @@ def proof(stub, core, custom):
 
         until("native allocation removal", native_absent)
         live = core.read_namespaced_persistent_volume_claim(claim, NAMESPACE)
-        if live.metadata.uid != pvc_uid or live.metadata.deletion_timestamp:
+        if (
+            live.metadata.uid != pvc_uid
+            or live.metadata.deletion_timestamp
+            or live.spec.volume_name != volume
+        ):
             raise RuntimeError("Workspace did not survive native deletion")
         print("Verified stopped handoff and original PVC retention", flush=True)
 
         return handoff
 
     source = start("250m", "256Mi")
+    volume = core.read_namespaced_persistent_volume_claim(claim, NAMESPACE).spec.volume_name
+    assert volume
     token = uuid4().hex
     marker = HOME + "/resize-marker"
     exec_python(
@@ -285,12 +300,17 @@ def proof(stub, core, custom):
     probe = "import hashlib,json,os,sys; p=sys.argv[1]; s=os.stat(p); print(json.dumps([hashlib.sha256(open(p,'rb').read()).hexdigest(),s.st_mode&0o777,s.st_uid,s.st_gid]))"
     expected = json.loads(exec_python(stub, name, probe, marker))
     assert expected[:2] == [hashlib.sha256(token.encode()).hexdigest(), 0o640]
-    for cpu, memory in (("500m", "384Mi"), ("250m", "256Mi")):
+    count = "import os,sys; print(os.stat(sys.argv[1]).st_size)"
+    assert int(exec_python(stub, name, count, boots)) == 1
+    for generation, (cpu, memory) in enumerate(
+        (("500m", "384Mi"), ("250m", "256Mi")), start=2
+    ):
         handoff = stop_and_retain(source)
         source = start(cpu, memory, handoff)
         assert source["name"] == handoff.sandbox_name
         assert json.loads(exec_python(stub, name, probe, marker)) == expected
-        print("Verified HOME checksum, file mode and ownership", flush=True)
+        assert int(exec_python(stub, name, count, boots)) == generation
+        print("Verified one startup per allocation, HOME checksum, mode and owner", flush=True)
 
     # This generation exits on a marker; an explicit later Start runs it again.
     handoff = stop_and_retain(source)
