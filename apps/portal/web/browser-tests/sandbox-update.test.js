@@ -21,7 +21,6 @@ async function portalPage(t, sandboxes, handleRequest) {
     }
     if (path === "/auth/config") return route.fulfill({json:{mode:"hosted"}});
     if (path === "/api/sandboxes") return route.fulfill({json:{sandboxes,mcp:{enabled:true},user_id:"alice",role:"user",can_manage:true,resource_policy:policy}});
-    if (path === "/assets/sandbox-glass.svg") return route.fulfill({path:"portal/static/sandbox-glass.svg",contentType:"image/svg+xml"});
     return handleRequest(route, path);
   });
   return page;
@@ -146,4 +145,25 @@ test("card controls reflect update permissions and keep signed-out helpers neutr
   await cards.nth(3).locator(".runtime-error summary").click();
   await cards.nth(3).getByRole("button",{name:"Copy error"}).waitFor();
   assert.ok(await cards.evaluateAll(rows => rows.every(el => el.scrollWidth <= el.clientWidth)));
+});
+
+test("cube layers are visible immediately after an inventory refresh without an image fetch", async t => {
+  const sandbox = {id:"demo",title:"Research",state:"Suspended",helpers:[],integrations:[],can_manage:true};
+  const page = await portalPage(t, [sandbox], route => route.fulfill({status:204}));
+  const requests = [];
+  page.on("request", request => {
+    if (request.url().includes("sandbox-glass.svg")) requests.push(request.url());
+  });
+  const cube = page.locator(".machine-symbol use");
+  const checkCube = async () => {
+    assert.deepEqual(await cube.evaluateAll(layers => layers.map(layer => layer.getBBox().width > 0)),[true,true]);
+    assert.deepEqual(requests,[]);
+  };
+  await page.goto("https://portal.test/");
+  await page.getByRole("button",{name:"Resume — Suspended"}).waitFor();
+  await checkCube();
+  sandbox.state = "Running";
+  await page.getByRole("button",{name:"Refresh",exact:true}).click();
+  await page.getByRole("button",{name:"Suspend — Running"}).waitFor();
+  await checkCube();
 });

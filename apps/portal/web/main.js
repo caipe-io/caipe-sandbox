@@ -488,8 +488,8 @@ function sandboxCard(s) {
     ${note ? `<button class="sandbox-notice" type="button" data-action="notice" data-id="${esc(s.id)}" aria-label="Message from admin: ${esc(note.title)}. Read message"><span class="sandbox-notice-icon">${icon("message")}</span><span class="sandbox-notice-copy"><span class="sandbox-notice-heading">Message from admin<span class="sandbox-notice-link">Read message ${icon("chevron")}</span></span><strong>${esc(note.title)}</strong><span class="sandbox-notice-preview">${esc(note.body.replace(/\s+/g, " ").slice(0,180))}</span></span></button>` : ""}
     ${s.disabled ? `<div class="sandbox-disabled-note">${icon("shield")}<span><strong>Access disabled</strong> · ${esc(s.disabled_reason)}</span></div>` : ""}
     <div class="machine-top"><div class="machine-symbol"><svg viewBox="0 0 64 64" aria-hidden="true">
-      <use class="cube-core" href="${base}/assets/sandbox-glass.svg#core"></use>
-      <use href="${base}/assets/sandbox-glass.svg#shell"></use>
+      <use class="cube-core" href="#sandbox-cube-core"></use>
+      <use href="#sandbox-cube-shell"></use>
     </svg></div><div class="machine-title"><h2 title="${esc(s.title)}">${esc(s.title)}</h2><code class="machine-id" title="Sandbox ID">${esc(s.native_id || s.id)}</code>${integrationBadges(s.integrations,{key:`card-${s.namespace}/${s.id}/${s.uid || ""}`,assetBase:base + "/assets/integrations",limit:3})}</div><div class="machine-controls">${stateButton}</div></div>${sandboxRestartWarning(s.id)}
     <div class="machine-status-row">${runtimeStatus(s)}${overflow}</div>
     ${a ? `<div class="capacity-grid">

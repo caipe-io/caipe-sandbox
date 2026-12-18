@@ -3,6 +3,29 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CAIPE Sandbox</title><link rel="icon" type="image/png" href="__PORTAL_BASE_PATH__/assets/caipe-sandbox-logo.png"><link rel="stylesheet" href="__PORTAL_BASE_PATH__/assets/portal.css?v=0.6.31"></head>
 <body class="__PORTAL_BODY_CLASS__">
+<svg width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute">
+  <defs>
+    <g id="sandbox-cube-core">
+      <path d="m32 21 9 5-9 5-9-5z" fill="color-mix(in srgb,currentColor 45%,white)" opacity=".92"/>
+      <path d="m23 26 9 5v10l-9-5z" fill="currentColor" opacity=".84"/>
+      <path d="m32 31 9-5v10l-9 5z" fill="color-mix(in srgb,currentColor 72%,#15172c)" opacity=".9"/>
+    </g>
+    <linearGradient id="glass-top" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#fff" stop-opacity=".85"/><stop offset=".45" stop-color="#d5ecff" stop-opacity=".28"/><stop offset="1" stop-color="#d5ecff" stop-opacity=".58"/></linearGradient>
+    <linearGradient id="glass-left" x2="1" y2=".84"><stop stop-color="#fff" stop-opacity=".60"/><stop offset=".35" stop-color="#d5ecff" stop-opacity=".14"/><stop offset=".74" stop-color="#d5ecff" stop-opacity=".16"/><stop offset="1" stop-color="#d5ecff" stop-opacity=".46"/></linearGradient>
+    <linearGradient id="glass-right" x2=".95" y2="1"><stop stop-color="#fff" stop-opacity=".48"/><stop offset=".4" stop-color="#d5ecff" stop-opacity=".13"/><stop offset="1" stop-color="#d5ecff" stop-opacity=".6"/></linearGradient>
+    <g id="sandbox-cube-shell">
+      <ellipse cx="32" cy="58.5" rx="18" ry="2.2" fill="#030f18" opacity=".38"/>
+      <path d="M32 4.8V30.8L8 44M32 30.8 56 44" fill="none" stroke="var(--rim,currentColor)" opacity=".38" stroke-width="1.5"/>
+      <path d="M32 4.8 56 18v26L32 57.7 8 44V18Z" fill="currentColor" opacity=".23"/>
+      <path d="M32 4.8 56 18 32 31.7 8 18Z" fill="url(#glass-top)"/>
+      <path d="M8 18 32 31.7v26L8 44Z" fill="url(#glass-left)"/>
+      <path d="m32 31.7 24-13.7v26L32 57.7Z" fill="url(#glass-right)"/>
+      <path d="m42 27.1 9.5-5.3-7.9 17.6-5.1 2.9z" fill="#f3ffff" opacity=".16"/>
+      <path d="M32 4.8 56 18v26L32 57.7 8 44V18Z M8 18 32 31.7 56 18 M32 31.7v26"
+      fill="none" stroke="var(--rim,currentColor)" stroke-width="1.5" stroke-linejoin="round"/>
+    </g>
+  </defs>
+</svg>
 <section id="signin-screen" class="signin-screen" aria-label="Sign in" hidden><img class="signin-logo" src="__PORTAL_BASE_PATH__/assets/caipe-sandbox-logo.png" width="112" height="112" alt=""><h1>CAIPE Sandbox</h1><button id="sso-signin" type="button" disabled><span data-icon="key"></span>Sign in using SSO</button><p id="signin-error" role="alert" hidden></p></section>
 <main id="app-main">
 <header class="topbar"><a class="brand" href="__PORTAL_BASE_PATH__/"><img class="brand-logo" src="__PORTAL_BASE_PATH__/assets/caipe-sandbox-logo.png" width="40" height="40" alt="">CAIPE Sandbox</a><nav id="admin-nav" class="view-tabs" aria-label="Sandbox views" hidden><a id="my-sandboxes" href="__PORTAL_BASE_PATH__/">My sandboxes</a><a id="all-sandboxes" href="?view=admin">All sandboxes</a></nav><div class="topbar-right"><nav id="header-links" class="header-links" aria-label="Useful links" hidden></nav><div id="account" class="account" hidden><div class="avatar" id="avatar">—</div><div class="account-info"><span id="user">Sign in required</span><span id="role">PORTAL ACCESS</span></div><button id="sign-out" class="secondary" type="button" hidden><span data-icon="logout"></span>Sign out</button></div></div></header>
