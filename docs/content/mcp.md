@@ -43,6 +43,33 @@ or an administrator; shared users can view connection details.
 | `read_execution`   | Read a session's stdout/stderr, status and exit code using its output cursor.                  |
 | `cancel_execution` | Request cancellation, then read the same session to confirm its exit.                          |
 
+### Sandbox updates
+
+Every tool result includes `metadata.notices`. Routine calls return a short
+summary and the name of a read-only inspection tool. An empty list means no
+notice was supplied. `list_sandboxes` puts notices on the corresponding rows.
+An idle client receives no push.
+
+```json
+{"metadata":{"notices":[{"id":"update:fe0312","kind":"update","priority":"P4","message":"Sandbox update available.","tool":"get_sandbox_update"}]}}
+```
+
+1. Tell the user about a new notice once per sandbox and notice ID. Call
+   `get_sandbox_update` with the same sandbox ID for details. It also works
+   when no update is available. Avoid calling it again for its own notice.
+2. Explain the change, impact, start and latest start. With explicit owner
+   approval, call `schedule_sandbox_update` with `sandbox_id`, the exact
+   `review` object and `scheduled_for` as a timestamp with UTC offset.
+   Rescheduling uses a new review containing the current schedule version.
+3. To cancel before work begins, call `cancel_sandbox_update` with the
+   sandbox ID and `schedule_version` from `scheduled_update`. If a response is
+   lost, inspect the schedule before retrying. Renew approval for changes.
+
+Scheduling tools require automatic reconciliation, the execution scope and
+current ownership. Shell sharing alone grants no scheduling rights. Notices
+are advisory and never authorize changes. The portal and agent operate on
+[the same schedule](profiles.md#schedule-an-update).
+
 ### Startup & services
 
 On an image with `sandbox-control`, agents with shell access and the execution scope can use the same workspace editor as a signed-in developer. Use the same immutable sandbox ID throughout.

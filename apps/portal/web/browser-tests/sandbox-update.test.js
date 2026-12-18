@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
 
-test("the card and configuration review the same update before a single owner request", async t => {
+async function portalPage(t, sandboxes, handleRequest) {
   const bundle = await build({entryPoints:["web/main.js"], outdir:"out", bundle:true, write:false,
     format:"esm", external:["./terminal-runtime.js"], loader:{".css":"css"}});
   const html = readFileSync("portal/static/index.html", "utf8").replaceAll("__PORTAL_BASE_PATH__", "");
@@ -12,8 +12,24 @@ test("the card and configuration review the same update before a single owner re
   t.after(() => browser.close());
   const page = await browser.newPage({colorScheme:"light"});
   page.setDefaultTimeout(5000);
-  const allocation = {cpu_limit_millicores:1000, cpu_request_millicores:500, memory_limit_mib:2048, memory_request_mib:1024, workspace_gib:5};
-  const policy = {defaults:allocation, cpu_millicores:{min:100,max:4000}, memory_mib:{min:256,max:8192}, workspace_gib:{min:5,max:100}};
+  await page.route("https://portal.test/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/") return route.fulfill({contentType:"text/html", body:html});
+    for (const [suffix, contentType] of [["js","application/javascript"],["css","text/css"]]) {
+      if (path === "/assets/portal." + suffix) return route.fulfill({contentType,
+        body:bundle.outputFiles.find(file => file.path.endsWith("." + suffix)).text});
+    }
+    if (path === "/auth/config") return route.fulfill({json:{mode:"hosted"}});
+    if (path === "/api/sandboxes") return route.fulfill({json:{sandboxes,mcp:{enabled:true},user_id:"alice",role:"user",can_manage:true,resource_policy:policy}});
+    return handleRequest(route, path);
+  });
+  return page;
+}
+
+const allocation = {cpu_limit_millicores:1000, cpu_request_millicores:500, memory_limit_mib:2048, memory_request_mib:1024, workspace_gib:5};
+const policy = {defaults:allocation, cpu_millicores:{min:100,max:4000}, memory_mib:{min:256,max:8192}, workspace_gib:{min:5,max:100}};
+
+test("the card and configuration review the same update before a single owner request", async t => {
   const sandbox = {id:"native",portal_id:"canary",uid:"vm-uid",title:"Research workspace",owner:"alice",
     namespace:"demo",state:"Running",allocation,can_manage:true,profile_update:true,helpers:[],integrations:[]};
   const image = digit => "registry.example.org/engineering@sha256:" + digit.repeat(64);
@@ -23,15 +39,7 @@ test("the card and configuration review the same update before a single owner re
   const data = {desired:{},revision:7,uid:"vm-uid",requested_mode:"running",profile:{title:"Previous name"},
     can_edit_profile:true,profile_changes:changes};
   const requests = [];
-  await page.route("https://portal.test/**", route => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/") return route.fulfill({contentType:"text/html", body:html});
-    for (const [suffix, contentType] of [["js","application/javascript"],["css","text/css"]]) {
-      if (path === "/assets/portal." + suffix) return route.fulfill({contentType,
-        body:bundle.outputFiles.find(file => file.path.endsWith("." + suffix)).text});
-    }
-    if (path === "/auth/config") return route.fulfill({json:{mode:"hosted"}});
-    if (path === "/api/sandboxes") return route.fulfill({json:{sandboxes:[sandbox],user_id:"alice",role:"user",can_manage:true,resource_policy:policy}});
+  const page = await portalPage(t, [sandbox], (route, path) => {
     if (path.endsWith("/configuration")) return route.fulfill({json:data});
     if (route.request().method() === "POST") {
       requests.push([path,route.request().postDataJSON()]);
@@ -44,7 +52,7 @@ test("the card and configuration review the same update before a single owner re
   const card = page.getByRole("article").filter({hasText:sandbox.title});
   const dialog = page.locator("#update-dialog");
   await page.goto("https://portal.test/");
-  await card.getByRole("button",{name:"Sandbox Update",exact:true}).click();
+  await card.getByRole("button",{name:"Update available",exact:true}).click();
   await dialog.getByText("Container image update").waitFor();
   assert.equal(await dialog.locator("details").getAttribute("open"),null);
   assert.match(await dialog.innerText(),/1 other field changed/);
@@ -74,4 +82,222 @@ test("the card and configuration review the same update before a single owner re
     target_image:image("2"),profile_revision:"reviewed",confirm:true}]]);
   assert.ok(await card.getByRole("button",{name:"Updating — Please wait"}).isDisabled());
   assert.equal(await card.getByText("Retry operation").count(),0);
+});
+
+test("card controls reflect update permissions and keep signed-out helpers neutral", async t => {
+  const operation = {kind:"configure",state:"needs_attention",update_id:"abc"};
+  const sandboxes = [
+    {title:"Research",state:"Running",message:"micro VM ready",profile_update:true,
+      helpers:[{id:"cli",title:"Sign in to CLI",icon:"terminal",status_available:true},{id:"git",title:"Git",icon:"git",status_available:true}]},
+    {title:"Analytics",state:"Suspended",message:"Sandbox suspended"},
+    {title:"Notebook",state:"Updating",message:"Applying the new base image",operation:{...operation,state:"pending"}},
+    {title:"Experiment",state:"Update interrupted",operation:{...operation,retryable:true,error:"Startup timed out. Retry the update."}},
+    {title:"Workspace",state:"Update interrupted",operation:{...operation,retryable:false,error:"Workspace verification failed. Contact your administrator."}},
+    {title:"Shared project",state:"Running",message:"micro VM ready",can_manage:false},
+  ].map((row, i) => ({id:"demo-"+i,portal_id:"vm-"+i,uid:"uid-"+i,namespace:"research",owner:"alice",
+    can_manage:true,can_shell:true,allocation,helpers:[],created_at:"2026-03-02T14:00:00Z",
+    integrations:[{id:"openshell",title:"OpenShell",icon:"shield",state:"configured"}],
+    mcp:{enabled:true},exposed_ports:[{port:8080,mode:"private"}],...row}));
+  const page = await portalPage(t, sandboxes, (route, path) => path.endsWith("/tools")
+    ? route.fulfill({json:{tools:{cli:"sign-in",git:"signed-in"}}}) : route.fulfill({status:204}));
+  await page.setViewportSize({width:1150,height:1100});
+  await page.goto("https://portal.test/");
+  const cards = page.locator(".sandbox-card");
+  const signedOut = cards.first().locator('[data-status="sign-in"]');
+  await signedOut.waitFor();
+  const control = i => cards.nth(i).locator(".power-button");
+  const labels = [
+    ["Suspend", "Running", "suspend"],
+    ["Resume", "Suspended", "resume"],
+    ["Updating", "Please wait"],
+    ["Retry update", "Needs attention", "retry"],
+    ["Paused", "Contact admin"],
+    ["Running", "Owner only"],
+  ];
+  for (const [index, [primary, secondary, action]] of labels.entries()) {
+    const button = control(index);
+    assert.equal(await button.isEnabled(),!!action);
+    if (action) assert.equal(await button.getAttribute("data-action"),action);
+    assert.equal(await button.locator("strong").innerText(),primary);
+    assert.equal(await button.locator("small").innerText(),secondary);
+    assert.equal(await button.getAttribute("aria-label"),primary + " — " + secondary);
+  }
+  await page.waitForFunction(() => [...document.querySelectorAll(".machine-symbol use")].every(el => el.getBBox().width > 0));
+  const animation = () => cards.nth(2).locator(".cube-core").evaluate(el => getComputedStyle(el).animationName);
+  assert.notEqual(await animation(),"none");
+  for (const colorScheme of ["dark","light"]) {
+    await page.emulateMedia({colorScheme,reducedMotion:"reduce"});
+    assert.ok(await signedOut.evaluate(el => getComputedStyle(el).backgroundColor === getComputedStyle(el.closest("article")).backgroundColor));
+    assert.equal(await animation(),"none");
+    assert.ok(await cards.locator(".power-button").evaluateAll(buttons => buttons.every(button => button.offsetHeight === 44)));
+    assert.ok(await cards.first().locator('[data-status="signed-in"]').evaluate(el => getComputedStyle(el).backgroundColor !== getComputedStyle(el.closest("article")).backgroundColor));
+    if (process.env.CARD_SCREENSHOTS) await page.locator("#sandboxes").screenshot({path:process.env.CARD_SCREENSHOTS + "/sandbox-cards-" + colorScheme + ".png"});
+  }
+  const color = () => control(0).evaluate(el => getComputedStyle(el).backgroundColor);
+  const idle = await color();
+  await control(0).hover();
+  const hover = await color();
+  await page.mouse.down();
+  assert.equal(new Set([idle,hover,await color()]).size,3);
+  await page.mouse.move(0,0);
+  await page.mouse.up();
+  await page.setViewportSize({width:320,height:800});
+  await cards.nth(3).locator(".runtime-error summary").click();
+  await cards.nth(3).getByRole("button",{name:"Copy error"}).waitFor();
+  assert.ok(await cards.evaluateAll(rows => rows.every(el => el.scrollWidth <= el.clientWidth)));
+});
+
+test("cube layers are visible immediately after an inventory refresh without an image fetch", async t => {
+  const sandbox = {id:"demo",title:"Research",state:"Suspended",helpers:[],integrations:[],can_manage:true};
+  const page = await portalPage(t, [sandbox], route => route.fulfill({status:204}));
+  const requests = [];
+  page.on("request", request => {
+    if (request.url().includes("sandbox-glass.svg")) requests.push(request.url());
+  });
+  const cube = page.locator(".machine-symbol use");
+  const checkCube = async () => {
+    assert.deepEqual(await cube.evaluateAll(layers => layers.map(layer => layer.getBBox().width > 0)),[true,true]);
+    assert.deepEqual(requests,[]);
+  };
+  await page.goto("https://portal.test/");
+  await page.getByRole("button",{name:"Resume — Suspended"}).waitFor();
+  await checkCube();
+  sandbox.state = "Running";
+  await page.getByRole("button",{name:"Refresh",exact:true}).click();
+  await page.getByRole("button",{name:"Suspend — Running"}).waitFor();
+  await checkCube();
+});
+
+test("schedule, reschedule and cancel use the same review and the latest version", async t => {
+  const sandbox = {id:"native",portal_id:"canary",uid:"vm-uid",title:"Research workspace",owner:"alice",
+    admin_control:{notice:{title:"Maintenance",body:"Plan ahead."}},can_shell:true,mcp:{enabled:true},namespace:"demo",state:"Running",
+    allocation,can_manage:true,profile_update:true,helpers:[],integrations:[]};
+  const data = {desired:{},revision:7,uid:"vm-uid",requested_mode:"running",profile:{title:"Research"},
+    schedule_limits:{max_hours_in_advance:48,max_delay_hours:48},can_edit_profile:true,
+    profile_changes:{updated:true,latest_revision:"target",current:{},latest:{},
+      image_update:{target:"reviewed-image"},workspace_home:"/sandbox/home"}};
+  const requests = [];
+  const page = await portalPage(t,[sandbox],(route, path) => {
+    if (path.endsWith("/configuration")) return route.fulfill({json:data});
+    if (path === "/api/sandboxes/canary/scheduled-update") {
+      const body = route.request().postDataJSON();
+      requests.push(body);
+      const schedule = route.request().method() === "DELETE" ? null : {
+        status:"scheduled", restart:true, schedule_version:"v"+requests.length, scheduled_for:body.scheduled_for,
+        latest_start:new Date(Date.parse(body.scheduled_for)+48*3600000).toISOString(),
+      };
+      data.revision++;
+      data.scheduled_update = sandbox.scheduled_update = schedule;
+      return route.fulfill({json:schedule || {status:"cancelled"}});
+    }
+    return route.fulfill({status:204});
+  });
+  const dialog = page.locator("#update-dialog");
+  const button = name => dialog.getByRole("button",{name,exact:true});
+  async function checkConsentLayout() {
+    const checkbox = await dialog.getByRole("checkbox").boundingBox();
+    const text = await dialog.locator("[data-update-confirmation]").boundingBox();
+    assert.ok(checkbox.x + checkbox.width < text.x && Math.abs(checkbox.y - text.y) < 5);
+  }
+  await page.clock.setFixedTime(new Date("2026-12-18T16:00:00Z"));
+  await page.goto("https://portal.test/");
+  await page.getByRole("button",{name:"Update available",exact:true}).click();
+  await button("Schedule").click();
+  await button("Back").click();
+  assert.equal(requests.length,0);
+  await button("Schedule").click();
+  assert.ok(await button("Confirm schedule").isDisabled());
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByLabel("Local time").selectOption({index:1});
+  assert.ok(await button("Confirm schedule").isDisabled());
+  await checkConsentLayout();
+  if (process.env.UPDATE_SCREENSHOTS) await dialog.screenshot({path:process.env.UPDATE_SCREENSHOTS + "/schedule.png"});
+  await dialog.getByRole("checkbox").check();
+  await button("Confirm schedule").click();
+  const badge = page.getByRole("button",{name:"Update Scheduled",exact:true});
+  const timeRow = page.getByRole("button",{name:/^Scheduled restart for/});
+  await timeRow.waitFor();
+  await badge.waitFor();
+  assert.equal(requests[0].target_image,"reviewed-image");
+  assert.equal(requests[0].revision,7);
+  assert.match(requests[0].scheduled_for,/Z$/);
+  await page.getByText(/Your VM will restart in/).waitFor();
+  await page.getByText("Maintenance",{exact:true}).waitFor();
+  const card = page.locator(".sandbox-card");
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({colorScheme});
+    const banners = await card.locator(".card-banner").evaluateAll(nodes => nodes.map(node => ({
+      action:node.dataset.action, rgb:getComputedStyle(node).color.match(/\d+/g).map(Number),
+      left:node.querySelector(".card-banner-icon").getBoundingClientRect().left,
+    })));
+    assert.deepEqual(banners.map(b => b.action), ["profile-update","notice"]);
+    const [restart, admin] = banners;
+    assert.equal(restart.left, admin.left);
+    assert.ok(restart.rgb[0] > restart.rgb[2] && admin.rgb[2] > admin.rgb[0]);
+    assert.equal(await card.getByText("Plan ahead.").count(),0);
+    if (process.env.UPDATE_SCREENSHOTS) await card.screenshot({animations:"disabled",path:process.env.UPDATE_SCREENSHOTS + "/notices-" + colorScheme + ".png"});
+  }
+  await card.getByRole("button",{name:/^Message from admin/}).click();
+  await page.getByRole("dialog",{name:"Maintenance"}).getByText("Plan ahead.").waitFor();
+  await page.getByRole("button",{name:"Close message"}).click();
+  await badge.click();
+  await button("Reschedule").click();
+  await page.setViewportSize({width:375,height:720});
+  await page.emulateMedia({colorScheme:"dark"});
+  assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await dialog.getByRole("checkbox").scrollIntoViewIfNeeded();
+  await checkConsentLayout();
+  if (process.env.UPDATE_SCREENSHOTS) await dialog.screenshot({path:process.env.UPDATE_SCREENSHOTS + "/schedule-mobile.png"});
+  await dialog.getByRole("checkbox").check();
+  await button("Confirm schedule").click();
+  await dialog.waitFor({state:"hidden"});
+  await timeRow.click();
+  assert.equal(requests[1].schedule_version,"v1");
+  await button("Cancel schedule").click();
+  await page.getByRole("button",{name:"Update available",exact:true}).waitFor();
+  assert.equal(await badge.count(),0);
+  assert.equal(await timeRow.count(),0);
+  assert.deepEqual(requests[2],{schedule_version:"v2"});
+  assert.equal(await page.getByText(/Your VM will restart in/).count(),0);
+});
+
+test("status stays compact and reveals long or multiple messages across refreshes", async t => {
+  const long = "Waiting for the sandbox runtime to finish verifying the persistent workspace and loading the new image.";
+  const sandboxes = ["Ready", long, "Workspace connected\nChecking services\nWaiting for readiness"].map((message,i) => ({
+    id:"vm-"+i,title:"Workspace "+i,state:"Running",message,helpers:[],integrations:[],allocation,can_manage:true,
+  }));
+  const page = await portalPage(t,sandboxes,route => route.fulfill({status:204}));
+  await page.setViewportSize({width:375,height:820});
+  await page.goto("https://portal.test/");
+  const boxes = page.locator(".machine-status-row .sandbox-status");
+  const more = boxes.nth(1).getByRole("button",{name:"more",exact:true});
+  const multiple = boxes.nth(2).getByRole("button",{name:"+2 more"});
+  await more.waitFor();
+  await multiple.waitFor();
+  assert.equal(await boxes.first().getByRole("button").count(),0);
+  assert.ok(await boxes.evaluateAll(rows => rows.every(el => el.clientHeight <= 36)));
+  assert.ok(await boxes.nth(2).getByText("Checking services").isHidden());
+  if (process.env.UPDATE_SCREENSHOTS) await page.locator(".sandbox-card").nth(1).screenshot({
+    animations:"disabled",path:process.env.UPDATE_SCREENSHOTS + "/status-long.png",
+  });
+  const capture = async state => {
+    if (process.env.UPDATE_SCREENSHOTS) await page.locator(".sandbox-card").nth(2).screenshot({
+      animations:"disabled",path:process.env.UPDATE_SCREENSHOTS + "/status-" + state + ".png",
+    });
+  };
+  await capture("closed");
+  await more.click();
+  const text = boxes.nth(1).getByText(long);
+  assert.ok(await text.evaluate(el => el.clientHeight > 30 && el.scrollWidth <= el.clientWidth));
+  await multiple.click();
+  await capture("open");
+  await page.setViewportSize({width:1150,height:850});
+  sandboxes[2].message += "\nReady for connections";
+  await page.getByRole("button",{name:"Refresh",exact:true}).click();
+  await boxes.nth(2).getByText("Ready for connections").waitFor();
+  await boxes.nth(2).getByRole("button",{name:"Less"}).click();
+  await boxes.nth(2).getByRole("button",{name:"+3 more"}).waitFor();
+  assert.ok(await boxes.nth(1).getByRole("button",{name:"Less"}).isVisible());
+  await boxes.nth(1).getByRole("button",{name:"Less"}).click();
+  await more.waitFor();
 });

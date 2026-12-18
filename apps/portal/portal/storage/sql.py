@@ -1126,10 +1126,19 @@ class SQLMetadataStore:
             self._revise(connection, sandbox_id, expected_revision, control=control)
             return self._record(connection, sandbox_id)
 
-    def save_profile_snapshot(self, sandbox_id, snapshot, *, expected_revision):
+    def save_schedule(self, sandbox_id, schedule, *, expected_revision):
         with self._transaction(write=True) as connection:
             self._revise(
-                connection, sandbox_id, expected_revision, profile_snapshot=snapshot
+                connection, sandbox_id, expected_revision,
+                scheduled_update=schedule.model_dump(mode="json") if schedule else None,
+            )
+            return self._record(connection, sandbox_id)
+
+    def save_profile_snapshot(self, sandbox_id, snapshot, *, expected_revision, consume_schedule=False):
+        with self._transaction(write=True) as connection:
+            self._revise(
+                connection, sandbox_id, expected_revision, profile_snapshot=snapshot,
+                **({"scheduled_update": None} if consume_schedule else {}),
             )
             return self._record(connection, sandbox_id)
 
@@ -1138,7 +1147,12 @@ class SQLMetadataStore:
         with self._transaction(write=True) as connection:
             manifest = self._locked_manifest(connection, sandbox_id, expected_revision)
             manifest.setdefault("integrations", {})["mcp"] = value.model_dump()
-            self._revise(connection, sandbox_id, expected_revision, manifest=manifest)
+            changes = {"manifest": manifest}
+            if not value.enabled:
+                schedule = self._record(connection, sandbox_id).scheduled_update
+                if schedule and schedule.via_mcp:
+                    changes["scheduled_update"] = {**schedule.model_dump(mode="json"), "review_required": True}
+            self._revise(connection, sandbox_id, expected_revision, **changes)
             if not value.enabled:
                 connection.execute(
                     executions.update()
@@ -1191,6 +1205,8 @@ class SQLMetadataStore:
                 requested_mode=candidate.requested_mode,
                 resource_usage=resource_usage,
                 operation=operation.model_dump(mode="json"),
+                **({"scheduled_update": None} if operation.kind == "delete"
+                   or operation.parameters.get("method") in OPENSHELL_IMAGES else {}),
             )
             return self._record(connection, sandbox_id)
 

@@ -207,10 +207,15 @@ Existing sandboxes retain their profile snapshot and saved effective configurati
 Editing or removing a catalog entry does not silently change their image,
 startup commands or permissions. New allocations use the current catalog.
 
-Choose **Sandbox Update** on the card or **Actions → View/Edit configuration →
+Choose **Update available** on the card or **Actions → View/Edit configuration →
 Sandbox update available**. Both open the same review. Read the summary, expand
 **View compact diff** for the profile-managed changes and choose **Update now**.
-Cancel or close to leave the sandbox unchanged. Compatible settings use the
+After scheduling, **Update Scheduled** and the orange time below the badges
+both open the review to reschedule or cancel. In the last hour before a restart,
+an orange countdown appears above any blue admin message. Select the admin
+message to read it in full.
+
+Cancel or close the review to leave the sandbox unchanged. Compatible settings use the
 existing profile sync and require a suspended sandbox. Image updates follow the
 [OpenShell procedure below](#update-an-openshell-image).
 
@@ -226,6 +231,36 @@ existing profile sync and require a suspended sandbox. Image updates follow the
 **Refresh status** reads current state. **Reapply saved configuration** repairs
 supported provider drift using the already-saved intent. For field-specific
 behavior, select a field in the [profile explorer](profile-fields.mdx).
+
+### Schedule an update
+
+Choose **Schedule** in the update review, select a day and local time, and
+check the UTC offset, impact and latest start. Approve the update and choose
+**Confirm schedule**. Closing the dialog leaves the existing schedule unchanged.
+Use the orange schedule on the card or in configuration to reschedule or cancel
+before work starts. A running sandbox shows a reminder during the last hour
+on the card and in open portal terminals. Save work before the chosen time.
+
+![Choose a day and local time and review the latest start](../../.github/screenshots/scheduled-update-light.png)
+
+The controller checks for due work on its reconciliation interval. A missed
+window, changed target or changed workspace requires another review. The
+deadline limits when work may start. An active update can finish afterward.
+The owner can also [schedule through MCP](mcp.md#sandbox-updates).
+
+Operators configure two independent limits in Helm. Both default to 48 hours.
+
+```yaml
+settings:
+  scheduledUpdates:
+    maxHoursInAdvance: 48  # From submission to the chosen start
+    maxDelayHours: 48      # From the chosen start to the latest permitted start
+```
+
+With those defaults, a request on Monday at noon can select Wednesday at
+noon. The controller must start before Friday at noon. Increasing the delay
+never extends an existing approval. Setting `settings.reconcileIntervalSeconds`
+to zero disables scheduling and processing of due work.
 
 ## Images, helpers and credentials
 

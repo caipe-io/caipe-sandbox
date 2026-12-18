@@ -29,6 +29,8 @@ class Settings:
     operation_lease_seconds: int = 120
     terminal_io_workers: int = 32
     reconcile_interval_seconds: int = 30
+    scheduled_updates_max_hours_in_advance: int = 48
+    scheduled_updates_max_delay_hours: int = 48
     max_sandboxes_per_user: int = 0
     drain_file: str = "/tmp/portal-drain"
     drain_seconds: int = 180
@@ -101,6 +103,9 @@ class Settings:
             raise ValueError("PORTAL_TERMINAL_IO_WORKERS must be a positive integer")
         if settings.reconcile_interval_seconds < 0:
             raise ValueError("PORTAL_RECONCILE_INTERVAL_SECONDS must be nonnegative")
+        if not (1 <= settings.scheduled_updates_max_hours_in_advance <= 8760
+                and 1 <= settings.scheduled_updates_max_delay_hours <= 8760):
+            raise ValueError("Scheduled update windows must be between 1 and 8760 hours")
         if settings.max_sandboxes_per_user < 0:
             raise ValueError("PORTAL_MAX_SANDBOXES_PER_USER must be nonnegative")
         if (

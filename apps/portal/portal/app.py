@@ -53,6 +53,7 @@ from .storage import Conflict, StorageError
 from .storage import MCPConfiguration
 from .storage.database import DatabaseSettings
 from .telemetry import RequestTelemetry, Tracing, bind, event, span
+from . import scheduled_updates
 from .terminal_activity import TerminalActivity
 from .terminal import TerminalDrain, TerminalIO, attach_exec, warn_restart
 from .tools import ToolStatus
@@ -592,7 +593,6 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
             "portal.css",
             "licenses.txt",
             "caipe-sandbox-logo.png",
-            "sandbox-glass.svg",
         }:
             raise HTTPException(404)
         return FileResponse(
@@ -988,6 +988,20 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
             target_image=body.target_image, owner_update=True,
         )
         return view(sandbox)
+
+    @app.put(prefix + "/api/sandboxes/{sandbox_id}/scheduled-update")
+    async def schedule_update(sandbox_id: UUID, request: Request, body: scheduled_updates.Request):
+        actor = await mutate(request)
+        return await asyncio.to_thread(
+            scheduled_updates.schedule, app.state.store, sandbox_id, actor, body
+        )
+
+    @app.delete(prefix + "/api/sandboxes/{sandbox_id}/scheduled-update")
+    async def cancel_update(sandbox_id: UUID, request: Request, body: scheduled_updates.Cancel):
+        actor = await mutate(request)
+        return await asyncio.to_thread(
+            scheduled_updates.cancel, app.state.store, sandbox_id, actor, body
+        )
 
     @app.get(prefix + "/api/sandboxes/{name}/configuration")
     async def sandbox_configuration(

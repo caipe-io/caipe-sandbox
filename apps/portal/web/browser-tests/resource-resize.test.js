@@ -37,11 +37,11 @@ test("accepted resize returns to the card from either editor; rejection keeps th
     Object.assign(sandbox,{state:"Suspended",message:"Disk retained",operation:null});
     await page.goto("https://portal.test/");
     if (grouped) {
-      await card.getByRole("button",{name:"Sandbox Update",exact:true}).click();
+      await card.getByRole("button",{name:"Update available",exact:true}).click();
       await page.getByLabel("Edit configuration",{exact:true}).filter({visible:true}).selectOption({label:"Edit Resources"});
     } else {
       await card.locator("summary[aria-label='Sandbox actions']").click();
-      assert.equal(await card.locator(".card-menu").getByText("Sandbox Update").count(),0);
+      assert.equal(await card.locator(".card-menu").getByText("Update available").count(),0);
       assert.ok(await card.getByRole("button",{name:"View/Edit configuration"}).isVisible());
       await card.getByRole("button",{name:"Edit CPU / memory"}).click();
     }
