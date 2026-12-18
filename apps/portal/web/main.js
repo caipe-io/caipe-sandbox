@@ -468,19 +468,30 @@ function sandboxCard(s) {
   const canStart = s.state === "Suspended" || s.capabilities?.start;
   const powerAction = cancel ? "delete" : retry ? "retry" : canStart ? "resume" : "suspend";
   const powerText = updating ? (retry ? "Retry update" : paused ? "Contact admin" : "Please wait") : s.state === "Resizing" && !retry ? "Please wait" : cancel ? "Cancel creation" : retry ? (s.operation.kind === "create" ? "Retry creation" : "Retry action") : s.capabilities?.start ? "Start" : canStart ? "Resume" : "Suspend";
-  const powerContent = `<span class="power-label"><strong>${esc(retry && !running ? "Needs attention" : s.state)}</strong><small>${s.disabled ? "Access locked" : !s.can_manage ? "Owner only" : updating || retry || canStart || ["Running","Error"].includes(s.state) ? powerText : "Please wait"}</small></span>`;
-  const stateButton = button(powerAction,`${s.state} — ${powerText}`,cancel ? "trash" : retry ? "refresh" : "power",!retry && (!!s.operation || (!canStart && (!["Running","Error"].includes(s.state) || s.capabilities?.suspend === false))),"power-button " + stateClass,powerContent);
+  const blocked = updating && paused && !retry;
+  const powerIcon = cancel ? "trash" : blocked ? "lock" : updating || retry ? "refresh" : "power";
+  const powerState = updating && paused ? "Paused" : retry && !running ? "Needs attention" : s.state;
+  const actionHint = s.disabled ? "Access locked" : !s.can_manage ? "Owner only" :
+    updating || retry || canStart || ["Running","Error"].includes(s.state) ? powerText : "Please wait";
+  const powerContent = updating && retry && s.can_manage && !s.disabled ? powerText :
+    `<span class="power-label"><strong>${esc(powerState)}</strong><small>${actionHint}</small></span>`;
+  const powerDisabled = !retry && (!!s.operation || (!canStart && (!["Running","Error"].includes(s.state) || s.capabilities?.suspend === false)));
+  const stateButton = button(powerAction,`${s.state} — ${actionHint}`,powerIcon,powerDisabled,"power-button",powerContent);
   const overflow = `<details class="card-menu"><summary aria-label="Sandbox actions" title="Sandbox actions">Actions${icon("chevron")}</summary><div class="overflow-actions">${s.operation && s.can_manage && !cancel && (!updating || retry) ? button("retry",updating ? "Retry update" : "Retry operation","refresh") : ""}${button("configuration","View/Edit configuration","file")}${s.profile_options ? button("profile-options","Edit other options","settings") : ""}${mcpAction(s,mcpConfiguration,currentRole === "admin" || (s.owner === currentUser && currentRole === "user"))}${integrationActions(s,`data-id="${esc(s.id)}"`)}${s.can_shell ? button("workspace","Startup & services","code",s.state!=="Running") : ""}${s.can_share ? button("sharing",namespaceSharingLabel,"share") : ""}${s.can_manage ? `${button("resources","Edit CPU / memory","settings",!a || s.state!=="Suspended" || !!s.operation || s.capabilities?.resize === false)}${button("delete",failedCreation(s) ? "Cancel creation" : "Delete sandbox","trash",s.state==="Deleting","secondary danger")}<small>${s.capabilities?.resize === false ? "Resources are set at creation" : "Suspend to edit resources"}</small>` : ""}</div></details>`;
 
+  const cpuUnit = millicores => millicores === 1000 ? "core" : "cores";
   const note = s.admin_control?.notice;
   const helpers = cardHelpers(s);
   return `<article class="sandbox-card ${stateClass}${updating ? retry ? " update-retry" : paused ? " update-blocked" : " updating" : ""}${s.disabled ? " access-disabled" : ""}" data-sandbox="${esc(s.id)}">
     ${note ? `<button class="sandbox-notice" type="button" data-action="notice" data-id="${esc(s.id)}" aria-label="Message from admin: ${esc(note.title)}. Read message"><span class="sandbox-notice-icon">${icon("message")}</span><span class="sandbox-notice-copy"><span class="sandbox-notice-heading">Message from admin<span class="sandbox-notice-link">Read message ${icon("chevron")}</span></span><strong>${esc(note.title)}</strong><span class="sandbox-notice-preview">${esc(note.body.replace(/\s+/g, " ").slice(0,180))}</span></span></button>` : ""}
     ${s.disabled ? `<div class="sandbox-disabled-note">${icon("shield")}<span><strong>Access disabled</strong> · ${esc(s.disabled_reason)}</span></div>` : ""}
-    <div class="machine-top"><div class="machine-symbol"><img src="${base}/assets/sandbox-glass.svg" width="44" height="44" alt=""></div><div class="machine-title"><h2 title="${esc(s.title)}">${esc(s.title)}</h2><code class="machine-id" title="Sandbox ID">${esc(s.native_id || s.id)}</code>${integrationBadges(s.integrations,{key:`card-${s.namespace}/${s.id}/${s.uid || ""}`,assetBase:base + "/assets/integrations",limit:3})}</div><div class="machine-controls">${stateButton}</div></div>${sandboxRestartWarning(s.id)}
+    <div class="machine-top"><div class="machine-symbol"><svg viewBox="0 0 64 64" aria-hidden="true">
+      <use class="cube-core" href="${base}/assets/sandbox-glass.svg#core"></use>
+      <use href="${base}/assets/sandbox-glass.svg#shell"></use>
+    </svg></div><div class="machine-title"><h2 title="${esc(s.title)}">${esc(s.title)}</h2><code class="machine-id" title="Sandbox ID">${esc(s.native_id || s.id)}</code>${integrationBadges(s.integrations,{key:`card-${s.namespace}/${s.id}/${s.uid || ""}`,assetBase:base + "/assets/integrations",limit:3})}</div><div class="machine-controls">${stateButton}</div></div>${sandboxRestartWarning(s.id)}
     <div class="machine-status-row">${runtimeStatus(s)}${overflow}</div>
     ${a ? `<div class="capacity-grid">
-      <div class="capacity" title="${esc(a.cpu_request_millicores/1000)} cores reserved; ${esc(a.cpu_limit_millicores/1000)} cores limit"><span>${icon("cpu")}CPU</span><strong>${esc(a.cpu_limit_millicores/1000)}<small>cores</small></strong></div>
+      <div class="capacity" title="${esc(a.cpu_request_millicores/1000)} ${cpuUnit(a.cpu_request_millicores)} reserved; ${esc(a.cpu_limit_millicores/1000)} ${cpuUnit(a.cpu_limit_millicores)} limit"><span>${icon("cpu")}CPU</span><strong>${esc(a.cpu_limit_millicores/1000)}<small>${cpuUnit(a.cpu_limit_millicores)}</small></strong></div>
       <div class="capacity" title="${esc(a.memory_request_mib/1024)} GiB reserved; ${esc(a.memory_limit_mib/1024)} GiB limit"><span>${icon("memory")}Memory</span><strong>${esc(a.memory_limit_mib/1024)}<small>GiB</small></strong></div>
       <div class="capacity" title="Persistent disk"><span>${icon("disk")}Disk</span><strong>${esc(a.workspace_gib)}<small>GiB</small></strong></div>
     </div>` : ""}
