@@ -2,10 +2,10 @@ import { jsonDiffBlock } from "./json-view.js";
 
 function changedFields(before, after, path = []) {
   if (before === after) return [];
-  const object = value => value && typeof value === "object" && !Array.isArray(value);
-  if (!object(before) || !object(after)) {
-    return JSON.stringify(before) === JSON.stringify(after) ? [] : [path];
-  }
+  if (!before || !after || typeof before !== "object" || typeof after !== "object") return [path];
+  if (Array.isArray(before) !== Array.isArray(after)) return [path];
+  // A list insertion or deletion shifts indexes. Count that as one list edit.
+  if (Array.isArray(before) && before.length !== after.length) return [path];
   return [...new Set([...Object.keys(before), ...Object.keys(after)])]
     .flatMap(key => changedFields(before[key], after[key], [...path, key]));
 }
@@ -65,7 +65,7 @@ export function reviewUpdate(dialog, data, row, apply) {
   el("details").open = false;
   el("details").hidden = !changes.latest;
   el("diff").innerHTML = changes.latest ? jsonDiffBlock(changes.current, changes.latest, {
-    beforeLabel: "Current sandbox", afterLabel: `Latest ${data.profile?.title || ""} profile`,
+    beforeLabel: "Current sandbox", afterLabel: `Latest ${changes.latest.title || data.profile?.title || ""} profile`,
     compact: true, emptyMessage: "No changes to profile-managed configuration.",
   }) : "";
   const message = el("message");

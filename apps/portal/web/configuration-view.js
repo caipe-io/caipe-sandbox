@@ -58,7 +58,7 @@ export function paintConfiguration(root, data) {
     compare && changes?.latest
       ? jsonDiffBlock(changes.current, changes.latest, {
           beforeLabel: "Current sandbox configuration",
-          afterLabel: `Latest ${data.profile?.title || ""} profile`,
+          afterLabel: `Latest ${changes.latest.title || data.profile?.title || ""} profile`,
           compact,
           emptyMessage: "No changes to profile-managed configuration.",
         })

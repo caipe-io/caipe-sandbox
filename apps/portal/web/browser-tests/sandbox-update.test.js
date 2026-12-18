@@ -17,10 +17,10 @@ test("the card and configuration review the same update before a single owner re
   const sandbox = {id:"native",portal_id:"canary",uid:"vm-uid",title:"Research workspace",owner:"alice",
     namespace:"demo",state:"Running",allocation,can_manage:true,profile_update:true,helpers:[],integrations:[]};
   const image = digit => "registry.example.org/engineering@sha256:" + digit.repeat(64);
-  const profile = digit => ({integrations:{openShell:{spec:{template:{image:image(digit)}}}},description:"Environment " + digit});
+  const profile = digit => ({title:"Engineering",integrations:{openShell:{spec:{template:{image:image(digit)}}}},description:"Environment " + digit});
   const changes = {updated:true,latest_revision:"reviewed",current:profile("1"),latest:profile("2"),
     defaults_changed:true,image_update:{source:image("1"),target:image("2")},workspace_home:"/sandbox/home"};
-  const data = {desired:{},revision:7,uid:"vm-uid",requested_mode:"running",profile:{title:"Engineering"},
+  const data = {desired:{},revision:7,uid:"vm-uid",requested_mode:"running",profile:{title:"Previous name"},
     can_edit_profile:true,profile_changes:changes};
   const requests = [];
   await page.route("https://portal.test/**", route => {
@@ -58,6 +58,7 @@ test("the card and configuration review the same update before a single owner re
   assert.equal(await dialog.innerText(),summary);
   await dialog.getByText("View compact diff").click();
   await dialog.locator(".json-diff-added").first().waitFor();
+  assert.match(await dialog.innerText(), /Latest Engineering profile/);
   if (process.env.UPDATE_SCREENSHOTS) {
     await dialog.screenshot({path:process.env.UPDATE_SCREENSHOTS + "/update-review-light.png"});
     await page.emulateMedia({colorScheme:"dark"});

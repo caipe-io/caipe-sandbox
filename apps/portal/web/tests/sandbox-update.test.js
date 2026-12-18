@@ -21,3 +21,17 @@ test("only eligible image updates may interrupt a running VM", () => {
   assert.match(updateBlocker({...data,profile_changes:{latest:{}}},row), /turn off/);
   assert.equal(updateBlocker({...data,profile_changes:{latest:{},blocked:"Unsupported"}},row), "Unsupported");
 });
+
+test("the profile rename and three helper renames count as four changed fields", () => {
+  const helpers = ["editor", "shell", "agent"].map(id => ({id, title: "Open " + id}));
+  const current = {title: "Original", helpers};
+  const latest = {title: "Updated", helpers: helpers.map(({id}) => ({id, title: "Start " + id}))};
+  assert.deepEqual(updateSummary({current, latest}), ["4 fields changed"]);
+  assert.deepEqual(updateSummary({current, latest: structuredClone(current)}), ["Profile revision changed"]);
+});
+
+test("inserting an item does not count every subsequent list item as edited", () => {
+  const current = {helpers: [{title: "A"}, {title: "B"}]};
+  const latest = {helpers: [{title: "New"}, ...current.helpers]};
+  assert.deepEqual(updateSummary({current, latest}), ["1 field changed"]);
+});
