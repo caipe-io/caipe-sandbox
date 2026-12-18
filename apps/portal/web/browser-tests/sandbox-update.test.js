@@ -107,14 +107,22 @@ test("card controls reflect update permissions and keep signed-out helpers neutr
   const signedOut = cards.first().locator('[data-status="sign-in"]');
   await signedOut.waitFor();
   const control = i => cards.nth(i).locator(".power-button");
-  for (const [index, action] of [[0,"suspend"],[1,"resume"],[3,"retry"]]) {
-    assert.equal(await control(index).getAttribute("data-action"),action);
-    assert.ok(await control(index).isEnabled());
+  const labels = [
+    ["Suspend", "Running", "suspend"],
+    ["Resume", "Suspended", "resume"],
+    ["Updating", "Please wait"],
+    ["Retry update", "Needs attention", "retry"],
+    ["Paused", "Contact admin"],
+    ["Running", "Owner only"],
+  ];
+  for (const [index, [primary, secondary, action]] of labels.entries()) {
+    const button = control(index);
+    assert.equal(await button.isEnabled(),!!action);
+    if (action) assert.equal(await button.getAttribute("data-action"),action);
+    assert.equal(await button.locator("strong").innerText(),primary);
+    assert.equal(await button.locator("small").innerText(),secondary);
+    assert.equal(await button.getAttribute("aria-label"),primary + " — " + secondary);
   }
-  for (const index of [2,4,5]) assert.ok(await control(index).isDisabled());
-  assert.equal(await control(3).innerText(),"Retry update");
-  assert.match(await control(4).innerText(),/Contact admin/);
-  assert.match(await control(5).innerText(),/Owner only/);
   await page.waitForFunction(() => [...document.querySelectorAll(".machine-symbol use")].every(el => el.getBBox().width > 0));
   const animation = () => cards.nth(2).locator(".cube-core").evaluate(el => getComputedStyle(el).animationName);
   assert.notEqual(await animation(),"none");

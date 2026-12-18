@@ -467,16 +467,18 @@ function sandboxCard(s) {
   const cancel = failedCreation(s) && s.operation.creation_rejected;
   const canStart = s.state === "Suspended" || s.capabilities?.start;
   const powerAction = cancel ? "delete" : retry ? "retry" : canStart ? "resume" : "suspend";
-  const powerText = updating ? (retry ? "Retry update" : paused ? "Contact admin" : "Please wait") : s.state === "Resizing" && !retry ? "Please wait" : cancel ? "Cancel creation" : retry ? (s.operation.kind === "create" ? "Retry creation" : "Retry action") : s.capabilities?.start ? "Start" : canStart ? "Resume" : "Suspend";
+  const retryText = updating ? "Retry update" : s.operation?.kind === "create" ? "Retry creation" : "Retry action";
+  const powerText = cancel ? "Cancel creation" : retry ? retryText : s.capabilities?.start ? "Start" : canStart ? "Resume" : "Suspend";
   const blocked = updating && paused && !retry;
   const powerIcon = cancel ? "trash" : blocked ? "lock" : updating || retry ? "refresh" : "power";
-  const powerState = updating && paused ? "Paused" : retry && !running ? "Needs attention" : s.state;
-  const actionHint = s.disabled ? "Access locked" : !s.can_manage ? "Owner only" :
-    updating || retry || canStart || ["Running","Error"].includes(s.state) ? powerText : "Please wait";
-  const powerContent = updating && retry && s.can_manage && !s.disabled ? powerText :
-    `<span class="power-label"><strong>${esc(powerState)}</strong><small>${actionHint}</small></span>`;
-  const powerDisabled = !retry && (!!s.operation || (!canStart && (!["Running","Error"].includes(s.state) || s.capabilities?.suspend === false)));
-  const stateButton = button(powerAction,`${s.state} — ${actionHint}`,powerIcon,powerDisabled,"power-button",powerContent);
+  const powerState = blocked ? "Paused" : retry && !running ? "Needs attention" : s.state;
+  const waiting = busy.has(s.id) || (!retry && (s.operation || (!canStart && !["Running","Error"].includes(s.state))));
+  const unavailable = !retry && !canStart && s.capabilities?.suspend === false;
+  const disabledHint = s.disabled ? "Access locked" : !s.can_manage ? "Owner only" : blocked ? "Contact admin" :
+    waiting ? "Please wait" : unavailable ? "Unavailable" : "";
+  const [primary, secondary] = disabledHint ? [powerState, disabledHint] : [powerText, powerState];
+  const powerContent = `<span class="power-label"><strong>${esc(primary)}</strong><small>${esc(secondary)}</small></span>`;
+  const stateButton = button(powerAction,`${primary} — ${secondary}`,powerIcon,!!disabledHint,"power-button",powerContent);
   const overflow = `<details class="card-menu"><summary aria-label="Sandbox actions" title="Sandbox actions">Actions${icon("chevron")}</summary><div class="overflow-actions">${s.operation && s.can_manage && !cancel && (!updating || retry) ? button("retry",updating ? "Retry update" : "Retry operation","refresh") : ""}${button("configuration","View/Edit configuration","file")}${s.profile_options ? button("profile-options","Edit other options","settings") : ""}${mcpAction(s,mcpConfiguration,currentRole === "admin" || (s.owner === currentUser && currentRole === "user"))}${integrationActions(s,`data-id="${esc(s.id)}"`)}${s.can_shell ? button("workspace","Startup & services","code",s.state!=="Running") : ""}${s.can_share ? button("sharing",namespaceSharingLabel,"share") : ""}${s.can_manage ? `${button("resources","Edit CPU / memory","settings",!a || s.state!=="Suspended" || !!s.operation || s.capabilities?.resize === false)}${button("delete",failedCreation(s) ? "Cancel creation" : "Delete sandbox","trash",s.state==="Deleting","secondary danger")}<small>${s.capabilities?.resize === false ? "Resources are set at creation" : "Suspend to edit resources"}</small>` : ""}</div></details>`;
 
   const cpuUnit = millicores => millicores === 1000 ? "core" : "cores";
