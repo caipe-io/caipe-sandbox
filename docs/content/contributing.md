@@ -55,6 +55,12 @@ waits for all three checks, loads the scanned images from this workflow run,
 verifies their image IDs and architectures, and pins the published multi-platform
 digests into the chart.
 
+External fork PRs require maintainer approval for checks. Publishing requires
+a repository admin, including the original actor and the person rerunning
+a publisher. Manual builds require a protected main branch or version tag.
+The first scheduled cleanup runs automatically. See the [CI permissions and
+repository settings](https://github.com/caipe-io/caipe-sandbox/blob/main/CONTRIBUTING.md#who-can-run-ci-and-publish).
+
 | Trigger                           | Published artifacts                                                          |
 | --------------------------------- | ---------------------------------------------------------------------------- |
 | Standard or fork PR               | Test and build artifacts only. |

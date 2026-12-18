@@ -52,6 +52,33 @@ The main workflow, `.github/workflows/ci.yml`, uses GitHub-hosted runners:
 3. On main or a version tag only, push the tested images to GHCR, combine their
    platform manifests and package the chart with those exact image digests.
 
+### Who can run CI and publish
+
+- Ordinary PR checks use read-only repository access. This repository requires
+  approval for every external contributor's fork PR. A maintainer with write
+  access can approve checks after reviewing the diff, including workflow
+  changes. Approval does not authorize publishing.
+- Repository admins own the `dev-image/**` branch prefix and release tags.
+  An admin must trigger temporary publishing, merge to publish from main,
+  or push the release tag. The original actor and anyone rerunning a
+  publisher must both still have admin permission. This also applies to
+  Pages deployment, manual runs and manual cleanup. A permission lookup
+  failure stops the job. The initial scheduled cleanup runs automatically.
+- A manual build requires protected `main` or a protected version tag.
+  GitHub can still show the Run workflow button to writers. The workflow
+  checks permissions before checkout, and each publisher checks again
+  before using any write capability.
+
+Repository admins should enable **Require approval for all external contributors**
+and **Require actions to be pinned to a full-length commit SHA** under
+**Settings → Actions → General**. Keep the token read-only by default and
+disable Actions approving PRs. Under **Settings → Rules → Rulesets**, restrict
+creation, updates and deletion of `dev-image/**/*` branches and `v[0-9]*`
+tags to repository admins. Protect `main` with reviewed pull requests.
+These settings are separate from the workflow files. Treat repository write
+access as trusted because writers can propose and run different workflow
+definitions on their own branches.
+
 ### Test an unmerged portal in dev
 
 Use a same-repository branch named `dev-image/<topic>` and open a PR against
