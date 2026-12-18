@@ -179,6 +179,9 @@ settings:
     url: https://upgraded-adventure-w96874e.pages.github.io/
   maxSandboxesPerUser: 0  # All non-deleted allocations across namespaces/providers; 0 disables the count limit.
   terminalIoWorkers: 32  # Per portal process; separate from management/database workers.
+  scheduledUpdates:
+    maxHoursInAdvance: 48  # How far ahead an owner can choose a start time.
+    maxDelayHours: 48      # How late an approved update can start after that time.
   reconcileIntervalSeconds: 30  # Restore supported native resources; 0 disables automatic sync.
   operationLeaseSeconds: 120  # Renewed while a portal owns a native operation.
   openShell:

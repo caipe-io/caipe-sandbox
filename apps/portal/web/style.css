@@ -174,7 +174,7 @@ h2 { font-size: 14px; margin: 0; font-weight: 600; letter-spacing: -.2px; }
 .helper-section { padding: 12px var(--gutter) 0; }
 .machine-feature-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 12px var(--gutter) 0; }
 .machine-feature-row .machine-feature-badge { min-height: 23px; border-radius: 6px; font-size: 10.5px; padding: 2px 7px; }
-.machine-feature-badge.profile-update-badge { color:#8a3305; background:#ffdfb8; border-color:#ee983f; font-weight:650; }
+.machine-feature-badge.profile-update-badge { white-space: normal; max-width: 100%; color:#8a3305; background:#ffdfb8; border-color:#ee983f; font-weight:650; }
 .profile-update-badge:hover { background:#ffce94; }
 @media(prefers-color-scheme:dark) {
   .machine-feature-badge.profile-update-badge { color:#ffbd79; background:#492910; border-color:#c87329; }
@@ -894,3 +894,21 @@ body.embedded main{padding-top:16px}
 #update-dialog .json-view { margin: 0 0 12px; }
 #update-dialog .dialog-actions { margin-top: 18px; }
 .config-profile-state button.config-status { border-color: color-mix(in srgb, var(--amber) 55%, var(--line)); background: color-mix(in srgb,var(--amber) 12%,var(--surface)); }
+
+.schedule-label, .schedule-banner { color: #92410d; font-size: 13px; font-weight: 600; }
+.schedule-banner { width: 100%; background: #fff1dd; border: 1px solid #f1bd86; margin-bottom: 12px; }
+.schedule-fields { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; margin: 14px 0; }
+.schedule-fields label { display: grid; gap: 6px; min-width: 0; font-size: 13px; font-weight: 600; }
+.schedule-fields :is(.select-field,select) { width: 100%; }
+.schedule-fields select { font-weight: 400; }
+[data-update-picker] .update-summary { display: grid; gap: 5px; font-size: 13px; }
+[data-update-picker] .hint { margin: 0 0 5px; }
+.schedule-consent { display: flex; flex-direction: row; align-items: flex-start; gap: 8px; margin-top: 16px; font-size: 13px; line-height: 1.5; }
+.schedule-consent input { flex: none; width: 15px; height: 15px; margin: 2px 0 0; accent-color: var(--accent); }
+#update-dialog .dialog-actions { flex-wrap: wrap; }
+#update-dialog [data-update-dismiss], #update-dialog [data-update-back] { margin-right: auto; }
+@media (max-width: 480px) { .schedule-fields { grid-template-columns: 1fr; } }
+@media (prefers-color-scheme: dark) {
+  .schedule-label, .schedule-banner { color: #ffc686; }
+  .schedule-banner { background: #402815; border-color: #aa602a; }
+}

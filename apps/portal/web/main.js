@@ -1,4 +1,4 @@
-import { reviewUpdate } from "./sandbox-update.js";
+import { reviewUpdate, scheduleLabel, restartReminder } from "./sandbox-update.js";
 import { terminalCount, terminalSummary } from "./terminal-activity.js";
 import { recipientDirectory } from "./integrations/recipient-directories.js";
 import { namespaceSharingBadge, namespaceSharingLabel, openNamespaceSharing } from "./sharing-dialog.js";
@@ -232,8 +232,9 @@ function updateTerminal(session) {
   renderRestartWarnings();
   if (activeSession !== session.key) return;
   byId("terminal-status").textContent = session.status + (session.retry && session.pendingCommand ? " Action command was not sent." : "");
-  byId("terminal-restart").hidden = !session.restartNotice;
-  byId("terminal-restart").textContent = session.restartNotice || "";
+  const reminder = session.restartNotice || restartReminder(sandboxRows.get(session.sandboxKey)?.scheduled_update);
+  byId("terminal-restart").hidden = !reminder;
+  byId("terminal-restart").textContent = reminder;
   byId("terminal-tool-status").textContent = session.helperResult?.text || "";
   byId("terminal-tool-status").dataset.tone = session.helperResult?.tone || "";
   byId("retry-terminal").hidden = !session.retry || !!session.helper;
@@ -483,9 +484,11 @@ function sandboxCard(s) {
 
   const cpuUnit = millicores => millicores === 1000 ? "core" : "cores";
   const note = s.admin_control?.notice;
+  const reminder = restartReminder(s.scheduled_update);
   const helpers = cardHelpers(s);
   return `<article class="sandbox-card ${stateClass}${updating ? retry ? " update-retry" : paused ? " update-blocked" : " updating" : ""}${s.disabled ? " access-disabled" : ""}" data-sandbox="${esc(s.id)}">
     ${note ? `<button class="sandbox-notice" type="button" data-action="notice" data-id="${esc(s.id)}" aria-label="Message from admin: ${esc(note.title)}. Read message"><span class="sandbox-notice-icon">${icon("message")}</span><span class="sandbox-notice-copy"><span class="sandbox-notice-heading">Message from admin<span class="sandbox-notice-link">Read message ${icon("chevron")}</span></span><strong>${esc(note.title)}</strong><span class="sandbox-notice-preview">${esc(note.body.replace(/\s+/g, " ").slice(0,180))}</span></span></button>` : ""}
+    ${reminder ? `<button class="schedule-banner" data-action="profile-update" data-id="${esc(s.id)}">${icon("refresh")}${esc(reminder)}</button>` : ""}
     ${s.disabled ? `<div class="sandbox-disabled-note">${icon("shield")}<span><strong>Access disabled</strong> · ${esc(s.disabled_reason)}</span></div>` : ""}
     <div class="machine-top"><div class="machine-symbol"><svg viewBox="0 0 64 64" aria-hidden="true">
       <use class="cube-core" href="#sandbox-cube-core"></use>
@@ -497,7 +500,7 @@ function sandboxCard(s) {
       <div class="capacity" title="${esc(a.memory_request_mib/1024)} GiB reserved; ${esc(a.memory_limit_mib/1024)} GiB limit"><span>${icon("memory")}Memory</span><strong>${esc(a.memory_limit_mib/1024)}<small>GiB</small></strong></div>
       <div class="capacity" title="Persistent disk"><span>${icon("disk")}Disk</span><strong>${esc(a.workspace_gib)}<small>GiB</small></strong></div>
     </div>` : ""}
-    <div class="machine-feature-row">${mcpEnabledBadge(s,mcpConfiguration)}${namespaceSharingBadge(s,`data-id="${esc(s.id)}"`)}${sandboxPortBadges(s,`data-id="${esc(s.id)}"`)}${s.profile_update ? button("profile-update","Sandbox Update","refresh",false,"machine-feature-badge profile-update-badge") : ""}</div>
+    <div class="machine-feature-row">${mcpEnabledBadge(s,mcpConfiguration)}${namespaceSharingBadge(s,`data-id="${esc(s.id)}"`)}${sandboxPortBadges(s,`data-id="${esc(s.id)}"`)}${s.profile_update || s.scheduled_update ? button("profile-update",scheduleLabel(s.scheduled_update) || "Sandbox Update","refresh",false,"machine-feature-badge profile-update-badge") : ""}</div>
     <section class="helper-section" aria-label="Profile helpers" ${helpers ? "" : "hidden"}>${helpers}</section>
     <div class="machine-actions">${button("terminal","Open terminal","terminal",!running,"terminal-button")}</div>
     <footer class="machine-footer">${sandboxMetadata(s)}</footer>
@@ -714,7 +717,10 @@ async function refresh() {
     for (const [key, session] of terminalSessions) {
       const row = sandboxRows.get(session.sandboxKey);
       if (!row || row.uid !== session.uid || row.state !== "Running" || (!adminView && !row.can_shell)) closeTerminal(key);
-      else session.title = row.title;
+      else {
+        session.title = row.title;
+        if (session.key === activeSession) updateTerminal(session);
+      }
     }
     for (const key of selectedSandboxes) if (!sandboxRows.has(key)) selectedSandboxes.delete(key);
     updateSelection();
@@ -791,10 +797,16 @@ function showConfiguration(title, markup, target = null) {
 }
 function openUpdateReview(data, row, fromConfig = false) {
   const {uid, revision, profile_changes: changes} = data;
-  reviewUpdate(byId("update-dialog"), data, row, async () => {
+  reviewUpdate(byId("update-dialog"), data, row, async (action, scheduledFor) => {
     const body = {uid, revision, profile_revision: changes.latest_revision};
     const path = "/sandboxes/" + encodeURIComponent(row.portal_id || row.id);
-    if (changes.image_update) {
+    const schedule_version = data.scheduled_update?.schedule_version;
+    if (action === "cancel") {
+      await api(path + "/scheduled-update", "DELETE", {schedule_version});
+    } else if (action === "schedule") {
+      await api(path + "/scheduled-update", "PUT", {...body, target_image:changes.image_update?.target,
+        max_delay_hours:data.schedule_limits.max_delay_hours, schedule_version, scheduled_for:scheduledFor});
+    } else if (changes.image_update) {
       await api(path + "/update", "POST", {...body, target_image:changes.image_update.target, confirm:true});
     } else {
       await api(path + "/profile-sync", "POST", body);
@@ -810,7 +822,7 @@ async function loadSandboxConfiguration(id, namespace, expectedTarget = null, re
   const data = await api(path + "/configuration" + query);
   if (expectedTarget && (configurationTarget !== expectedTarget || !byId("configuration-dialog").open)) return null;
   const row = sandboxRows.get(namespace ? `${namespace}/${id}` : id);
-  if (review && row && data.profile_changes?.updated) {
+  if (review && row && (data.profile_changes?.updated || data.scheduled_update)) {
     openUpdateReview(data, row);
     return data;
   }

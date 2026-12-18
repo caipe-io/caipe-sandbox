@@ -35,3 +35,17 @@ test("inserting an item does not count every subsequent list item as edited", ()
   const latest = {helpers: [{title: "New"}, ...current.helpers]};
   assert.deepEqual(updateSummary({current, latest}), ["1 field changed"]);
 });
+
+test("local scheduling preserves both instants in a repeated hour and skips the spring gap", async () => {
+  const {timeSlots, restartReminder} = await import("../sandbox-update.js");
+  for (const date of ["2026-03-08T06:00:00Z","2026-11-01T04:00:00Z"]) {
+    const start = Date.parse(date);
+    const slots = [...timeSlots(start, 4).values()].flat();
+    assert.equal(new Set(slots).size,16);
+    assert.equal(slots.at(-1),start + 4*3600000);
+    const current = {scheduled_for:new Date(slots[3]).toISOString(),restart:true,status:"scheduled"};
+    assert.match(restartReminder(current,start), /60 minutes/);
+    assert.equal(restartReminder({...current,restart:false},start),"");
+    assert.equal(restartReminder({...current,status:"review_required"},start),"");
+  }
+});

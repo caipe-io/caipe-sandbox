@@ -1,4 +1,5 @@
 import { jsonBlock, jsonDiffBlock, jsonTree } from "./json-view.js";
+import { scheduleLabel } from "./sandbox-update.js";
 import { dateTime } from "./timestamps.js";
 
 const esc = (value) =>
@@ -15,7 +16,7 @@ export function sandboxConfiguration(data, sandbox) {
   const detail = (label, value, abbreviated = false) =>
     `<div><dt>${label}</dt><dd${abbreviated ? ` title="${esc(value ?? "—")}"` : ""}>${esc(value ?? "—")}</dd></div>`;
   const count = Object.keys(changes.overrides || {}).length + (changes.resource_override_count || 0);
-  const status = changes.updated ? "Sandbox update available" : changes.latest_revision ? "Profile up to date" : "Latest profile unavailable";
+  const status = scheduleLabel(data.scheduled_update) || (changes.updated ? "Sandbox update available" : changes.latest_revision ? "Profile up to date" : "Latest profile unavailable");
   const syncReason = changes.image_update ? changes.update_blocked : changes.blocked;
   const identifiers = sandbox ? Object.entries({
     Name: sandbox.title, ID: sandbox.id, Owner: sandbox.owner, Namespace: sandbox.namespace,
@@ -32,7 +33,7 @@ export function sandboxConfiguration(data, sandbox) {
     <section class="config-profile-summary" aria-label="Profile">
       <div class="config-profile-row"><div class="config-profile-name"><span>Profile</span><strong>${esc(data.profile?.title || "Unavailable")}</strong></div>
         <div class="config-profile-state">
-        ${changes.updated ? `<button class="secondary button-compact config-status" data-review-update data-updated="true">${status}</button>` : `<span class="config-status">${status}</span>`}
+        ${changes.updated || data.scheduled_update ? `<button class="secondary button-compact config-status" data-review-update data-updated="true">${status}</button>` : `<span class="config-status">${status}</span>`}
         ${count ? `<span>${count} override${count === 1 ? "" : "s"}</span>` : ""}
         </div></div>
       <p class="hint">Profiles are recommended and enforced configuration set by your admin.</p>

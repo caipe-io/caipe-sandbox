@@ -167,3 +167,75 @@ test("cube layers are visible immediately after an inventory refresh without an 
   await page.getByRole("button",{name:"Suspend — Running"}).waitFor();
   await checkCube();
 });
+
+test("schedule, reschedule and cancel use the same review and the latest version", async t => {
+  const sandbox = {id:"native",portal_id:"canary",uid:"vm-uid",title:"Research workspace",owner:"alice",
+    admin_control:{notice:{title:"Maintenance",body:"Plan ahead."}},namespace:"demo",state:"Running",
+    allocation,can_manage:true,profile_update:true,helpers:[],integrations:[]};
+  const data = {desired:{},revision:7,uid:"vm-uid",requested_mode:"running",profile:{title:"Research"},
+    schedule_limits:{max_hours_in_advance:48,max_delay_hours:48},can_edit_profile:true,
+    profile_changes:{updated:true,latest_revision:"target",current:{},latest:{},
+      image_update:{target:"reviewed-image"},workspace_home:"/sandbox/home"}};
+  const requests = [];
+  const page = await portalPage(t,[sandbox],(route, path) => {
+    if (path.endsWith("/configuration")) return route.fulfill({json:data});
+    if (path === "/api/sandboxes/canary/scheduled-update") {
+      const body = route.request().postDataJSON();
+      requests.push(body);
+      const schedule = route.request().method() === "DELETE" ? null : {
+        status:"scheduled", restart:true, schedule_version:"v"+requests.length, scheduled_for:body.scheduled_for,
+        latest_start:new Date(Date.parse(body.scheduled_for)+48*3600000).toISOString(),
+      };
+      data.revision++;
+      data.scheduled_update = sandbox.scheduled_update = schedule;
+      return route.fulfill({json:schedule || {status:"cancelled"}});
+    }
+    return route.fulfill({status:204});
+  });
+  const dialog = page.locator("#update-dialog");
+  const button = name => dialog.getByRole("button",{name,exact:true});
+  async function checkConsentLayout() {
+    const checkbox = await dialog.getByRole("checkbox").boundingBox();
+    const text = await dialog.locator("[data-update-confirmation]").boundingBox();
+    assert.ok(checkbox.x + checkbox.width < text.x && Math.abs(checkbox.y - text.y) < 5);
+  }
+  await page.clock.setFixedTime(new Date("2026-12-18T16:00:00Z"));
+  await page.goto("https://portal.test/");
+  await page.getByRole("button",{name:"Sandbox Update",exact:true}).click();
+  await button("Schedule").click();
+  await button("Back").click();
+  assert.equal(requests.length,0);
+  await button("Schedule").click();
+  assert.ok(await button("Confirm schedule").isDisabled());
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByLabel("Local time").selectOption({index:1});
+  assert.ok(await button("Confirm schedule").isDisabled());
+  await checkConsentLayout();
+  if (process.env.UPDATE_SCREENSHOTS) await dialog.screenshot({path:process.env.UPDATE_SCREENSHOTS + "/schedule.png"});
+  await dialog.getByRole("checkbox").check();
+  await button("Confirm schedule").click();
+  const badge = page.getByRole("button",{name:/^Scheduled restart for/});
+  await badge.waitFor();
+  assert.equal(requests[0].target_image,"reviewed-image");
+  assert.equal(requests[0].revision,7);
+  assert.match(requests[0].scheduled_for,/Z$/);
+  await page.getByText(/Sandbox restarts in/).waitFor();
+  await page.getByText("Maintenance",{exact:true}).waitFor();
+  await badge.click();
+  await button("Reschedule").click();
+  await page.setViewportSize({width:375,height:720});
+  await page.emulateMedia({colorScheme:"dark"});
+  assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await dialog.getByRole("checkbox").scrollIntoViewIfNeeded();
+  await checkConsentLayout();
+  if (process.env.UPDATE_SCREENSHOTS) await dialog.screenshot({path:process.env.UPDATE_SCREENSHOTS + "/schedule-mobile.png"});
+  await dialog.getByRole("checkbox").check();
+  await button("Confirm schedule").click();
+  await dialog.waitFor({state:"hidden"});
+  await badge.click();
+  assert.equal(requests[1].schedule_version,"v1");
+  await button("Cancel schedule").click();
+  await page.getByRole("button",{name:"Sandbox Update",exact:true}).waitFor();
+  assert.deepEqual(requests[2],{schedule_version:"v2"});
+  assert.equal(await page.getByText(/Sandbox restarts in/).count(),0);
+});

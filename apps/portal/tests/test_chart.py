@@ -1246,3 +1246,18 @@ def test_shared_routing_helm_and_runtime_agree_on_ingress_settings(tmp_path, ing
         with pytest.raises(ValidationError):
             Platform.model_validate(ports)
         assert result.returncode != 0 and "exposedPorts" in result.stderr
+
+
+def test_scheduled_update_windows_are_independent(tmp_path):
+    for settings, hours in [({}, ("48", "48")), ({"maxHoursInAdvance": 24, "maxDelayHours": 6}, ("24", "6"))]:
+        result = render(tmp_path, {"scheduledUpdates": settings})
+        assert result.returncode == 0, result.stderr
+        env = next(
+            obj["spec"]["template"]["spec"]["containers"][0]["env"]
+            for obj in yaml.safe_load_all(result.stdout)
+            if obj and obj["kind"] == "Deployment" and obj["metadata"]["name"].endswith("portal")
+        )
+        values = {item["name"]: item.get("value") for item in env}
+        assert values["PORTAL_SCHEDULED_UPDATES_MAX_HOURS_IN_ADVANCE"] == hours[0]
+        assert values["PORTAL_SCHEDULED_UPDATES_MAX_DELAY_HOURS"] == hours[1]
+    assert render(tmp_path, {"scheduledUpdates": {"maxDelayHours": 0}}).returncode

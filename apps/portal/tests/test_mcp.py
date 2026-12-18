@@ -192,6 +192,7 @@ def test_standard_client_foreground_background_output_and_cancel(caplog):
                 assert {t.name for t in tools.tools} == {
                     "list_sandboxes",
                     "get_sandbox",
+                    "get_sandbox_update",
                     "check_app_health",
                     "run_command",
                     "read_execution",
@@ -764,5 +765,38 @@ def test_app_health_probes_in_guest_before_exposure():
                 assert json.loads(refused["stdout"]) == {"error": "ConnectionRefusedError"}
 
             await call_client(app, access(), check)
+
+    asyncio.run(scenario())
+
+
+def test_notices_appear_on_commands_in_an_existing_session_without_relisting():
+    from portal.profiles import Profiles
+
+    app, store, _, identity, _ = fixture_app()
+    target = {"sandbox_id": identity}
+
+    async def workflow(client):
+        await client.initialize()
+        result = await client.call_tool("get_sandbox", target)
+        assert result.structured_content["metadata"] == {"notices": []}
+        profiles = json.loads(store.settings.profiles)
+        for profile in profiles:
+            profile["title"] = "Updated " + profile["title"]
+        store.profiles = Profiles(replace(store.settings, profiles=json.dumps(profiles)))
+        result = await client.call_tool("run_command", {**target, "command":"printf test"})
+        assert result.structured_content["stdout"] == "test"
+        metadata = result.structured_content["metadata"]
+        assert metadata["notices"][0]["tool"] == "get_sandbox_update"
+        assert json.loads(result.content[0].text)["metadata"] == metadata
+        listing = await client.call_tool("list_sandboxes", {})
+        assert listing.structured_content["metadata"] == {"notices": []}
+        assert listing.structured_content["sandboxes"][0]["metadata"] == metadata
+        for args in [target, {}]:
+            invalid = await client.call_tool("run_command", args)
+            assert invalid.is_error and invalid.structured_content["metadata"] == {"notices": []}
+
+    async def scenario():
+        async with app.router.lifespan_context(app):
+            await call_client(app, access(), workflow)
 
     asyncio.run(scenario())

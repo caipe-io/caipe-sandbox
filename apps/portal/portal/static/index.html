@@ -98,14 +98,35 @@
 <dialog id="update-dialog" aria-labelledby="update-heading">
   <div class="dialog-top"><h2 id="update-heading">Sandbox update</h2><button type="button" class="icon-button close-button" data-close-dialog="update-dialog" aria-label="Close update"><span data-icon="close"></span></button></div>
   <p class="hint" data-update-name></p>
-  <section class="update-summary"><h3>Update contains</h3><ul data-update-summary></ul></section>
+  <p class="schedule-label" data-update-current hidden></p>
+  <section class="update-summary" data-update-summary-panel><h3>Update contains</h3><ul data-update-summary></ul></section>
   <div class="update-impact" data-update-impact>
     <strong data-update-power></strong>
     <p>Save your work in <code data-update-home></code>. Files outside this workspace may be lost.</p>
   </div>
   <details data-update-details><summary>View compact diff</summary><div data-update-diff></div></details>
+  <section data-update-picker hidden>
+    <p class="hint" data-update-window></p>
+    <div class="schedule-fields">
+      <label>Day<span class="select-field"><select data-update-day></select></span></label>
+      <label>Local time<span class="select-field"><select data-update-time></select></span></label>
+    </div>
+    <div class="update-summary">
+      <h3>Scheduled start</h3><strong data-update-start></strong>
+      <p class="hint" data-update-zone></p>
+      <strong>Latest start</strong><div data-update-end></div>
+      <p class="hint">If the update cannot start by then, you’ll need to approve it again.</p>
+    </div>
+    <label class="schedule-consent"><input type="checkbox" data-update-consent><span data-update-confirmation></span></label>
+  </section>
   <p role="alert" data-update-message hidden></p>
-  <div class="dialog-actions"><button type="button" class="secondary" data-close-dialog="update-dialog">Cancel</button><button type="button" data-update-submit>Update now</button></div>
+  <div class="dialog-actions">
+    <button type="button" class="secondary" data-update-dismiss data-close-dialog="update-dialog">Cancel</button>
+    <button type="button" class="secondary" data-update-back hidden>Back</button>
+    <button type="button" class="secondary" data-update-remove hidden>Cancel schedule</button>
+    <button type="button" class="secondary" data-update-schedule hidden>Schedule</button>
+    <button type="button" data-update-submit>Update now</button>
+  </div>
 </dialog>
 <dialog id="configuration-dialog" aria-labelledby="configuration-title"><div class="dialog-top"><h2 id="configuration-title"></h2><div class="config-toolbar"><span class="select-field" id="configuration-picker" hidden><select aria-label="Edit configuration" id="configuration-section"></select></span><button id="refresh-configuration" type="button" class="secondary" hidden>Refresh status</button><button id="close-configuration" type="button" class="icon-button close-button" aria-label="Close configuration"><span data-icon="close"></span></button></div></div><div id="configuration-content"></div></dialog>
 <dialog id="workspace-dialog" class="workspace-dialog" aria-labelledby="workspace-title"><div class="dialog-top"><span class="ws-header-icon" data-icon="terminal"></span><div class="ws-title-copy"><h2 id="workspace-title" data-workspace-title>Startup &amp; services</h2><p><span data-workspace-sandbox></span><span class="ws-header-separator">·</span>micro VM configuration</p></div><button type="button" class="icon-button close-button" data-workspace-close aria-label="Close startup and services" title="Close startup and services"><span data-icon="close"></span></button></div><div data-workspace-content-panel></div></dialog>

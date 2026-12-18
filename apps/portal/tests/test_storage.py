@@ -1320,7 +1320,15 @@ def test_terminal_activity_upgrade_preserves_existing_sandbox(database):
     try:
         with store.engine.begin() as connection:
             command.upgrade(store._migration_config(connection), "0012_mcp_executions")
-        before = create(store)
+            # Seed the actual historical schema without selecting newer columns.
+            table = sa.Table("sandboxes", sa.MetaData(), autoload_with=connection)
+            now = datetime.now(UTC)
+            before = SandboxRecord(**intent().model_dump(), revision=1, created_at=now, updated_at=now)
+            values = before.model_dump(mode="json")
+            connection.execute(table.insert().values(
+                **{k: values[k] for k in SandboxIntent.model_fields},
+                revision=1, created_at=now, updated_at=now,
+            ))
         store.migrate()
         store.check_schema()
         assert store.get_sandbox(before.id) == before
@@ -1396,5 +1404,48 @@ def test_ingress_hostname_reservation_survives_conflict_and_stale_reconciliation
         assert peer.lookup_app_route(second) is None
         with pytest.raises(Conflict):
             save("unpublished.apps.example.test")
+    finally:
+        peer.close()
+
+
+def test_schedule_cancel_races_atomic_claim(store, database):
+    from portal.storage import OPENSHELL_UPDATE, ScheduledUpdate
+
+    peer = SQLMetadataStore(database)
+    try:
+        record = create(store)
+        record = store.finish_operation(
+            record.id, expected_revision=record.revision, resource_usage={}
+        )
+        schedule = ScheduledUpdate(
+            version=uuid4(), owner=record.owner, scheduled_for=100, latest_start=200,
+            profile_revision="target", target_image="image", source="disk", running=True,
+        )
+        saved = store.save_schedule(record.id, schedule, expected_revision=record.revision)
+        assert peer.get_sandbox(record.id).scheduled_update == schedule
+        operation = PendingOperation(
+            kind="configure", actor=record.owner, request_id=uuid4(),
+            parameters={"method": OPENSHELL_UPDATE},
+        )
+
+        def race(cancel):
+            try:
+                if cancel:
+                    peer.save_schedule(record.id, None, expected_revision=saved.revision)
+                else:
+                    store.begin_operation(
+                        record.id, operation, expected_revision=saved.revision,
+                        manifest=record.manifest, requested_mode="running", resource_usage={},
+                    )
+                return True
+            except Conflict:
+                return False
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            cancelled, started = pool.map(race, (True, False))
+        assert cancelled != started
+        current = peer.get_sandbox(record.id)
+        assert current.scheduled_update is None
+        assert current.operation == (operation if started else None)
     finally:
         peer.close()

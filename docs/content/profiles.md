@@ -227,6 +227,36 @@ existing profile sync and require a suspended sandbox. Image updates follow the
 supported provider drift using the already-saved intent. For field-specific
 behavior, select a field in the [profile explorer](profile-fields.mdx).
 
+### Schedule an update
+
+Choose **Schedule** in the update review, select a day and local time, and
+check the UTC offset, impact and latest start. Approve the update and choose
+**Confirm schedule**. Closing the dialog leaves the existing schedule unchanged.
+Use the orange schedule on the card or in configuration to reschedule or cancel
+before work starts. A running sandbox shows a reminder during the last hour
+on the card and in open portal terminals. Save work before the chosen time.
+
+![Choose a day and local time and review the latest start](../../.github/screenshots/scheduled-update-light.png)
+
+The controller checks for due work on its reconciliation interval. A missed
+window, changed target or changed workspace requires another review. The
+deadline limits when work may start. An active update can finish afterward.
+The owner can also [schedule through MCP](mcp.md#sandbox-updates).
+
+Operators configure two independent limits in Helm. Both default to 48 hours.
+
+```yaml
+settings:
+  scheduledUpdates:
+    maxHoursInAdvance: 48  # From submission to the chosen start
+    maxDelayHours: 48      # From the chosen start to the latest permitted start
+```
+
+With those defaults, a request on Monday at noon can select Wednesday at
+noon. The controller must start before Friday at noon. Increasing the delay
+never extends an existing approval. Setting `settings.reconcileIntervalSeconds`
+to zero disables scheduling and processing of due work.
+
 ## Images, helpers and credentials
 
 Put reusable tools and the normal startup process in the workload image. A helper
