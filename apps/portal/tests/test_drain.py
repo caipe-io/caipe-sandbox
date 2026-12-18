@@ -97,6 +97,7 @@ def test_draining_rejects_new_work_but_preserves_authorized_active_shell(
     with browser.websocket_connect(path, headers=HEADERS) as ws:
         assert ws.receive_json(mode="binary") == {"type": "ready"}
         browser.app.state.drain.begin(1)
+        assert not browser.app.state.drain.confirm_idle()
         notice = ws.receive_json(mode="binary")
         assert notice["type"] == "draining" and 0 <= notice["seconds_remaining"] <= 1
         assert browser.get("/readyz").status_code == 503
@@ -155,6 +156,7 @@ def test_attaching_connection_is_cancelled_and_late_native_exec_is_closed(
         BASE + f"/sandboxes/{sandbox.name}/terminal", headers=HEADERS
     ) as ws:
         assert entered.wait(3)
+        assert browser.app.state.drain.active == 1
         browser.app.state.drain.begin(3)
         try:
             assert ws.receive_json(mode="binary")["type"] == "draining"
@@ -224,10 +226,14 @@ def test_portal_logs_the_configured_drain_window_once_even_without_terminals(
     caplog.set_level("INFO", logger="uvicorn.error")
     browser.app.state.drain.begin(180)
     deadline = time.monotonic() + 2
-    message = "Waiting 3 minutes for user terminal sessions to drain"
+    message = "Allowing up to 3 minutes for active portal sessions to drain"
     while message not in caplog.text and time.monotonic() < deadline:
         time.sleep(0.02)
     assert caplog.text.count(message) == 1
+    drain = browser.app.state.drain
+    while not drain.idle.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert drain.idle.samefile(drain.path)
     for _ in range(3):
         assert browser.get("/readyz").status_code == 503
     assert caplog.text.count(message) == 1
@@ -368,7 +374,7 @@ def test_real_prestop_process_and_sigterm_close_without_restarting_micro_vm(tmp_
                 assert "Application shutdown complete" in log.read()
                 log.seek(0)
                 assert (
-                    "Waiting 3 seconds for user terminal sessions to drain"
+                    "Allowing up to 3 seconds for active portal sessions to drain"
                     in log.read()
                 )
                 assert Path(
@@ -381,3 +387,61 @@ def test_real_prestop_process_and_sigterm_close_without_restarting_micro_vm(tmp_
                 if child and child.poll() is None:
                     child.kill()
                     child.wait(timeout=5)
+
+
+@pytest.mark.parametrize("release,expected", [(0, 10), (45, 45), (220, 190), (None, 190)])
+def test_hook_waits_only_for_local_activity(tmp_path, monkeypatch, release, expected):
+    hook = Drain(tmp_path / "drain")
+    portal = Drain(hook.path)
+    other = Drain(tmp_path / "other")
+    now = 0
+    portal.active = 1
+
+    def tick(seconds):
+        nonlocal now
+        now += seconds
+        if release is not None and now >= release:
+            portal.active = 0
+        portal.confirm_idle()
+
+    monkeypatch.setattr("portal.drain.time", Mock(monotonic=lambda: now, sleep=tick))
+    with other.track():
+        hook.wait(10, 180)
+    assert now == expected
+
+
+def test_stale_idle_marker_cannot_release_another_shutdown(tmp_path, monkeypatch):
+    drain = Drain(tmp_path / "drain")
+    drain.begin(30)
+    assert drain.confirm_idle()
+    drain.path.unlink()
+    clock = Mock(monotonic=Mock(side_effect=[0, 0, 0, 1, 2]))
+    monkeypatch.setattr("portal.drain.time", clock)
+    drain.wait(0, 2)
+    assert clock.sleep.call_count == 2
+    drain.reset()
+    assert not drain.idle.exists()
+
+
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_mcp_drain(tmp_path, method):
+    import asyncio
+    asyncio.run(mcp_drain_case(tmp_path, method))
+
+
+async def mcp_drain_case(tmp_path, method):
+    from portal.drain import TrackRequests
+
+    drain = Drain(tmp_path / "drain")
+    async def handler(scope, receive, send):
+        drain.begin(5)
+        assert not drain.confirm_idle()
+    app = TrackRequests(handler, drain=drain, prefix="/base")
+    scope = {"type": "http", "method": method, "path": "/base/api/mcp"}
+    messages = []
+    async def send(message):
+        messages.append(message)
+    await app(scope, None, send)
+    assert drain.confirm_idle()
+    await app(scope, None, send)
+    assert messages[0]["status"] == 503

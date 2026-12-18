@@ -51,9 +51,16 @@ permission. The chart defaults are:
 | Value                           | Default | Purpose                                         |
 | ------------------------------- | ------- | ----------------------------------------------- |
 | `shutdown.propagationSeconds`   | 10      | Allow routing/readiness changes to propagate.   |
-| `shutdown.drainSeconds`         | 180     | Time for users to finish terminal work.         |
+| `shutdown.drainSeconds`         | 180     | Maximum extra time for active sessions.         |
 | `shutdown.serverGraceSeconds`   | 30      | Application shutdown allowance.                 |
 | `terminationGracePeriodSeconds` | 240     | Must exceed the sum of the three budgets above. |
+
+After the routing delay, the shutdown hook exits as soon as the terminating
+replica confirms it is idle. It counts connecting and active terminals, MCP
+requests, management writes and proxied HTTP and WebSocket traffic. Probes,
+other replicas and detached sandbox jobs do not extend the wait. If the
+portal cannot confirm idle, the hook waits the full budget. The outgoing
+image determines shutdown behavior, so measure this on the following rollout.
 
 The browser retries ordinary shell connections with bounded backoff. Reconnection
 opens a **new shell**, without replaying commands or restoring process memory;

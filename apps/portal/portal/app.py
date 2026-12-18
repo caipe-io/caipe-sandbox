@@ -39,7 +39,7 @@ from .controls import (
     creation_blocked,
     disabled,
 )
-from .drain import Drain, duration_label
+from .drain import Drain, TrackRequests, duration_label
 from .execution import connect as connect_execution
 from .integrations import creation_ui, profile_backend, registered
 from .integrations.panels import IntegrationUpdate, SyncConfiguration
@@ -191,9 +191,12 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
                 while drain.remaining() is None:
                     await asyncio.sleep(0.25)
                 logging.getLogger("uvicorn.error").info(
-                    "Waiting %s for user terminal sessions to drain",
+                    "Allowing up to %s for active portal sessions to drain",
                     duration_label(settings.drain_seconds),
                 )
+
+                while drain.remaining() and not drain.confirm_idle():
+                    await asyncio.sleep(0.25)
 
             activity = TerminalActivity(app.state.store, settings)
             app.state.terminal_activity = activity
@@ -306,6 +309,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
     )
     prefix = settings.base_path
     app.add_middleware(RequestTelemetry, telemetry=telemetry)
+    app.add_middleware(TrackRequests, drain=drain, prefix=prefix)
 
     app.state.auth = auth
     app.state.drain = drain

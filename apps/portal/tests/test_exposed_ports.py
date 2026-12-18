@@ -1117,6 +1117,7 @@ def test_proxy_bounds_concurrent_hostname_lookups(setup, monkeypatch):
             first = asyncio.create_task(client.get("/"))
             try:
                 assert await asyncio.to_thread(entered.wait, 5)
+                assert browser.app.state.drain.active == 1
                 second = await asyncio.wait_for(client.get("/"), 2)
                 assert second.status_code == 503
                 lookup.assert_called_once_with(host)
@@ -1126,6 +1127,13 @@ def test_proxy_bounds_concurrent_hostname_lookups(setup, monkeypatch):
             assert response.status_code == 404
             assert (await client.get("/")).status_code == 404
             assert lookup.call_count == 2
+            assert browser.app.state.drain.active == 0
+            browser.app.state.drain.begin(3)
+            try:
+                assert (await client.get("/")).status_code == 503
+                assert lookup.call_count == 2
+            finally:
+                browser.app.state.drain.reset()
 
     asyncio.run(exercise())
 
