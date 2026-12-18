@@ -107,7 +107,7 @@ sandboxes.
 | Periodic configuration sync | Default interval is 30 seconds; `settings.reconcileIntervalSeconds: 0` disables it. Replicas coordinate through shared leases.                                                   |
 | Direct Agent Sandbox        | Checks the bound, existing Sandbox CR and conditionally patches supported saved spec/metadata. Its controller manages the underlying Pods/claims.                                |
 | OpenShell                   | Exposes native drift, identity checks and policy operations. It currently has no general `reconcile` method, so periodic/manual configuration sync is not universally available. |
-| Profile revision update | **View/Edit configuration → Sync → Confirm Sync** adopts a compatible catalog revision on a stopped VM, retaining its allocation and editable settings. |
+| Profile revision update | **Sandbox Update → Update now** adopts compatible settings on a stopped VM. A [reviewed OpenShell image update](./profiles.md#update-an-openshell-image) records the remaining boot check alongside the new binding when the sandbox was running. |
 | Manual drift repair | **Reapply saved configuration** restores the saved native intent where the provider supports reconciliation. Native UID, saved revision and pending-operation checks protect the write. |
 | Administrative maintenance  | A separate loop retries supported access enforcement and eligible namespace cleanup, with a ten-second delay, when configured.                                                   |
 
@@ -140,8 +140,8 @@ are refused; Recreate is not an automatic downgrade. A Helm rollback does not
 reverse database migrations.
 
 Take a backup and allow a maintenance window for schema changes. Portal shutdown
-drains terminals for three minutes by default; workload Pods and volumes are
-separate. A new terminal connection does not restore an old shell's process
+allows up to three minutes after the routing delay for active sessions to finish.
+Idle replicas exit early. Workload Pods and volumes are separate. A new terminal connection does not restore an old shell's process
 memory. See [Scaling](scaling.md) for replica and connection behavior.
 
 ## Backup, restore and moving deployments

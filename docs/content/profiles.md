@@ -207,19 +207,21 @@ Existing sandboxes retain their profile snapshot and saved effective configurati
 Editing or removing a catalog entry does not silently change their image,
 startup commands or permissions. New allocations use the current catalog.
 
-Open **Actions → View/Edit configuration → Compare with profile** to review
-the latest revision. Suspend the microVM, choose **Sync**, review the compact
-diff, then choose **Confirm Sync**. The revision is adopted only if the
-sandbox’s current allocation and editable values satisfy the new rules.
+Choose **Sandbox Update** on the card or **Actions → View/Edit configuration →
+Sandbox update available**. Both open the same review. Read the summary, expand
+**View compact diff** for the profile-managed changes and choose **Update now**.
+Cancel or close to leave the sandbox unchanged. Compatible settings use the
+existing profile sync and require a suspended sandbox. Image updates follow the
+[OpenShell procedure below](#update-an-openshell-image).
 
 | If the latest profile changes… | What the owner sees and keeps |
 | --- | --- |
-| A helper title | Both comparison modes show the text change. Confirming sync updates the helper. |
+| A helper title | Both comparison modes show the text change. Update now adopts the new helper title. |
 | The default CPU limit from 2 cores to 1 | A sandbox using 2 cores keeps 2. CPU, memory and disk allocations are omitted from both comparison modes. |
 | A terminal command declared editable under `admin.custom_editable_fields` | The current command is omitted from the diff and retained, even if the owner originally accepted the default. If it differs from the new default, **Edit other options** shows it as overridden. |
 | A new maximum of 1 core for a sandbox using 2 | Sync is blocked. The applied revision and the 2-core allocation stay in place. |
 
-![Confirm Sync comparing a changed helper title on a suspended sandbox](../../.github/screenshots/profile-admin-compare.png)
+![Reviewing a sandbox update with the compact diff open](../../.github/screenshots/update-review-light.png)
 
 **Refresh status** reads current state. **Reapply saved configuration** repairs
 supported provider drift using the already-saved intent. For field-specific
@@ -264,30 +266,40 @@ override. Changing a terminal command takes effect on the next terminal session.
 OpenShell workload environment entries and supported Agent Sandbox application
 container fields are creation-only.
 
-When a newer revision is available, the **Sandbox Update** badge on the sandbox card opens its configuration.
 **View/Edit configuration** shows the applied profile and the latest revision.
 The **Edit configuration** dropdown includes **Edit Resources**, **Edit Network & Security**, and available integration panels. When the applied profile declares custom fields, the creation form groups them under **Other options** at the bottom. Expand that section to override a default, or select **Edit other options** on an existing sandbox.
-Suspend the VM to adopt compatible profile changes. Review the compact diff
-before selecting **Confirm Sync**. It shows changes to profile-managed settings.
 CPU, memory, disk, and editable options retain their current values, including options
 that inherited an earlier default. If a retained option differs from its new default,
 it appears as an override in the editor. Incompatible bounds, a newly locked field
 with a conflicting value, or a change requiring a different workload blocks adoption. **Reapply saved configuration** repairs provider drift separately.
 
-Publish an image update by changing the profile's image digest. Rebuilding
-an unchanged tag leaves the profile revision unchanged. For an image-only
-workload difference on a portal-managed OpenShell workspace, the configuration
-response can include `profile_changes.image_update` with pinned `source` and
-`target` references. This comparison does not inspect the live disk or
-authorize a replacement. **Sync** remains blocked for workload changes.
+### Update an OpenShell image
 
-The controller has an internal path for replacing a stopped OpenShell runtime.
-It has no owner action or scheduled trigger yet. Both images must be pinned.
-The controller checks that the original claim is bound and unmounted, retains
-it during replacement, then verifies the stopped runtime and disk ownership
-before committing the binding, workload and applied profile together. A retry
-uses the same operation and recorded target. If the disk identity changes or
-the recorded target disappears, recovery requires operator investigation.
+Publish a new immutable digest in the profile. Rebuilding an unchanged tag leaves
+the profile revision unchanged. Both images must be pinned by SHA-256. Only an
+image-only workload change on a portal-managed OpenShell workspace is eligible.
+Keep automatic reconciliation enabled. Finish upgrading all portal replicas
+before publishing the new profile. Finish active updates before downgrading.
+
+The configuration response includes `profile_changes.image_update` with
+`source` and `target` references. Only the owner can submit
+`POST /api/sandboxes/{portal_id}/update` with the reviewed `uid`, `revision`,
+`profile_revision`, `target_image` and `confirm: true`. Acceptance queues the
+operation. The card reports progress while the controller performs these steps.
+
+1. Recheck access, the reviewed profile and workspace ownership. On a running
+   sandbox request an orderly stop of managed services. This is best effort.
+   Terminals disconnect and exposed applications may need a manual restart.
+2. Confirm suspension and unmount before retaining the original claim. Replace
+   the runtime and verify the stopped replacement and disk ownership. Commit the
+   binding, workload, applied profile and remaining power check together.
+3. Restore a previously running sandbox and check runtime admission, workspace
+   identity and the agent image digest. Leave a suspended sandbox suspended.
+
+Transient failures retry automatically on reconciliation, with minimum delays of
+10, 30 and 90 seconds. **Retry update** continues the same operation after
+exhaustion. A disk mismatch, missing target or failed startup requires operator
+investigation. Never delete the claim or force another replacement as a retry.
 
 Only files on the persistent mount (for example, `/sandbox/home`) survive
 replacement. OpenShell can run the startup command once during creation and

@@ -1,3 +1,4 @@
+import { reviewUpdate } from "./sandbox-update.js";
 import { terminalCount, terminalSummary } from "./terminal-activity.js";
 import { recipientDirectory } from "./integrations/recipient-directories.js";
 import { namespaceSharingBadge, namespaceSharingLabel, openNamespaceSharing } from "./sharing-dialog.js";
@@ -455,23 +456,25 @@ async function checkTools(s, fresh = false) {
 }
 function sandboxCard(s) {
   const running = s.state === "Running", a = s.allocation;
-  const stateClass = ({Running:"running", Suspended:"suspended", Resizing:"provisioning", Provisioning:"provisioning", Suspending:"provisioning", Deleting:"deleting", Error:"error", Unknown:"provisioning"})[s.state] || "suspended";
+  const stateClass = ({Running:"running", Suspended:"suspended", Resizing:"provisioning", Updating:"provisioning", "Update interrupted":"error", Provisioning:"provisioning", Suspending:"provisioning", Deleting:"deleting", Error:"error", Unknown:"provisioning"})[s.state] || "suspended";
   const button = (action, text, glyph, disabled = false, className = "secondary", content = "") => {
     const denied = ["configuration", "profile-update", "integration-panel"].includes(action) ? false : s.disabled || (action === "sharing" ? !s.can_share : (action === "terminal" || action === "workspace") ? !s.can_shell : action !== "chat" && !s.can_manage);
     return `<button class="${className}" data-action="${action}" data-id="${esc(s.id)}" aria-label="${esc(text)}" title="${esc(text)}" ${disabled || denied || busy.has(s.id) ? "disabled" : ""}>${icon(glyph)}${content || `<span>${esc(text)}</span>`}</button>`;
   };
-  const retry = s.operation?.state === "needs_attention";
+  const updating = !!s.operation?.update_id;
+  const paused = s.operation?.state === "needs_attention";
+  const retry = paused && (!updating || s.operation.retryable);
   const cancel = failedCreation(s) && s.operation.creation_rejected;
   const canStart = s.state === "Suspended" || s.capabilities?.start;
   const powerAction = cancel ? "delete" : retry ? "retry" : canStart ? "resume" : "suspend";
-  const powerText = s.state === "Resizing" && !retry ? "Please wait" : cancel ? "Cancel creation" : retry ? (s.operation.kind === "create" ? "Retry creation" : "Retry action") : s.capabilities?.start ? "Start" : canStart ? "Resume" : "Suspend";
-  const powerContent = `<span class="power-label"><strong>${esc(retry && !running ? "Needs attention" : s.state)}</strong><small>${s.disabled ? "Access locked" : !s.can_manage ? "Owner only" : retry || canStart || ["Running","Error"].includes(s.state) ? powerText : "Please wait"}</small></span>`;
+  const powerText = updating ? (retry ? "Retry update" : paused ? "Contact admin" : "Please wait") : s.state === "Resizing" && !retry ? "Please wait" : cancel ? "Cancel creation" : retry ? (s.operation.kind === "create" ? "Retry creation" : "Retry action") : s.capabilities?.start ? "Start" : canStart ? "Resume" : "Suspend";
+  const powerContent = `<span class="power-label"><strong>${esc(retry && !running ? "Needs attention" : s.state)}</strong><small>${s.disabled ? "Access locked" : !s.can_manage ? "Owner only" : updating || retry || canStart || ["Running","Error"].includes(s.state) ? powerText : "Please wait"}</small></span>`;
   const stateButton = button(powerAction,`${s.state} — ${powerText}`,cancel ? "trash" : retry ? "refresh" : "power",!retry && (!!s.operation || (!canStart && (!["Running","Error"].includes(s.state) || s.capabilities?.suspend === false))),"power-button " + stateClass,powerContent);
-  const overflow = `<details class="card-menu"><summary aria-label="Sandbox actions" title="Sandbox actions">Actions${icon("chevron")}</summary><div class="overflow-actions">${s.operation && s.can_manage && !cancel ? button("retry","Retry operation","refresh") : ""}${button("configuration","View/Edit configuration","file")}${s.profile_options ? button("profile-options","Edit other options","settings") : ""}${mcpAction(s,mcpConfiguration,currentRole === "admin" || (s.owner === currentUser && currentRole === "user"))}${integrationActions(s,`data-id="${esc(s.id)}"`)}${s.can_shell ? button("workspace","Startup & services","code",s.state!=="Running") : ""}${s.can_share ? button("sharing",namespaceSharingLabel,"share") : ""}${s.can_manage ? `${button("resources","Edit CPU / memory","settings",!a || s.state!=="Suspended" || !!s.operation || s.capabilities?.resize === false)}${button("delete",failedCreation(s) ? "Cancel creation" : "Delete sandbox","trash",s.state==="Deleting","secondary danger")}<small>${s.capabilities?.resize === false ? "Resources are set at creation" : "Suspend to edit resources"}</small>` : ""}</div></details>`;
+  const overflow = `<details class="card-menu"><summary aria-label="Sandbox actions" title="Sandbox actions">Actions${icon("chevron")}</summary><div class="overflow-actions">${s.operation && s.can_manage && !cancel && (!updating || retry) ? button("retry",updating ? "Retry update" : "Retry operation","refresh") : ""}${button("configuration","View/Edit configuration","file")}${s.profile_options ? button("profile-options","Edit other options","settings") : ""}${mcpAction(s,mcpConfiguration,currentRole === "admin" || (s.owner === currentUser && currentRole === "user"))}${integrationActions(s,`data-id="${esc(s.id)}"`)}${s.can_shell ? button("workspace","Startup & services","code",s.state!=="Running") : ""}${s.can_share ? button("sharing",namespaceSharingLabel,"share") : ""}${s.can_manage ? `${button("resources","Edit CPU / memory","settings",!a || s.state!=="Suspended" || !!s.operation || s.capabilities?.resize === false)}${button("delete",failedCreation(s) ? "Cancel creation" : "Delete sandbox","trash",s.state==="Deleting","secondary danger")}<small>${s.capabilities?.resize === false ? "Resources are set at creation" : "Suspend to edit resources"}</small>` : ""}</div></details>`;
 
   const note = s.admin_control?.notice;
   const helpers = cardHelpers(s);
-  return `<article class="sandbox-card ${stateClass}${s.disabled ? " access-disabled" : ""}" data-sandbox="${esc(s.id)}">
+  return `<article class="sandbox-card ${stateClass}${updating ? retry ? " update-retry" : paused ? " update-blocked" : " updating" : ""}${s.disabled ? " access-disabled" : ""}" data-sandbox="${esc(s.id)}">
     ${note ? `<button class="sandbox-notice" type="button" data-action="notice" data-id="${esc(s.id)}" aria-label="Message from admin: ${esc(note.title)}. Read message"><span class="sandbox-notice-icon">${icon("message")}</span><span class="sandbox-notice-copy"><span class="sandbox-notice-heading">Message from admin<span class="sandbox-notice-link">Read message ${icon("chevron")}</span></span><strong>${esc(note.title)}</strong><span class="sandbox-notice-preview">${esc(note.body.replace(/\s+/g, " ").slice(0,180))}</span></span></button>` : ""}
     ${s.disabled ? `<div class="sandbox-disabled-note">${icon("shield")}<span><strong>Access disabled</strong> · ${esc(s.disabled_reason)}</span></div>` : ""}
     <div class="machine-top"><div class="machine-symbol"><img src="${base}/assets/sandbox-glass.svg" width="44" height="44" alt=""></div><div class="machine-title"><h2 title="${esc(s.title)}">${esc(s.title)}</h2><code class="machine-id" title="Sandbox ID">${esc(s.native_id || s.id)}</code>${integrationBadges(s.integrations,{key:`card-${s.namespace}/${s.id}/${s.uid || ""}`,assetBase:base + "/assets/integrations",limit:3})}</div><div class="machine-controls">${stateButton}</div></div>${sandboxRestartWarning(s.id)}
@@ -773,12 +776,31 @@ function showConfiguration(title, markup, target = null) {
   byId("configuration-content").innerHTML = markup;
   byId("configuration-dialog").showModal();
 }
-async function loadSandboxConfiguration(id, namespace, expectedTarget = null) {
+function openUpdateReview(data, row, fromConfig = false) {
+  const {uid, revision, profile_changes: changes} = data;
+  reviewUpdate(byId("update-dialog"), data, row, async () => {
+    const body = {uid, revision, profile_revision: changes.latest_revision};
+    const path = "/sandboxes/" + encodeURIComponent(row.portal_id || row.id);
+    if (changes.image_update) {
+      await api(path + "/update", "POST", {...body, target_image:changes.image_update.target, confirm:true});
+    } else {
+      await api(path + "/profile-sync", "POST", body);
+    }
+    if (fromConfig) byId("close-configuration").click();
+    void refresh();
+  });
+}
+
+async function loadSandboxConfiguration(id, namespace, expectedTarget = null, review = false) {
   const path = namespace ? `/admin/sandboxes/${encodeURIComponent(id)}` : `/sandboxes/${encodeURIComponent(id)}`;
   const query = namespace ? `?namespace=${encodeURIComponent(namespace)}` : "";
   const data = await api(path + "/configuration" + query);
   if (expectedTarget && (configurationTarget !== expectedTarget || !byId("configuration-dialog").open)) return null;
   const row = sandboxRows.get(namespace ? `${namespace}/${id}` : id);
+  if (review && row && data.profile_changes?.updated) {
+    openUpdateReview(data, row);
+    return data;
+  }
   const panels = row ? configurationPanels(row, id, namespace) : [];
   showConfiguration("Sandbox configuration", sandboxConfiguration(data, row), {path,query,uid:data.uid,revision:data.revision,id,namespace,data,row,panels});
   return data;
@@ -840,15 +862,9 @@ byId("configuration-content").onclick = async (event) => {
     } finally { for (const control of controls) control.disabled = false; }
     return;
   }
-  const t=configurationTarget,root=byId("configuration-content");
-  const adopt=root.querySelector("[data-adopt-profile]");
-  if(t && adopt && event.target.closest("[data-adopt-profile],[data-cancel-adopt]")){
-    const note=root.querySelector("[data-confirm-adopt]"),cancel=root.querySelector("[data-cancel-adopt]"),compare=root.querySelector("[data-compare-profile]"),compact=root.querySelector("[data-compact]");
-    if(event.target===cancel){note.hidden=cancel.hidden=true;compare.disabled=compact.disabled=false;adopt.textContent="Sync";return;}
-    if(note.hidden){note.hidden=cancel.hidden=false;compare.checked=compact.checked=true;compare.disabled=compact.disabled=true;adopt.textContent="Confirm Sync";paintConfiguration(root,t.data);return;}
-    adopt.disabled=true;
-    try{await api(t.path+"/profile-sync","POST",{uid:t.uid,revision:t.revision,profile_revision:t.data.profile_changes.latest_revision});await loadSandboxConfiguration(t.id,t.namespace,t);await refresh();}
-    catch(err){error(err);}finally{adopt.disabled=false;}return;
+  if (event.target.closest("[data-review-update]") && configurationTarget?.row) {
+    openUpdateReview(configurationTarget.data, configurationTarget.row, true);
+    return;
   }
   const button = event.target.closest("[data-copy-json]");
   if (!button) return;
@@ -1187,7 +1203,7 @@ async function handleAction(event) {
   if (action === "admin-menu") {
     const namespace = button.dataset.namespace;
     const row = sandboxRows.get(`${namespace}/${id}`);
-    const pending = row?.operation;
+    const pending = row?.operation?.update_id ? row.operation.state === "needs_attention" : row?.operation;
     menu.innerHTML = `${pending ? `<button class="secondary" type="button" data-action="admin-retry" data-id="${esc(id)}" data-namespace="${esc(namespace)}">${icon("refresh")}Retry operation</button>` : ""}<button class="secondary" type="button" data-action="admin-configuration" data-id="${esc(id)}" data-namespace="${esc(namespace)}">${icon("file")}View/Edit configuration</button><button class="secondary" type="button" data-action="admin-workspace" data-id="${esc(id)}" data-namespace="${esc(namespace)}" ${row?.state === "Running" ? "" : 'disabled title="Resume the sandbox to inspect its workspace"'}>${icon("settings")}Startup &amp; services</button>${mcpAction(row,mcpConfiguration,true,`data-namespace="${esc(namespace)}"`)}${integrationActions(row,`data-id="${esc(id)}" data-namespace="${esc(namespace)}"`)}<button class="secondary" type="button" data-action="admin-control" data-id="${esc(id)}" data-namespace="${esc(namespace)}">${icon("settings")}Controls & message</button><button class="secondary" type="button" data-action="admin-namespace-lock" data-id="${esc(id)}" data-namespace="${esc(namespace)}" title="${row?.namespace_locked ? "Allow namespace reuse" : "Prevent anyone creating new sandboxes here; existing micro VMs keep running"}">${icon(row?.namespace_locked ? "unlock" : "lock")}${row?.namespace_locked ? "Unlock namespace" : "Lock namespace"}</button>`;
     menu.showPopover();
     const rect = button.getBoundingClientRect();
@@ -1212,7 +1228,7 @@ async function handleAction(event) {
   if (["configuration","profile-update","admin-configuration"].includes(action)) {
     const namespace = button.dataset.namespace;
     try {
-      await loadSandboxConfiguration(id, namespace);
+      await loadSandboxConfiguration(id, namespace, null, action === "profile-update");
     } catch (err) { error(err); }
     return;
   }
@@ -1251,7 +1267,7 @@ async function handleAction(event) {
     }
     if (action === "admin-terminal") { openTerminal(id, namespace); return; }
     if (action === "admin-retry") {
-      try { await api(`/admin/sandboxes/${encodeURIComponent(id)}/retry?namespace=${encodeURIComponent(namespace)}&uid=${encodeURIComponent(row.uid)}`, "POST"); }
+      try { await api(`/admin/sandboxes/${encodeURIComponent(id)}/retry?namespace=${encodeURIComponent(namespace)}&uid=${encodeURIComponent(row.uid)}${row.operation?.update_id ? "&operation_id=" + encodeURIComponent(row.operation.update_id) : ""}`, "POST"); }
       catch (err) { error(err); } finally { await refresh(); } return;
     }
     if (action === "admin-control") {
@@ -1310,7 +1326,9 @@ async function handleAction(event) {
     if (status) status.textContent = action === "resume" ? "Powering on…" : "Powering off…";
   }
   try {
-    const result = await api(`/sandboxes/${encodeURIComponent(id)}${action === "delete" ? "" : "/" + action}`, action === "delete" ? "DELETE" : "POST");
+    const operation = action === "retry" && sandboxRows.get(id)?.operation?.update_id;
+    const suffix = operation ? "?operation_id=" + encodeURIComponent(operation) : "";
+    const result = await api(`/sandboxes/${encodeURIComponent(id)}${action === "delete" ? "" : "/" + action}${suffix}`, action === "delete" ? "DELETE" : "POST");
     if (result.namespace_cleanup === "failed") error(new Error("Sandbox deletion started, but empty namespace cleanup failed. Contact platform support."));
     closeSandboxTerminals(id);
   } catch (err) { error(err); } finally { busy.delete(id); button.disabled = false; await refresh(); }

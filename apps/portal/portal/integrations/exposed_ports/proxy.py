@@ -190,6 +190,10 @@ class PreviewHosts:
             domains.update(route.domain for route in self.access.platform.routes.values())
             if not any(host.endswith("." + suffix) for suffix in domains):
                 return await self.app(scope, receive, send)
+        with self.portal.state.drain.track():
+            return await self.proxy(scope, receive, send, host, app_listener)
+
+    async def proxy(self, scope, receive, send, host, app_listener):
         ws = WebSocket(scope, receive, send) if scope["type"] == "websocket" else None
         request = ws if ws is not None else Request(scope, receive)
         route = None
@@ -197,8 +201,7 @@ class PreviewHosts:
         try:
             if sum(h == b"host" for h, _ in scope["headers"]) != 1:
                 raise HTTPException(404, "App unavailable")
-            if app_listener:
-                self.portal.state.drain.require_accepting()
+            self.portal.state.drain.require_accepting()
 
             if self.slots.locked():
                 raise HTTPException(503, "Preview capacity reached")

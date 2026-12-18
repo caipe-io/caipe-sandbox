@@ -1,7 +1,7 @@
 """Native OpenShell gateway integration."""
 
 from ...names import sandbox_name as sandbox_name
-from ...storage import OPENSHELL_IMAGE_REPLACEMENT, OPENSHELL_REPLACEMENTS, SandboxRecord
+from ...storage import OPENSHELL_IMAGES, OPENSHELL_REPLACEMENTS, SandboxRecord
 from ..status import OperationStatus
 from . import policy as policy
 from . import profile
@@ -29,8 +29,19 @@ def is_workspace_replacement(record: SandboxRecord) -> bool:
 
 def operation_status(record: SandboxRecord) -> OperationStatus | None:
     if is_workspace_replacement(record):
-        if record.operation.parameters["method"] == OPENSHELL_IMAGE_REPLACEMENT:
-            return OperationStatus("Updating", "Image update requested")
+        params = record.operation.parameters
+        if params["method"] in OPENSHELL_IMAGES:
+            if record.operation.state == "needs_attention":
+                return OperationStatus("Update interrupted", "Review the update")
+            if params.get("retry_at"):
+                return OperationStatus("Updating", "Connection interrupted. Retrying automatically.")
+            messages = {
+                "stop": "Stopping services and suspending the sandbox",
+                "replace": "Applying the new base image" if params.get("deadline") else "Image update requested",
+                "verify": "Verifying the replacement and workspace",
+                "restore": "Starting the sandbox and verifying the image",
+            }
+            return OperationStatus("Updating", messages.get(params["phase"], "Checking update"))
         return OperationStatus("Resizing", "Resize requested")
     return None
 

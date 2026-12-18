@@ -67,7 +67,7 @@ def workspace_target(store, sandbox, actor, uid, *, admin=False):
 
 
 class Workspace:
-    def run(self, target, body):
+    def run(self, target, body, *, deadline=None):
         conn = None
         try:
             conn = connect(
@@ -75,10 +75,13 @@ class Workspace:
                 ["/usr/local/bin/sandbox-control"],
                 stdin=True,
                 tty=False,
-                timeout=EXEC_TIMEOUT,
+                timeout=EXEC_TIMEOUT if deadline is None else max(1, int(deadline - time.monotonic())),
             )
+            if deadline is not None and time.monotonic() >= deadline:
+                raise HTTPException(504, "Service shutdown timed out")
             conn.write_stdin(json.dumps(body) + "\n")
-            deadline = time.monotonic() + EXEC_TIMEOUT
+            if deadline is None:
+                deadline = time.monotonic() + EXEC_TIMEOUT
             stdout = ""
             received = 0
             while conn.is_open():

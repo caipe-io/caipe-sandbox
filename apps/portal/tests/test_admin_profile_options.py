@@ -106,6 +106,7 @@ def test_options_survive_retry_edit_reset_and_profile_sync():
     changes = store.configuration(current)["profile_changes"]
     assert changes["updated"] and changes["blocked"] is None
     assert changes["policy_changed"] is False
+    assert changes["defaults_changed"] is True
     assert changes["current"] == changes["latest"]
     for document in (changes["current"], changes["latest"]):
         assert "resources" not in document
