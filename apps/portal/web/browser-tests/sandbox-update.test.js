@@ -52,7 +52,7 @@ test("the card and configuration review the same update before a single owner re
   const card = page.getByRole("article").filter({hasText:sandbox.title});
   const dialog = page.locator("#update-dialog");
   await page.goto("https://portal.test/");
-  await card.getByRole("button",{name:"Sandbox Update",exact:true}).click();
+  await card.getByRole("button",{name:"Update available",exact:true}).click();
   await dialog.getByText("Container image update").waitFor();
   assert.equal(await dialog.locator("details").getAttribute("open"),null);
   assert.match(await dialog.innerText(),/1 other field changed/);
@@ -170,7 +170,7 @@ test("cube layers are visible immediately after an inventory refresh without an 
 
 test("schedule, reschedule and cancel use the same review and the latest version", async t => {
   const sandbox = {id:"native",portal_id:"canary",uid:"vm-uid",title:"Research workspace",owner:"alice",
-    admin_control:{notice:{title:"Maintenance",body:"Plan ahead."}},namespace:"demo",state:"Running",
+    admin_control:{notice:{title:"Maintenance",body:"Plan ahead."}},can_shell:true,mcp:{enabled:true},namespace:"demo",state:"Running",
     allocation,can_manage:true,profile_update:true,helpers:[],integrations:[]};
   const data = {desired:{},revision:7,uid:"vm-uid",requested_mode:"running",profile:{title:"Research"},
     schedule_limits:{max_hours_in_advance:48,max_delay_hours:48},can_edit_profile:true,
@@ -201,7 +201,7 @@ test("schedule, reschedule and cancel use the same review and the latest version
   }
   await page.clock.setFixedTime(new Date("2026-12-18T16:00:00Z"));
   await page.goto("https://portal.test/");
-  await page.getByRole("button",{name:"Sandbox Update",exact:true}).click();
+  await page.getByRole("button",{name:"Update available",exact:true}).click();
   await button("Schedule").click();
   await button("Back").click();
   assert.equal(requests.length,0);
@@ -214,13 +214,32 @@ test("schedule, reschedule and cancel use the same review and the latest version
   if (process.env.UPDATE_SCREENSHOTS) await dialog.screenshot({path:process.env.UPDATE_SCREENSHOTS + "/schedule.png"});
   await dialog.getByRole("checkbox").check();
   await button("Confirm schedule").click();
-  const badge = page.getByRole("button",{name:/^Scheduled restart for/});
+  const badge = page.getByRole("button",{name:"Update Scheduled",exact:true});
+  const timeRow = page.getByRole("button",{name:/^Scheduled restart for/});
+  await timeRow.waitFor();
   await badge.waitFor();
   assert.equal(requests[0].target_image,"reviewed-image");
   assert.equal(requests[0].revision,7);
   assert.match(requests[0].scheduled_for,/Z$/);
-  await page.getByText(/Sandbox restarts in/).waitFor();
+  await page.getByText(/Your VM will restart in/).waitFor();
   await page.getByText("Maintenance",{exact:true}).waitFor();
+  const card = page.locator(".sandbox-card");
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({colorScheme});
+    const banners = await card.locator(".card-banner").evaluateAll(nodes => nodes.map(node => ({
+      action:node.dataset.action, rgb:getComputedStyle(node).color.match(/\d+/g).map(Number),
+      left:node.querySelector(".card-banner-icon").getBoundingClientRect().left,
+    })));
+    assert.deepEqual(banners.map(b => b.action), ["profile-update","notice"]);
+    const [restart, admin] = banners;
+    assert.equal(restart.left, admin.left);
+    assert.ok(restart.rgb[0] > restart.rgb[2] && admin.rgb[2] > admin.rgb[0]);
+    assert.equal(await card.getByText("Plan ahead.").count(),0);
+    if (process.env.UPDATE_SCREENSHOTS) await card.screenshot({animations:"disabled",path:process.env.UPDATE_SCREENSHOTS + "/notices-" + colorScheme + ".png"});
+  }
+  await card.getByRole("button",{name:/^Message from admin/}).click();
+  await page.getByRole("dialog",{name:"Maintenance"}).getByText("Plan ahead.").waitFor();
+  await page.getByRole("button",{name:"Close message"}).click();
   await badge.click();
   await button("Reschedule").click();
   await page.setViewportSize({width:375,height:720});
@@ -232,10 +251,53 @@ test("schedule, reschedule and cancel use the same review and the latest version
   await dialog.getByRole("checkbox").check();
   await button("Confirm schedule").click();
   await dialog.waitFor({state:"hidden"});
-  await badge.click();
+  await timeRow.click();
   assert.equal(requests[1].schedule_version,"v1");
   await button("Cancel schedule").click();
-  await page.getByRole("button",{name:"Sandbox Update",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Update available",exact:true}).waitFor();
+  assert.equal(await badge.count(),0);
+  assert.equal(await timeRow.count(),0);
   assert.deepEqual(requests[2],{schedule_version:"v2"});
-  assert.equal(await page.getByText(/Sandbox restarts in/).count(),0);
+  assert.equal(await page.getByText(/Your VM will restart in/).count(),0);
+});
+
+test("status stays compact and reveals long or multiple messages across refreshes", async t => {
+  const long = "Waiting for the sandbox runtime to finish verifying the persistent workspace and loading the new image.";
+  const sandboxes = ["Ready", long, "Workspace connected\nChecking services\nWaiting for readiness"].map((message,i) => ({
+    id:"vm-"+i,title:"Workspace "+i,state:"Running",message,helpers:[],integrations:[],allocation,can_manage:true,
+  }));
+  const page = await portalPage(t,sandboxes,route => route.fulfill({status:204}));
+  await page.setViewportSize({width:375,height:820});
+  await page.goto("https://portal.test/");
+  const boxes = page.locator(".machine-status-row .sandbox-status");
+  const more = boxes.nth(1).getByRole("button",{name:"more",exact:true});
+  const multiple = boxes.nth(2).getByRole("button",{name:"+2 more"});
+  await more.waitFor();
+  await multiple.waitFor();
+  assert.equal(await boxes.first().getByRole("button").count(),0);
+  assert.ok(await boxes.evaluateAll(rows => rows.every(el => el.clientHeight <= 36)));
+  assert.ok(await boxes.nth(2).getByText("Checking services").isHidden());
+  if (process.env.UPDATE_SCREENSHOTS) await page.locator(".sandbox-card").nth(1).screenshot({
+    animations:"disabled",path:process.env.UPDATE_SCREENSHOTS + "/status-long.png",
+  });
+  const capture = async state => {
+    if (process.env.UPDATE_SCREENSHOTS) await page.locator(".sandbox-card").nth(2).screenshot({
+      animations:"disabled",path:process.env.UPDATE_SCREENSHOTS + "/status-" + state + ".png",
+    });
+  };
+  await capture("closed");
+  await more.click();
+  const text = boxes.nth(1).getByText(long);
+  assert.ok(await text.evaluate(el => el.clientHeight > 30 && el.scrollWidth <= el.clientWidth));
+  await multiple.click();
+  await capture("open");
+  await page.setViewportSize({width:1150,height:850});
+  sandboxes[2].message += "\nReady for connections";
+  await page.getByRole("button",{name:"Refresh",exact:true}).click();
+  await boxes.nth(2).getByText("Ready for connections").waitFor();
+  await boxes.nth(2).getByRole("button",{name:"Less"}).click();
+  await boxes.nth(2).getByRole("button",{name:"+3 more"}).waitFor();
+  assert.ok(await boxes.nth(1).getByRole("button",{name:"Less"}).isVisible());
+  await boxes.nth(1).getByRole("button",{name:"Less"}).click();
+  await more.waitFor();
 });

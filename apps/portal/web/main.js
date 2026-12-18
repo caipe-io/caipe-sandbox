@@ -234,7 +234,7 @@ function updateTerminal(session) {
   byId("terminal-status").textContent = session.status + (session.retry && session.pendingCommand ? " Action command was not sent." : "");
   const reminder = session.restartNotice || restartReminder(sandboxRows.get(session.sandboxKey)?.scheduled_update);
   byId("terminal-restart").hidden = !reminder;
-  byId("terminal-restart").textContent = reminder;
+  byId("terminal-restart").textContent = reminder && !session.restartNotice ? reminder + ". Save your work." : reminder;
   byId("terminal-tool-status").textContent = session.helperResult?.text || "";
   byId("terminal-tool-status").dataset.tone = session.helperResult?.tone || "";
   byId("retry-terminal").hidden = !session.retry || !!session.helper;
@@ -483,12 +483,23 @@ function sandboxCard(s) {
   const overflow = `<details class="card-menu"><summary aria-label="Sandbox actions" title="Sandbox actions">Actions${icon("chevron")}</summary><div class="overflow-actions">${s.operation && s.can_manage && !cancel && (!updating || retry) ? button("retry",updating ? "Retry update" : "Retry operation","refresh") : ""}${button("configuration","View/Edit configuration","file")}${s.profile_options ? button("profile-options","Edit other options","settings") : ""}${mcpAction(s,mcpConfiguration,currentRole === "admin" || (s.owner === currentUser && currentRole === "user"))}${integrationActions(s,`data-id="${esc(s.id)}"`)}${s.can_shell ? button("workspace","Startup & services","code",s.state!=="Running") : ""}${s.can_share ? button("sharing",namespaceSharingLabel,"share") : ""}${s.can_manage ? `${button("resources","Edit CPU / memory","settings",!a || s.state!=="Suspended" || !!s.operation || s.capabilities?.resize === false)}${button("delete",failedCreation(s) ? "Cancel creation" : "Delete sandbox","trash",s.state==="Deleting","secondary danger")}<small>${s.capabilities?.resize === false ? "Resources are set at creation" : "Suspend to edit resources"}</small>` : ""}</div></details>`;
 
   const cpuUnit = millicores => millicores === 1000 ? "core" : "cores";
+  const scheduled = scheduleLabel(s.scheduled_update);
+  const updateBadge = s.scheduled_update?.status === "review_required" ? "Review required" :
+    scheduled ? "Update Scheduled" : "Update available";
   const note = s.admin_control?.notice;
   const reminder = restartReminder(s.scheduled_update);
   const helpers = cardHelpers(s);
   return `<article class="sandbox-card ${stateClass}${updating ? retry ? " update-retry" : paused ? " update-blocked" : " updating" : ""}${s.disabled ? " access-disabled" : ""}" data-sandbox="${esc(s.id)}">
-    ${note ? `<button class="sandbox-notice" type="button" data-action="notice" data-id="${esc(s.id)}" aria-label="Message from admin: ${esc(note.title)}. Read message"><span class="sandbox-notice-icon">${icon("message")}</span><span class="sandbox-notice-copy"><span class="sandbox-notice-heading">Message from admin<span class="sandbox-notice-link">Read message ${icon("chevron")}</span></span><strong>${esc(note.title)}</strong><span class="sandbox-notice-preview">${esc(note.body.replace(/\s+/g, " ").slice(0,180))}</span></span></button>` : ""}
-    ${reminder ? `<button class="schedule-banner" data-action="profile-update" data-id="${esc(s.id)}">${icon("refresh")}${esc(reminder)}</button>` : ""}
+    ${reminder ? `<button class="card-banner schedule-banner" type="button" data-action="profile-update" data-id="${esc(s.id)}" aria-haspopup="dialog">
+      <span class="card-banner-icon">${icon("bell")}</span>
+      <span><strong aria-live="polite">${esc(reminder)}</strong><small>Save your work. Apps stop and terminals disconnect.</small></span>
+      ${icon("chevron")}
+    </button>` : ""}
+    ${note ? `<button class="card-banner sandbox-notice" type="button" data-action="notice" data-id="${esc(s.id)}" aria-haspopup="dialog" aria-label="Message from admin: ${esc(note.title)}. Read message">
+      <span class="card-banner-icon">${icon("message")}</span>
+      <span><small>Message from admin</small><strong>${esc(note.title)}</strong></span>
+      ${icon("chevron")}
+    </button>` : ""}
     ${s.disabled ? `<div class="sandbox-disabled-note">${icon("shield")}<span><strong>Access disabled</strong> · ${esc(s.disabled_reason)}</span></div>` : ""}
     <div class="machine-top"><div class="machine-symbol"><svg viewBox="0 0 64 64" aria-hidden="true">
       <use class="cube-core" href="#sandbox-cube-core"></use>
@@ -500,7 +511,8 @@ function sandboxCard(s) {
       <div class="capacity" title="${esc(a.memory_request_mib/1024)} GiB reserved; ${esc(a.memory_limit_mib/1024)} GiB limit"><span>${icon("memory")}Memory</span><strong>${esc(a.memory_limit_mib/1024)}<small>GiB</small></strong></div>
       <div class="capacity" title="Persistent disk"><span>${icon("disk")}Disk</span><strong>${esc(a.workspace_gib)}<small>GiB</small></strong></div>
     </div>` : ""}
-    <div class="machine-feature-row">${mcpEnabledBadge(s,mcpConfiguration)}${namespaceSharingBadge(s,`data-id="${esc(s.id)}"`)}${sandboxPortBadges(s,`data-id="${esc(s.id)}"`)}${s.profile_update || s.scheduled_update ? button("profile-update",scheduleLabel(s.scheduled_update) || "Sandbox Update","refresh",false,"machine-feature-badge profile-update-badge") : ""}</div>
+    <div class="machine-feature-row">${mcpEnabledBadge(s,mcpConfiguration)}${namespaceSharingBadge(s,`data-id="${esc(s.id)}"`)}${sandboxPortBadges(s,`data-id="${esc(s.id)}"`)}${s.profile_update || scheduled ? button("profile-update",updateBadge,scheduled ? "clock" : "refresh",false,"machine-feature-badge profile-update-badge") : ""}</div>
+    ${scheduled ? button("profile-update",scheduled,"clock",false,"scheduled-time",`<span>${esc(scheduled)}</span>${icon("chevron")}`) : ""}
     <section class="helper-section" aria-label="Profile helpers" ${helpers ? "" : "hidden"}>${helpers}</section>
     <div class="machine-actions">${button("terminal","Open terminal","terminal",!running,"terminal-button")}</div>
     <footer class="machine-footer">${sandboxMetadata(s)}</footer>
@@ -736,6 +748,8 @@ async function refresh() {
     byId("configured-capacity").textContent = `${adminView ? "Reported: " : ""}${format(total.cpu)} cores · ${format(total.memory)} GiB memory · ${format(total.disk)} GiB disk configured`;
     const openMenus = new Set([...document.querySelectorAll(".card-menu[open]")].map(e => e.closest(".sandbox-card").dataset.sandbox));
     const openHelperMenus = new Set([...document.querySelectorAll(".card-helper-menu[open]")].map(e => e.closest(".sandbox-card").dataset.sandbox));
+    const expandedStatuses = new Set([...document.querySelectorAll('[data-action="toggle-status"][aria-expanded="true"]')]
+      .map(button => button.closest(".sandbox-card").dataset.sandbox));
     const expandedErrors = new Set([...document.querySelectorAll(".sandbox-card .runtime-error[open]")].map(e => e.dataset.errorKey));
     const focused = document.activeElement;
     const focusedCard = focused?.closest(".sandbox-card");
@@ -747,6 +761,11 @@ async function refresh() {
       const menu = card.querySelector(".card-menu");
       if (menu && openMenus.has(card.dataset.sandbox)) menu.open = true;
       if (openHelperMenus.has(card.dataset.sandbox) && card.querySelector(".card-helper-menu")) card.querySelector(".card-helper-menu").open = true;
+      const toggle = card.querySelector('[data-action="toggle-status"]');
+      if (toggle && expandedStatuses.has(card.dataset.sandbox)) {
+        toggle.hidden = false;
+        toggle.setAttribute("aria-expanded", "true");
+      }
       const detail = card.querySelector(".runtime-error");
       if (detail && expandedErrors.has(detail.dataset.errorKey)) detail.open = true;
       if (focusKey?.id === card.dataset.sandbox) {
@@ -1223,6 +1242,10 @@ async function handleAction(event) {
   const button = event.target.closest("button[data-action]");
   if (!button || button.disabled) return;
   const {action, id} = button.dataset;
+  if (action === "toggle-status") {
+    button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));
+    return;
+  }
   if (action === "copy-error") { await copyRuntimeError(button); return; }
   const menu = byId("admin-row-actions");
   if (action === "admin-menu") {

@@ -61,8 +61,8 @@ export function restartReminder(schedule, now = Date.now()) {
   if (!schedule?.restart || schedule.status === "review_required") return "";
   const minutes = Math.ceil((Date.parse(schedule.scheduled_for) - now) / 60000);
   if (minutes > 60) return "";
-  if (minutes <= 0) return "Restart pending. Save your work now.";
-  return "Sandbox restarts in " + minutes + (minutes === 1 ? " minute." : " minutes.") + " Save your work.";
+  if (minutes <= 0) return "Restart pending";
+  return "Your VM will restart in " + minutes + (minutes === 1 ? " minute" : " minutes");
 }
 
 // Step through actual instants so repeated local times have distinct UTC offsets.

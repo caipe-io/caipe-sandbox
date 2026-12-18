@@ -5,6 +5,12 @@ export function cardLayout(container) {
     const row = parseFloat(style.gridAutoRows);
     const gap = parseFloat(style.getPropertyValue("--card-vertical-gap"));
     for (const card of cards) {
+      const lead = card.querySelector(".status-lead:only-child");
+      const toggle = lead?.querySelector('button[aria-expanded="false"]');
+      if (toggle) {
+        // Compare with the whole row so the toggle never causes its own overflow.
+        toggle.hidden = lead.querySelector("[data-status-message]").scrollWidth <= lead.clientWidth;
+      }
       const span = `span ${Math.ceil((card.getBoundingClientRect().height + gap) / row)}`;
       if (card.style.gridRowEnd !== span) card.style.gridRowEnd = span;
     }

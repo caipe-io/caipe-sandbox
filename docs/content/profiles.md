@@ -207,10 +207,15 @@ Existing sandboxes retain their profile snapshot and saved effective configurati
 Editing or removing a catalog entry does not silently change their image,
 startup commands or permissions. New allocations use the current catalog.
 
-Choose **Sandbox Update** on the card or **Actions → View/Edit configuration →
+Choose **Update available** on the card or **Actions → View/Edit configuration →
 Sandbox update available**. Both open the same review. Read the summary, expand
 **View compact diff** for the profile-managed changes and choose **Update now**.
-Cancel or close to leave the sandbox unchanged. Compatible settings use the
+After scheduling, **Update Scheduled** and the orange time below the badges
+both open the review to reschedule or cancel. In the last hour before a restart,
+an orange countdown appears above any blue admin message. Select the admin
+message to read it in full.
+
+Cancel or close the review to leave the sandbox unchanged. Compatible settings use the
 existing profile sync and require a suspended sandbox. Image updates follow the
 [OpenShell procedure below](#update-an-openshell-image).
 
