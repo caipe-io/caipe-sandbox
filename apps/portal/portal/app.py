@@ -71,6 +71,12 @@ class ProfileChange(SyncConfiguration):
     overrides: dict[str, JsonValue] = Field(default_factory=dict, max_length=32)
 
 
+class ImageUpdate(SyncConfiguration):
+    profile_revision: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
+    target_image: str = Field(min_length=1, max_length=1024)
+    confirm: Literal[True]
+
+
 class CreateSandbox(BaseModel):
     model_config = ConfigDict(extra="forbid")
     profile: Identifier | None = None
@@ -973,6 +979,16 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
     async def sync_profile(name: str, request: Request, body: ProfileChange):
         return await change_profile(name, request, body, sync=True)
 
+    @app.post(prefix + "/api/sandboxes/{sandbox_id}/update", status_code=202)
+    async def update_sandbox(sandbox_id: UUID, request: Request, body: ImageUpdate):
+        actor = await mutate(request)
+        sandbox = await asyncio.to_thread(
+            app.state.store.replace_profile_image, sandbox_id, actor, uid=body.uid,
+            revision=body.revision, profile_revision=body.profile_revision,
+            target_image=body.target_image, owner_update=True,
+        )
+        return view(sandbox)
+
     @app.get(prefix + "/api/sandboxes/{name}/configuration")
     async def sandbox_configuration(
         name: str, request: Request, owner: str | None = None
@@ -1233,9 +1249,9 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
         )
 
     @app.post(prefix + "/api/sandboxes/{name}/retry")
-    async def retry_operation(name: str, request: Request):
+    async def retry_operation(name: str, request: Request, operation_id: UUID | None = None):
         owner = await mutate(request)
-        return view(await asyncio.to_thread(app.state.store.retry, name, owner))
+        return view(await asyncio.to_thread(app.state.store.retry, name, owner, operation_id))
 
     @app.post(prefix + "/api/sandboxes/{name}/sync")
     async def sync_configuration(name: str, request: Request, body: SyncConfiguration):
@@ -1266,11 +1282,11 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
 
     @app.post(prefix + "/api/admin/sandboxes/{name}/retry")
     async def admin_retry_operation(
-        name: str, request: Request, namespace: str, uid: str
+        name: str, request: Request, namespace: str, uid: str, operation_id: UUID | None = None
     ):
         await administrator(request)
         return view(
-            await asyncio.to_thread(app.state.store.admin_retry, name, namespace, uid)
+            await asyncio.to_thread(app.state.store.admin_retry, name, namespace, uid, operation_id)
         )
 
     @app.delete(prefix + "/api/sandboxes/{name}", status_code=202)

@@ -17,7 +17,8 @@ from alembic.util.exc import CommandError
 from pydantic import ValidationError
 
 from . import (
-    OPENSHELL_IMAGE_REPLACEMENT,
+    OPENSHELL_IMAGES,
+    OPENSHELL_UPDATE,
     OPENSHELL_REPLACEMENTS,
     Conflict,
     Lease,
@@ -896,8 +897,11 @@ class SQLMetadataStore:
             or not current.binding
             or current.deleted_at
             or current.provider != "openShell"
-            or current.requested_mode != "suspended"
             or not current.operation
+            or (
+                current.requested_mode != "suspended"
+                and current.operation.parameters.get("method") != OPENSHELL_UPDATE
+            )
             or current.operation.kind != "configure"
             or current.operation.parameters.get("method") not in OPENSHELL_REPLACEMENTS
             or current.operation.parameters.get("source", {}).get("native_uid")
@@ -907,6 +911,34 @@ class SQLMetadataStore:
                 "Sandbox is no longer bound to the planned replacement source"
             )
         return current, revision
+
+    def checkpoint_update(
+        self, sandbox_id, parameters, *, expected_revision, lease, operation_id, error=None
+    ):
+        with self._transaction(write=True) as connection:
+            revision = self._operation_revision(
+                connection, sandbox_id, expected_revision, lease, operation_id
+            )
+            current = self._record(connection, sandbox_id)
+            saved = current.operation.parameters
+            if (
+                not lease or saved.get("method") != OPENSHELL_UPDATE
+                or parameters.get("method") != OPENSHELL_UPDATE
+                or saved.get("target_id") != parameters.get("target_id")
+                or (
+                    saved["phase"] != parameters["phase"]
+                    and (saved["phase"], parameters["phase"]) != ("stop", "replace")
+                )
+            ):
+                raise Conflict("Update phase changed. Refresh the sandbox")
+            params = {**parameters, "_error": error}
+            operation = current.operation.model_copy(update={
+                "state": "needs_attention" if error else "pending", "parameters": params,
+            })
+            self._revise(
+                connection, sandbox_id, revision, operation=operation.model_dump(mode="json")
+            )
+            return self._record(connection, sandbox_id)
 
     def resume_replacement(
         self, sandbox_id, *, expected_revision, lease, operation_id, target_id=None
@@ -919,12 +951,13 @@ class SQLMetadataStore:
             parameters.pop("_error", None)
             if target_id is not None:
                 if (
-                    parameters["method"] != OPENSHELL_IMAGE_REPLACEMENT
+                    parameters["method"] not in OPENSHELL_IMAGES
                     or parameters.get("target_id", target_id) != target_id
                     or not target_id
                 ):
                     raise Conflict("Replacement target changed")
                 parameters.update(phase="verify", target_id=target_id)
+                parameters.pop("retry_at", None)
             operation = current.operation.model_copy(
                 update={"state": "pending", "parameters": parameters}
             )
@@ -960,7 +993,8 @@ class SQLMetadataStore:
                 raise Conflict("Invalid native identity for replacement")
             updates = {}
             params = current.operation.parameters
-            if params["method"] == OPENSHELL_IMAGE_REPLACEMENT:
+            pending = None
+            if params["method"] in OPENSHELL_IMAGES:
                 target = params["target_profile"]
                 if binding.reference["sandbox_id"] != params.get("target_id"):
                     raise Conflict("Unverified replacement target")
@@ -969,6 +1003,13 @@ class SQLMetadataStore:
                 # Merge against the locked row so concurrent integration edits survive.
                 updates["manifest"] = {**current.manifest, "spec": target["spec"]}
                 updates["profile_snapshot"] = target
+                if current.requested_mode == "running":
+                    # Persist the outstanding boot check in the same commit as the binding.
+                    pending = current.operation.model_dump(mode="json")
+                    pending["parameters"] = {
+                        "method": OPENSHELL_UPDATE, "phase": "restore",
+                        "target_id": params["target_id"], "deadline": params["deadline"],
+                    }
             self._revise(
                 connection,
                 sandbox_id,
@@ -976,7 +1017,7 @@ class SQLMetadataStore:
                 native_key=binding.key,
                 native_reference=binding.reference,
                 resource_usage=resource_usage,
-                operation=None,
+                operation=pending,
                 **updates,
             )
             return self._record(connection, sandbox_id)

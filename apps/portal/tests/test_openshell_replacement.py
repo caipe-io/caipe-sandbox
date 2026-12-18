@@ -520,3 +520,210 @@ def test_failed_image_boot_cannot_allocate_another_target(resize, monkeypatch):
     with pytest.raises(HTTPException, match="missing or changed"):
         store.retry(vm.name, OWNER)
     assert native.create_calls == 2 and pvc["metadata"]["annotations"][HANDOFF]
+
+
+def owner_update(resize, *, running=True):
+    store, vm, *_ = resize
+    if running:
+        store.mode(vm.name, OWNER, "Running")
+    store.settings = replace(store.settings, reconcile_interval_seconds=30)
+    return update_image(resize, owner_update=True)
+
+
+def test_update_now_api_requires_owner_and_current_review(resize):
+    from fastapi.testclient import TestClient
+    from portal.app import create_app
+    from test_portal import BASE, HEADERS, Omnigent
+
+    store, vm, _, native, pvc, _ = resize
+    store.settings = replace(store.settings, reconcile_interval_seconds=30)
+    catalog(store, TARGET)
+    path = f"{BASE}/sandboxes/{vm.record.id}"
+    with TestClient(create_app(store.settings, store, Omnigent())) as browser:
+        data = browser.get(path + "/configuration", headers=HEADERS).json()
+        body = dict(
+            uid=data["uid"], revision=data["revision"], target_image=TARGET,
+            profile_revision=data["profile_changes"]["latest_revision"], confirm=True,
+        )
+        def submit(headers=HEADERS, **changes):
+            return browser.post(path + "/update", json={**body, **changes}, headers=headers)
+
+        assert submit({**HEADERS, "Cookie": "session=bob"}).status_code == 404
+        assert submit(confirm=False).status_code == 422
+        assert submit(target_image=TARGET[:-1] + "b").status_code == 409
+        assert submit(revision=1).status_code == 409
+        assert native.create_calls == 1
+        assert submit().status_code == 202
+        assert submit().status_code == 409
+        assert not store.reconcile_resources()
+        final = store.get(vm.name, OWNER)
+        assert not final.record.operation and final.requested_mode == "Suspended"
+        assert pvc["metadata"]["ownerReferences"][0]["uid"] == final.uid
+        assert native.create_calls == 2
+
+
+def test_running_update_persists_power_across_cutover_and_loss(resize, monkeypatch):
+    from portal.integrations.openshell import update
+    from portal.sandboxes import Store
+    from portal.storage import open_store
+    from portal.storage.database import DatabaseSettings
+
+    store, vm, kube, native, pvc, _ = resize
+    disk = pvc["metadata"]["uid"]
+    store.metadata.save_mcp(vm.record.id, {"enabled": True},
+                            expected_revision=store.get(vm.name, OWNER).record.revision)
+    first = owner_update(resize)
+    assert first.state == "Updating" and not store.status_view(first)["profile_update"]
+    assert first.record.operation.parameters["phase"] == "stop"
+
+    def timeout(*args):
+        raise HTTPException(504, "No supervisor")
+
+    monkeypatch.setattr(update, "stop_services", timeout)
+    assert not store.reconcile_resources()
+    stopped = store.get(vm.name, OWNER)
+    assert stopped.record.operation.parameters["phase"] == "replace"
+    assert stopped.record.requested_mode == "running"
+    finish = store.metadata.finish_replacement
+    def lost(*args, **kwargs):
+        finish(*args, **kwargs)
+        raise SystemExit("lost after commit")
+    monkeypatch.setattr(store.metadata, "finish_replacement", lost)
+    with pytest.raises(SystemExit):
+        store.reconcile_resources()
+    saved = store.metadata.get_sandbox(vm.record.id)
+    assert saved.operation.parameters["phase"] == "restore"
+    assert saved.binding.key != vm.uid
+    assert saved.mcp.enabled and saved.profile_snapshot["revision"] == store.profiles.get().revision
+
+    replica = Store(
+        store.settings, custom=kube, core=kube, namespaces=store._backend(vm.record).catalog.namespaces,
+        metadata=open_store(DatabaseSettings(url=f"sqlite:///{kube.metadata_directory.name}/metadata.db")),
+    )
+    replica.integrations.items["openShell"].gateway = store._backend(vm.record).gateway
+    agent = SimpleNamespace(name="agent", ready=True, image_id="unconfirmed")
+    read = kube.read_namespaced_pod
+
+    def live(*args, **kwargs):
+        pod = read(*args, **kwargs)
+        pod.status.container_statuses = [agent]
+        return pod
+
+    monkeypatch.setattr(kube, "read_namespaced_pod", live)
+    try:
+        assert not replica.reconcile_resources()
+        assert replica.get(vm.name, OWNER).state == "Updating"
+        agent.image_id = "docker-pullable://" + TARGET
+        assert not replica.reconcile_resources()
+        final = replica.get(vm.name, OWNER)
+        assert final.record.operation is None and final.requested_mode == "Running"
+        assert replica.configuration(final)["image_verification"] == "verified"
+        assert final.allocation == vm.allocation
+        assert pvc["metadata"]["uid"] == disk and native.create_calls == 2
+        assert sum(name == "start" for name, *_ in native.calls) == 2
+    finally:
+        replica.close()
+
+
+def test_stale_review_cannot_stop_running_source(resize):
+    store, vm, _, native, _, _ = resize
+    owner_update(resize)
+    catalog(store, TARGET[:-1] + "c")
+    native.calls.clear()
+    assert not store.reconcile_resources()
+    assert not store.get(vm.name, OWNER).record.operation
+    assert not any(call[0] in {"stop", "delete"} for call in native.calls)
+
+
+def test_unsafe_workspace_pauses_without_owner_retry(resize):
+    store, vm, _, native, pvc, _ = resize
+    current = owner_update(resize)
+    pvc["spec"]["volumeName"] = "unexpected"
+    native.calls.clear()
+    assert not store.reconcile_resources()
+    status = store.status_view(store.get(vm.name, OWNER))
+    assert status["operation"]["retryable"] is False
+    assert status["operation"]["state"] == "needs_attention"
+    with pytest.raises(HTTPException, match="administrator"):
+        store.retry(vm.name, OWNER, current.record.operation.request_id)
+    assert not any(call[0] in {"stop", "delete"} for call in native.calls)
+
+
+def test_transient_update_failures_offer_only_fenced_retry(resize, monkeypatch):
+    from portal.integrations.openshell import update
+    store, vm, _, native, _, _ = resize
+    queued = owner_update(resize, running=False)
+    op_id = queued.record.operation.request_id
+    clock = [update.time.time()]
+    monkeypatch.setattr(update, "time", SimpleNamespace(time=lambda: clock[0]))
+    def unavailable(*a, **kw):
+        raise HTTPException(503, "internal gateway error")
+    with monkeypatch.context() as m:
+        m.setattr(native, "CreateSandbox", unavailable)
+        for delay in update.RETRY_DELAYS:
+            assert not store.reconcile_resources()
+            current = store.get(vm.name, OWNER)
+            assert current.record.operation.parameters["retry_at"] == clock[0] + delay
+            assert not store.reconcile_resources()
+            assert store.get(vm.name, OWNER).record.revision == current.record.revision
+            clock[0] += delay
+        assert not store.reconcile_resources()
+    row = store.status_view(store.get(vm.name, OWNER))
+    assert row["operation"]["retryable"] and "internal" not in row["message"]
+    with pytest.raises(Conflict):
+        store.retry(vm.name, OWNER, uuid4())
+    store.retry(vm.name, OWNER, op_id)
+    with pytest.raises(Conflict):
+        store.retry(vm.name, OWNER, op_id)
+    assert not store.reconcile_resources()
+    assert not store.get(vm.name, OWNER).record.operation
+    assert native.create_calls == 2
+
+
+def test_service_stop_only_targets_running_supervisor_programs(resize, monkeypatch):
+    from portal.integrations.openshell import update
+
+    store, vm, kube, native, _, _ = resize
+    owner_update(resize)
+    calls = []
+    replies = iter([
+        {"services": [
+            {"name": "app", "statename": "RUNNING"},
+            {"name": "manual", "statename": "STOPPED"},
+            {"name": "bad name", "statename": "RUNNING"},
+        ]},
+        {},
+        {"services": [{"name": "app", "statename": "STOPPED"}]},
+    ])
+
+    def run(self, target, request, *, deadline):
+        calls.append(request)
+        return next(replies)
+
+    monkeypatch.setattr(update.Workspace, "run", run)
+    monkeypatch.setattr(store._backend(vm.record), "execution", lambda cr: object())
+    assert not store.reconcile_resources()
+    assert calls == [{"action": "inspect"}, {"action": "stop", "service": "app"}, {"action": "inspect"}]
+    assert native.sandboxes[vm.scope, vm.name].status.phase == pb.SANDBOX_PHASE_STOPPED
+
+
+def test_lost_stop_response_rechecks_original_claim_before_delete(resize, monkeypatch):
+    store, vm, _, native, pvc, _ = resize
+    owner_update(resize)
+    stop = native.StopSandbox
+
+    def lost(*args, **kwargs):
+        stop(*args, **kwargs)
+        raise SystemExit("lost after stop")
+
+    with monkeypatch.context() as m:
+        m.setattr(native, "StopSandbox", lost)
+        m.setattr("portal.integrations.openshell.update.stop_services", lambda *args: None)
+        with pytest.raises(SystemExit):
+            store.reconcile_resources()
+    assert store.get(vm.name, OWNER).record.operation.parameters["shutdown_started"]
+    pvc["spec"]["volumeName"] = "unexpected"
+    assert not store.reconcile_resources()
+    assert store.get(vm.name, OWNER).record.operation.state == "needs_attention"
+    assert native.create_calls == 1
+    assert pvc["metadata"]["ownerReferences"][0]["uid"] == vm.uid

@@ -10,7 +10,10 @@ from kubernetes.client import ApiException
 from openshell._proto import openshell_pb2 as pb
 from openshell._proto import sandbox_pb2 as spb
 
-from ...storage import OPENSHELL_IMAGE_REPLACEMENT, OPENSHELL_WORKSPACE_REPLACEMENT, Conflict
+from ...storage import (
+    OPENSHELL_IMAGE_REPLACEMENT, OPENSHELL_IMAGES, OPENSHELL_UPDATE,
+    OPENSHELL_WORKSPACE_REPLACEMENT, Conflict,
+)
 from ..kubernetes.metadata import native_errors
 from . import volumes
 from .client import scope
@@ -26,12 +29,13 @@ class ReviewRequired(Conflict):
 
 
 @native_errors
-def plan(backend, record, *, target_profile=None, image=None):
-    if record.operation or record.requested_mode != "suspended":
+def plan(backend, record, *, target_profile=None, image=None, owner_update=False):
+    running = owner_update and image is not None and record.requested_mode == "running"
+    if record.operation or (not running and record.requested_mode != "suspended"):
         raise HTTPException(
             409, "Wait for suspension and other sandbox operations to finish"
         )
-    source = inspect_bound_source(backend, record)
+    source = inspect_bound_source(backend, record, running=running)
     check_configuration(backend, record, record.provider_manifest)
     if target_profile is not None:
         spec = deepcopy(record.provider_manifest["spec"])
@@ -47,8 +51,8 @@ def plan(backend, record, *, target_profile=None, image=None):
             k: source[k] for k in ("workspace_claim", "workspace_uid", "persistent_volume", "home")
         }
         return {
-            "method": OPENSHELL_IMAGE_REPLACEMENT,
-            "phase": "replace",
+            "method": OPENSHELL_UPDATE if owner_update else OPENSHELL_IMAGE_REPLACEMENT,
+            "phase": "stop" if running else "replace",
             "source": source,
             "source_revision": record.profile_snapshot["revision"],
             "target_profile": target_profile,
@@ -125,6 +129,21 @@ def verify_workspace(backend, resource, src):
     return pvc
 
 
+def verify_namespace(backend, record):
+    if backend.catalog.namespaces.get(record.scope_owner, record.scope) != record.scope:
+        raise HTTPException(409, "OpenShell namespace ownership changed")
+    gateway_workspace = backend.client.call(
+        "GetWorkspace", pb.GetWorkspaceRequest(name=record.scope)
+    ).workspace
+    labels = gateway_workspace.metadata.labels
+    if (
+        labels.get(volumes.PREFIX + "instance") != backend.instance
+        or labels.get(volumes.PREFIX + "owner")
+        != hashlib.sha256(record.scope_owner.encode()).hexdigest()[:32]
+    ):
+        raise HTTPException(409, "OpenShell gateway workspace ownership changed")
+
+
 @native_errors
 def run(backend, record, check, remember_target):
     op = record.operation
@@ -140,20 +159,9 @@ def run(backend, record, check, remember_target):
         op.request_id,
     )
     custom, core = backend.catalog.custom, backend.catalog.core
-    if backend.catalog.namespaces.get(record.scope_owner, record.scope) != record.scope:
-        raise HTTPException(409, "OpenShell namespace ownership changed")
-    gateway_workspace = backend.client.call(
-        "GetWorkspace", pb.GetWorkspaceRequest(name=record.scope)
-    ).workspace
-    labels = gateway_workspace.metadata.labels
-    if (
-        labels.get(volumes.PREFIX + "instance") != backend.instance
-        or labels.get(volumes.PREFIX + "owner")
-        != hashlib.sha256(record.scope_owner.encode()).hexdigest()[:32]
-    ):
-        raise HTTPException(409, "OpenShell gateway workspace ownership changed")
+    verify_namespace(backend, record)
     original = deepcopy(record.provider_manifest)
-    updating = op.parameters["method"] == OPENSHELL_IMAGE_REPLACEMENT
+    updating = op.parameters["method"] in OPENSHELL_IMAGES
     if updating:
         target = op.parameters["target_profile"]
         expected = deepcopy(original["spec"])
@@ -265,11 +273,11 @@ def retire_source(backend, record, original, handoff, check):
         raise HTTPException(
             409, "Source VM or workspace changed since replacement was requested"
         )
-    if record.operation.parameters["method"] == OPENSHELL_IMAGE_REPLACEMENT:
+    if record.operation.parameters["method"] in OPENSHELL_IMAGES:
         target = record.operation.parameters["target_profile"]
         verify_image(cr, original["spec"]["template"]["image"])
         # After retention, finish the exact reviewed target even during a catalog rollout.
-        if not workspace(backend, record)["metadata"].get("annotations", {}).get(HANDOFF):
+        if record.requested_mode != "running" and not workspace(backend, record)["metadata"].get("annotations", {}).get(HANDOFF):
             latest = backend.store.profiles.items.get(target["id"])
             if not latest or latest.revision != target["revision"]:
                 raise ReviewRequired("Profile revision changed. Review the update again")

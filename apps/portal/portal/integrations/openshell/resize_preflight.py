@@ -8,7 +8,6 @@ from fastapi import HTTPException
 from openshell._proto import openshell_pb2 as pb
 
 from ...config import Settings
-from ...sandboxes import Store
 from ...storage import StorageError
 from ..kubernetes.metadata import native_errors
 from . import volumes
@@ -31,17 +30,18 @@ def inspect_source(store, sandbox_id):
 
 
 @native_errors
-def inspect_bound_source(backend, record, *, retained_marker=None):
+def inspect_bound_source(backend, record, *, retained_marker=None, running=False):
     cr = backend.bound_resource(record.binding)
     meta = cr["metadata"]
     gateway = backend.native(cr)
     if (
         meta.get("deletionTimestamp")
-        or cr["spec"].get("operatingMode") != "Suspended"
-        or gateway.status.phase != pb.SANDBOX_PHASE_STOPPED
+        or cr["spec"].get("operatingMode") != ("Running" if running else "Suspended")
+        or gateway.status.phase != (pb.SANDBOX_PHASE_READY if running else pb.SANDBOX_PHASE_STOPPED)
     ):
         raise HTTPException(
-            409, "Both OpenShell and its native sandbox must be stopped"
+            409, "Wait for the running sandbox to be ready" if running
+            else "Both OpenShell and its native sandbox must be stopped"
         )
     if not volumes.managed(cr) or not volumes.managed(record.provider_manifest):
         raise HTTPException(409, "This sandbox has no portal-managed workspace PVC")
@@ -77,7 +77,16 @@ def inspect_bound_source(backend, record, *, retained_marker=None):
             raise HTTPException(
                 409, "Additional owned disks require operator-assisted migration"
             )
-    backend.volumes.require_unmounted(cr)
+    if running:
+        backend.ready(cr)
+        for pod in backend.volumes.workspace_pods(cr):
+            if not any(
+                ref.get("uid") == meta["uid"] and ref.get("controller")
+                for ref in pod["metadata"].get("ownerReferences") or []
+            ):
+                raise HTTPException(409, "Another workload uses this workspace")
+    else:
+        backend.volumes.require_unmounted(cr)
     return {
         "sandbox_id": str(record.id),
         "sandbox_revision": record.revision,
@@ -122,6 +131,8 @@ def verify_mount(cr, claim, home):
 
 
 def main():
+    from ...sandboxes import Store
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sandbox_id", type=UUID, help="Immutable portal sandbox UUID")
     args = parser.parse_args()

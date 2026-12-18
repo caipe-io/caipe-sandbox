@@ -37,8 +37,8 @@ test("configuration shows identity, a collapsible tree and an optional latest-pr
   assert.match(html,/More details/);
   assert.match(html,/data-compact checked/);
   assert.match(html,/data-compare-profile/);
-  assert.match(html,/data-adopt-profile disabled/);
-  assert.match(html,/Please turn off microVM to sync/);
+  assert.match(html,/data-review-update/);
+  assert.match(html,/Sandbox update available/);
   assert.match(html,/Current sandbox configuration/);
   assert.doesNotMatch(html,/Other options|data-edit-panels|configuration-profile-tooltip/);
 });
@@ -63,8 +63,8 @@ test("sandboxes without profiles retain their native configuration",()=>{
 
 test("profile adoption is distinct from native drift repair",()=>{
   const html=sandboxConfiguration({...data,profile_changes:{updated:true,latest:{},overrides:{}},configuration_drift:true,can_sync:true,can_edit_profile:true},{state:"Suspended"});
-  assert.match(html,/data-adopt-profile >/);
-  assert.match(html,/data-confirm-adopt hidden/);
+  assert.match(html,/data-review-update/);
+  assert.doesNotMatch(html,/data-confirm-adopt/);
   assert.match(html,/data-sync-configuration/);
 });
 

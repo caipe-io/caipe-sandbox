@@ -76,9 +76,9 @@ class SandboxIntent(ManifestUpdate):
 
 OPENSHELL_WORKSPACE_REPLACEMENT = "openshell-workspace-v1"
 OPENSHELL_IMAGE_REPLACEMENT = "openshell-image-v1"
-OPENSHELL_REPLACEMENTS = frozenset(
-    {OPENSHELL_WORKSPACE_REPLACEMENT, OPENSHELL_IMAGE_REPLACEMENT}
-)
+OPENSHELL_UPDATE = "openshell-image-v2"
+OPENSHELL_IMAGES = frozenset({OPENSHELL_IMAGE_REPLACEMENT, OPENSHELL_UPDATE})
+OPENSHELL_REPLACEMENTS = OPENSHELL_IMAGES | {OPENSHELL_WORKSPACE_REPLACEMENT}
 
 
 class PendingOperation(BaseModel):
@@ -208,6 +208,8 @@ class MetadataStore(Protocol):
     ) -> SandboxRecord:
         """Bind one native identity; an identical confirmed binding is retry-safe."""
         ...
+
+    def checkpoint_update(self, sandbox_id: UUID, parameters: dict, *, expected_revision: int, lease: Lease, operation_id: UUID, error: str | None = None) -> SandboxRecord: ...
 
     def resume_replacement(self, sandbox_id: UUID, *, expected_revision: int, lease: Lease, operation_id: UUID, target_id: str | None = None) -> SandboxRecord: ...
 
