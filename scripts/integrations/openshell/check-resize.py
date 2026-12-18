@@ -51,6 +51,21 @@ def until(description, check, timeout=180):
     raise TimeoutError(description)
 
 
+def agent_image(pods, owner_uid=None):
+    # The gateway can report READY before Kubernetes publishes container status.
+    if not pods:
+        return None
+    if len(pods) != 1:
+        raise RuntimeError("Expected exactly one pod mounting the workspace")
+    pod = pods[0]
+    if owner_uid and not any(r.uid == owner_uid for r in pod.metadata.owner_references or []):
+        raise RuntimeError("Unexpected owner of the resumed workspace pod")
+    for status in pod.status.container_statuses or []:
+        if status.name == "agent" and status.ready and status.image_id:
+            return pod, status.image_id
+    return None
+
+
 def exec_python(stub, name, program, *args):
     events = stub.ExecSandbox(
         pb.ExecSandboxRequest(
@@ -187,13 +202,11 @@ def proof(stub, core, custom):
             return sandbox.status.phase == pb.SANDBOX_PHASE_READY
 
         until("sandbox readiness", ready)
-        pods = pods_using_claim()
-        if len(pods) != 1:
-            raise RuntimeError("Expected exactly one pod mounting the workspace")
-        pod = pods[0]
+        pod, image_id = until(
+            "agent image ID", lambda: agent_image(pods_using_claim())
+        )
         agent = next(c for c in pod.spec.containers if c.name == "agent")
-        status = next(c for c in pod.status.container_statuses if c.name == "agent")
-        print(f"Agent image requested {agent.image}, observed {status.image_id}", flush=True)
+        print(f"Agent image requested {agent.image}, observed {image_id}", flush=True)
         for kind, requested in resources.items():
             actual = getattr(agent.resources, kind)
             if any(
@@ -339,11 +352,11 @@ def proof(stub, core, custom):
     assert live.metadata.uid == pvc_uid and live.spec.volume_name == volume
     assert [r.uid for r in live.metadata.owner_references] == [source["uid"]]
     restart()
-    (pod,) = pods_using_claim()
-    assert any(r.uid == source["uid"] for r in pod.metadata.owner_references)
-    agent = next(c for c in pod.status.container_statuses if c.name == "agent")
-    print(f"Resumed agent image {agent.image_id}", flush=True)
-    assert agent.image_id.rsplit("@", 1)[-1] == image.split("@")[1]
+    _, image_id = until(
+        "resumed agent image ID", lambda: agent_image(pods_using_claim(), source["uid"])
+    )
+    print(f"Resumed agent image {image_id}", flush=True)
+    assert image_id.rsplit("@", 1)[-1] == image.split("@")[1]
     assert exec_python(stub, name, "import sys; print(sys.version_info.minor)").strip() == "13"
     assert int(exec_python(stub, name, count, boots)) == 5
     assert json.loads(exec_python(stub, name, probe, marker)) == expected
