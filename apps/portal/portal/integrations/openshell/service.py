@@ -505,6 +505,36 @@ class Integration:
             raise HTTPException(409, "Sandbox terminal is not ready")
         return pod
 
+    @native_errors
+    def verify_resume(self, cr, snapshot):
+        proof = (snapshot or {}).get("image_workspace")
+        if not proof:
+            return
+        from .replacement import verify_image, verify_mount, verify_workspace
+
+        verify_image(cr, snapshot["spec"]["template"]["image"])
+        verify_mount(cr, proof["workspace_claim"], proof["home"])
+        volumes.require_sandbox_owner(cr, verify_workspace(self, cr, proof))
+
+    def image_verification(self, cr, status, snapshot):
+        """Report live evidence independently of the completed disk handoff."""
+        if status.phase == pb.SANDBOX_PHASE_ERROR or main_process_result(status):
+            return "failed"
+        if status.phase != pb.SANDBOX_PHASE_READY:
+            return "pending"
+        try:
+            self.verify_resume(cr, snapshot)
+            pod = self.workload(cr)
+        except HTTPException:
+            return "unverified"
+        digest = snapshot["spec"]["template"]["image"].rsplit("@", 1)[1]
+        for container in pod.status.container_statuses or []:
+            if container.name == "agent" and container.ready:
+                actual = (container.image_id or "").rsplit("@", 1)[-1]
+                if actual == digest:
+                    return "verified"
+        return "unverified"
+
     def require_stopped(self, cr):
         if self.native(cr).status.phase != pb.SANDBOX_PHASE_STOPPED:
             raise HTTPException(409, "Wait for OpenShell to stop the sandbox")
@@ -701,6 +731,8 @@ class Integration:
             "configuration": settings,
             "status": data(sandbox.status),
         }
+        if (snapshot or {}).get("image_workspace"):
+            result["image_verification"] = self.image_verification(cr, sandbox.status, snapshot)
         result["observed"] = data(sandbox.status)
         return result
 

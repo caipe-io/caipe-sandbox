@@ -281,6 +281,22 @@ response can include `profile_changes.image_update` with pinned `source` and
 `target` references. This comparison does not inspect the live disk or
 authorize a replacement. **Sync** remains blocked for workload changes.
 
+The controller has an internal path for replacing a stopped OpenShell runtime.
+It has no owner action or scheduled trigger yet. Both images must be pinned.
+The controller checks that the original claim is bound and unmounted, retains
+it during replacement, then verifies the stopped runtime and disk ownership
+before committing the binding, workload and applied profile together. A retry
+uses the same operation and recorded target. If the disk identity changes or
+the recorded target disappears, recovery requires operator investigation.
+
+Only files on the persistent mount (for example, `/sandbox/home`) survive
+replacement. OpenShell can run the startup command once during creation and
+again on explicit resume. Make startup tasks safe to repeat. For an updated
+sandbox, `image_verification` in configuration is `pending` while suspended.
+A running agent with the expected digest and original workspace reports
+`verified`. Missing or different evidence reports `unverified`, and an exited
+or failed process reports `failed`. This check does not test application health.
+
 Legacy `ui.resources` inputs are supported through the 0.x series, with removal
 targeted for 1.0. Convert profiles before upgrading to 1.0. Existing sandboxes
 continue using their saved revision until their owner syncs.

@@ -1,4 +1,4 @@
-"""Exercise a same-PVC CPU/memory replacement in a disposable local OpenShell cluster."""
+"""Exercise same-PVC resource and image replacements in a disposable local OpenShell cluster."""
 
 import argparse
 import base64
@@ -228,7 +228,19 @@ def proof(stub, core, custom):
         )
         return owner
 
-    def stop_and_retain(owner):
+    query = pb.GetSandboxRequest(workspace_scope=SELECTOR, name=name)
+
+    def restart():
+        stub.StartSandbox(
+            pb.StartSandboxRequest(workspace_scope=SELECTOR, name=name), timeout=90
+        )
+        until(
+            "explicit restart",
+            lambda: stub.GetSandbox(query, timeout=10).sandbox.status.phase
+            == pb.SANDBOX_PHASE_READY,
+        )
+
+    def stop():
         stopped = stub.StopSandbox(
             pb.StopSandboxRequest(workspace_scope=SELECTOR, name=name), timeout=90
         )
@@ -241,6 +253,10 @@ def proof(stub, core, custom):
             ),
         )
         until("source pod to release workspace", lambda: not pods_using_claim())
+        return stopped
+
+    def stop_and_retain(owner):
+        stopped = stop()
         handoff = WorkspaceHandoff(
             NAMESPACE, claim, pvc_uid, owner["name"], owner["uid"], uuid4()
         )
@@ -312,6 +328,27 @@ def proof(stub, core, custom):
         assert int(exec_python(stub, name, count, boots)) == generation
         print("Verified one startup per allocation, HOME checksum, mode and owner", flush=True)
 
+    # OpenShell boots the new allocation even when the desired final mode is stopped.
+    handoff = stop_and_retain(source)
+    image = "python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7"
+    source = start("250m", "256Mi", handoff, command=startup)
+    assert int(exec_python(stub, name, count, boots)) == 4
+    stop()
+    handoff.transfer(core, custom, replacement_uid=source["uid"])
+    live = core.read_namespaced_persistent_volume_claim(claim, NAMESPACE)
+    assert live.metadata.uid == pvc_uid and live.spec.volume_name == volume
+    assert [r.uid for r in live.metadata.owner_references] == [source["uid"]]
+    restart()
+    (pod,) = pods_using_claim()
+    assert any(r.uid == source["uid"] for r in pod.metadata.owner_references)
+    agent = next(c for c in pod.status.container_statuses if c.name == "agent")
+    print(f"Resumed agent image {agent.image_id}", flush=True)
+    assert agent.image_id.rsplit("@", 1)[-1] == image.split("@")[1]
+    assert exec_python(stub, name, "import sys; print(sys.version_info.minor)").strip() == "13"
+    assert int(exec_python(stub, name, count, boots)) == 5
+    assert json.loads(exec_python(stub, name, probe, marker)) == expected
+    print("Verified stopped image replacement, explicit resume and original data", flush=True)
+
     # This generation exits on a marker; an explicit later Start runs it again.
     handoff = stop_and_retain(source)
     trigger = HOME + "/finish-command"
@@ -338,16 +375,6 @@ def proof(stub, core, custom):
         "agents.x-k8s.io", "v1beta1", NAMESPACE, "sandboxes", owner["name"]
     )
     assert cr["metadata"]["uid"] == owner["uid"]
-
-    def restart():
-        stub.StartSandbox(
-            pb.StartSandboxRequest(workspace_scope=SELECTOR, name=name), timeout=90
-        )
-        until(
-            "explicit restart",
-            lambda: stub.GetSandbox(query, timeout=10).sandbox.status.phase
-            == pb.SANDBOX_PHASE_READY,
-        )
 
     pods = pods_using_claim()
     with client.ApiClient() as api:

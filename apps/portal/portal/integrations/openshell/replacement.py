@@ -10,7 +10,7 @@ from kubernetes.client import ApiException
 from openshell._proto import openshell_pb2 as pb
 from openshell._proto import sandbox_pb2 as spb
 
-from ...storage import OPENSHELL_WORKSPACE_REPLACEMENT
+from ...storage import OPENSHELL_IMAGE_REPLACEMENT, OPENSHELL_WORKSPACE_REPLACEMENT, Conflict
 from ..kubernetes.metadata import native_errors
 from . import volumes
 from .client import scope
@@ -21,14 +21,38 @@ from .workspace_handoff import HANDOFF, WorkspaceHandoff
 RESIZE = volumes.PREFIX + "resize-operation"
 
 
+class ReviewRequired(Conflict):
+    """The catalog changed while the original VM still owns its workspace."""
+
+
 @native_errors
-def plan(backend, record):
+def plan(backend, record, *, target_profile=None, image=None):
     if record.operation or record.requested_mode != "suspended":
         raise HTTPException(
             409, "Wait for suspension and other sandbox operations to finish"
         )
     source = inspect_bound_source(backend, record)
     check_configuration(backend, record, record.provider_manifest)
+    if target_profile is not None:
+        spec = deepcopy(record.provider_manifest["spec"])
+        template = spec["template"]
+        if template.get("driver_config") != volumes.workspace_driver_config(
+            source["workspace_claim"], source["home"]
+        ):
+            raise HTTPException(409, "Unexpected workspace driver configuration")
+        verify_image(backend.bound_resource(record.binding), image["source"])
+        template["image"] = image["target"]
+        target_profile["spec"] = spec
+        target_profile["image_workspace"] = {
+            k: source[k] for k in ("workspace_claim", "workspace_uid", "persistent_volume", "home")
+        }
+        return {
+            "method": OPENSHELL_IMAGE_REPLACEMENT,
+            "phase": "replace",
+            "source": source,
+            "source_revision": record.profile_snapshot["revision"],
+            "target_profile": target_profile,
+        }
     return {
         "method": OPENSHELL_WORKSPACE_REPLACEMENT,
         "source": source,
@@ -77,11 +101,21 @@ def gateway_allocation(backend, record):
         return None
 
 
+def verify_image(cr, expected):
+    containers = cr["spec"]["podTemplate"]["spec"]["containers"]
+    if [c.get("image") for c in containers if c["name"] == "agent"] != [expected]:
+        raise HTTPException(409, "OpenShell agent image differs from the reviewed image")
+
+
 def workspace(backend, record):
-    pvc = backend.volumes.verify(record.provider_manifest, backend.volumes.read(record.provider_manifest))
-    src = record.operation.parameters["source"]
+    return verify_workspace(backend, record.provider_manifest, record.operation.parameters["source"])
+
+
+def verify_workspace(backend, resource, src):
+    pvc = backend.volumes.verify(resource, backend.volumes.read(resource))
     if (
-        pvc["metadata"]["uid"] != src["workspace_uid"]
+        pvc["metadata"]["name"] != src["workspace_claim"]
+        or pvc["metadata"]["uid"] != src["workspace_uid"]
         or pvc["spec"].get("volumeName") != src["persistent_volume"]
         or pvc.get("status", {}).get("phase") != "Bound"
     ):
@@ -92,11 +126,11 @@ def workspace(backend, record):
 
 
 @native_errors
-def run(backend, record, check):
+def run(backend, record, check, remember_target):
     op = record.operation
     src = op.parameters["source"]
     if not backend.can_replace(record.provider_manifest):
-        raise HTTPException(409, "A portal-managed workspace is required for resize")
+        raise HTTPException(409, "A portal-managed workspace is required for replacement")
     handoff = WorkspaceHandoff(
         record.scope,
         src["workspace_claim"],
@@ -119,8 +153,24 @@ def run(backend, record, check):
     ):
         raise HTTPException(409, "OpenShell gateway workspace ownership changed")
     original = deepcopy(record.provider_manifest)
-    original["spec"]["template"]["resources"] = op.parameters["source_resources"]
+    updating = op.parameters["method"] == OPENSHELL_IMAGE_REPLACEMENT
+    if updating:
+        target = op.parameters["target_profile"]
+        expected = deepcopy(original["spec"])
+        expected["template"]["image"] = target["spec"]["template"]["image"]
+        if (
+            expected != target["spec"]
+            or record.profile_snapshot["revision"] != op.parameters["source_revision"]
+        ):
+            raise HTTPException(409, "Saved workload changed during image replacement")
+    else:
+        original["spec"]["template"]["resources"] = op.parameters["source_resources"]
     native = gateway_allocation(backend, record)
+    target_id = op.parameters.get("target_id")
+    if target_id and (native is None or native.metadata.id != target_id):
+        raise HTTPException(
+            409, "Recorded replacement is missing or changed. Operator recovery required"
+        )
     source_id = record.binding.reference["sandbox_id"]
     if native and native.metadata.id == source_id:
         if native.status.phase == pb.SANDBOX_PHASE_DELETING:
@@ -129,6 +179,8 @@ def run(backend, record, check):
         native = gateway_allocation(backend, record)
         if native and native.metadata.id == source_id:
             return None
+    if updating:
+        record = record.model_copy(update={"manifest": {**record.manifest, "spec": target["spec"]}})
     if native is None:
         native = create_target(backend, record, handoff, check)
         if native is None:
@@ -144,6 +196,11 @@ def run(backend, record, check):
             409,
             "Cannot confirm the replacement VM identity",
         )
+    if updating:
+        if not target_id:
+            remember_target(native.metadata.id)
+        if main_process_result(native.status) or native.status.phase == pb.SANDBOX_PHASE_ERROR:
+            raise HTTPException(409, "Replacement startup failed or exited. Inspect the existing runtime")
     if native.status.phase in {
         pb.SANDBOX_PHASE_STARTING,
         pb.SANDBOX_PHASE_PROVISIONING,
@@ -158,6 +215,8 @@ def run(backend, record, check):
     )
     status = backend.native(stopped).status
     if main_process_result(status):
+        if updating:
+            raise HTTPException(409, "Replacement startup exited before suspension")
         volumes.verify_inactive_consumers(
             stopped, backend.volumes.workspace_pods(stopped)
         )
@@ -170,6 +229,10 @@ def run(backend, record, check):
         )
     else:
         return None
+    if updating:
+        if stopped["spec"].get("operatingMode") != "Suspended":
+            return None
+        verify_image(stopped, target["spec"]["template"]["image"])
     verify_mount(stopped, src["workspace_claim"], src["home"])
     backend.validate_created(stopped, record.provider_manifest)
     if backend.drift(record.provider_manifest, stopped):
@@ -200,8 +263,16 @@ def retire_source(backend, record, original, handoff, check):
         )
     ):
         raise HTTPException(
-            409, "Source VM or workspace changed since resize was requested"
+            409, "Source VM or workspace changed since replacement was requested"
         )
+    if record.operation.parameters["method"] == OPENSHELL_IMAGE_REPLACEMENT:
+        target = record.operation.parameters["target_profile"]
+        verify_image(cr, original["spec"]["template"]["image"])
+        # After retention, finish the exact reviewed target even during a catalog rollout.
+        if not workspace(backend, record)["metadata"].get("annotations", {}).get(HANDOFF):
+            latest = backend.store.profiles.items.get(target["id"])
+            if not latest or latest.revision != target["revision"]:
+                raise ReviewRequired("Profile revision changed. Review the update again")
     check()
     handoff.transfer(backend.catalog.core, backend.catalog.custom)
     # Read back the committed retention before issuing the name-based deletion.

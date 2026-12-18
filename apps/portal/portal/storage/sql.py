@@ -17,7 +17,8 @@ from alembic.util.exc import CommandError
 from pydantic import ValidationError
 
 from . import (
-    OPENSHELL_WORKSPACE_REPLACEMENT,
+    OPENSHELL_IMAGE_REPLACEMENT,
+    OPENSHELL_REPLACEMENTS,
     Conflict,
     Lease,
     ManifestUpdate,
@@ -898,7 +899,7 @@ class SQLMetadataStore:
             or current.requested_mode != "suspended"
             or not current.operation
             or current.operation.kind != "configure"
-            or current.operation.parameters.get("method") != OPENSHELL_WORKSPACE_REPLACEMENT
+            or current.operation.parameters.get("method") not in OPENSHELL_REPLACEMENTS
             or current.operation.parameters.get("source", {}).get("native_uid")
             != current.binding.key
         ):
@@ -907,13 +908,23 @@ class SQLMetadataStore:
             )
         return current, revision
 
-    def resume_replacement(self, sandbox_id, *, expected_revision, lease, operation_id):
+    def resume_replacement(
+        self, sandbox_id, *, expected_revision, lease, operation_id, target_id=None
+    ):
         with self._transaction(write=True) as connection:
             current, revision = self._replacement(
                 connection, sandbox_id, expected_revision, lease, operation_id
             )
             parameters = dict(current.operation.parameters)
             parameters.pop("_error", None)
+            if target_id is not None:
+                if (
+                    parameters["method"] != OPENSHELL_IMAGE_REPLACEMENT
+                    or parameters.get("target_id", target_id) != target_id
+                    or not target_id
+                ):
+                    raise Conflict("Replacement target changed")
+                parameters.update(phase="verify", target_id=target_id)
             operation = current.operation.model_copy(
                 update={"state": "pending", "parameters": parameters}
             )
@@ -947,6 +958,17 @@ class SQLMetadataStore:
                 )
             ):
                 raise Conflict("Invalid native identity for replacement")
+            updates = {}
+            params = current.operation.parameters
+            if params["method"] == OPENSHELL_IMAGE_REPLACEMENT:
+                target = params["target_profile"]
+                if binding.reference["sandbox_id"] != params.get("target_id"):
+                    raise Conflict("Unverified replacement target")
+                if current.profile_snapshot["revision"] != params["source_revision"]:
+                    raise Conflict("Applied profile changed during replacement")
+                # Merge against the locked row so concurrent integration edits survive.
+                updates["manifest"] = {**current.manifest, "spec": target["spec"]}
+                updates["profile_snapshot"] = target
             self._revise(
                 connection,
                 sandbox_id,
@@ -955,6 +977,7 @@ class SQLMetadataStore:
                 native_reference=binding.reference,
                 resource_usage=resource_usage,
                 operation=None,
+                **updates,
             )
             return self._record(connection, sandbox_id)
 

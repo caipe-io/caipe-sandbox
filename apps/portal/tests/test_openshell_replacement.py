@@ -13,7 +13,9 @@ from kubernetes import client
 from kubernetes.client import ApiException
 from openshell._proto import openshell_pb2 as pb
 from portal.integrations.openshell.workspace_handoff import HANDOFF
+from portal.storage import Conflict
 from test_openshell import runtime_class  # noqa: F401
+from test_openshell_image_update import TARGET, catalog
 from test_openshell_resize_preflight import stopped  # noqa: F401
 from test_portal import OWNER
 
@@ -83,6 +85,30 @@ def begin(resize):
         result = store.configure(vm.name, OWNER, size)
     assert result.state == "Resizing" and result.message == "Resize requested"
     assert result.record.binding == vm.record.binding
+
+
+def update_image(resize, **overrides):
+    store, vm, *_ = resize
+    catalog(store, TARGET)
+    current = store.get(str(vm.record.id), OWNER)
+    request = {
+        "uid": current.uid,
+        "revision": current.record.revision,
+        "profile_revision": store.profiles.get().revision,
+        "target_image": TARGET,
+    }
+    return store.replace_profile_image(vm.record.id, OWNER, **{**request, **overrides})
+
+
+def queue(resize, kind):
+    if kind == "resize":
+        return begin(resize)
+    store = resize[0]
+    with patch.object(
+        store, "settings", replace(store.settings, reconcile_interval_seconds=30)
+    ):
+        result = update_image(resize)
+    assert result.state == "Updating" and result.message == "Image update requested"
 
 
 @pytest.mark.parametrize(
@@ -159,9 +185,10 @@ def test_namespace_revocation_preserves_source_and_workspace(resize, monkeypatch
 
 
 @pytest.mark.parametrize(
-    "interrupt", ["queued", "deleted", "created", "transferred", "committed"]
+    "interrupt", ["queued", "retained", "deleted", "created", "transferred", "committed"]
 )
-def test_separate_replica_resumes_with_existing_route(resize, monkeypatch, interrupt):
+@pytest.mark.parametrize("kind", ["resize", "image"])
+def test_separate_replica_resumes_with_existing_route(resize, monkeypatch, interrupt, kind):
     from portal.sandboxes import Store
     from portal.storage import open_store
     from portal.storage.database import DatabaseSettings
@@ -182,9 +209,10 @@ def test_separate_replica_resumes_with_existing_route(resize, monkeypatch, inter
         store.metadata.get_sandbox(key).revision,
     )
     disk_uid = pvc["metadata"]["uid"]
-    begin(resize)
+    queue(resize, kind)
     if interrupt != "queued":
         obj, method = {
+            "retained": (native, "DeleteSandbox"),
             "deleted": (native, "DeleteSandbox"),
             "created": (native, "CreateSandbox"),
             "transferred": (store.metadata, "finish_replacement"),
@@ -193,7 +221,7 @@ def test_separate_replica_resumes_with_existing_route(resize, monkeypatch, inter
         original = getattr(obj, method)
 
         def lost(*args, **kwargs):
-            if interrupt != "transferred":
+            if interrupt not in {"retained", "transferred"}:
                 original(*args, **kwargs)
             raise SystemExit("Lost controller")
 
@@ -201,6 +229,12 @@ def test_separate_replica_resumes_with_existing_route(resize, monkeypatch, inter
             m.setattr(obj, method, lost)
             with pytest.raises(SystemExit, match="Lost controller"):
                 store.retry(str(key), OWNER)
+    pending = store.metadata.get_sandbox(key)
+    if kind == "image" and interrupt != "committed":
+        assert pending.binding == vm.record.binding
+        assert pending.provider_manifest == vm.record.provider_manifest
+        assert pending.profile_snapshot == vm.record.profile_snapshot
+        assert pending.operation.parameters["target_profile"]["spec"]["template"]["image"] == TARGET
     settings = store._backend(vm.record).settings
     replica = Store(
         settings,
@@ -214,11 +248,21 @@ def test_separate_replica_resumes_with_existing_route(resize, monkeypatch, inter
         ),
     )
     replica.integrations.items["openShell"].gateway = store._backend(vm.record).gateway
+    if interrupt == "queued":
+        replica.profiles = store.profiles
     try:
         final = replica.retry(str(key), OWNER)
         assert not final.record.operation and final.uid != vm.uid
         assert final.record.id == key and final.requested_mode == "Suspended"
-        assert final.record.profile_snapshot == vm.record.profile_snapshot
+        if kind == "image":
+            snapshot = final.record.profile_snapshot
+            assert snapshot["revision"] == store.profiles.get().revision
+            assert snapshot["creation_revision"] == vm.record.profile_snapshot["revision"]
+            assert snapshot["spec"] == final.record.provider_manifest["spec"]
+            assert snapshot["spec"]["template"]["image"] == TARGET
+            assert final.allocation == vm.allocation
+        else:
+            assert final.record.profile_snapshot == vm.record.profile_snapshot
         assert pvc["metadata"]["uid"] == disk_uid
         assert pvc["spec"]["volumeName"] == "bound-test-volume"
         assert HANDOFF not in pvc["metadata"]["annotations"]
@@ -250,11 +294,12 @@ def test_legacy_mount_mismatch_blocks_before_retention(resize):
 
 
 @pytest.mark.parametrize("change", ["missing", "same-name-new-disk", "rebound"])
+@pytest.mark.parametrize("kind", ["resize", "image"])
 def test_missing_original_disk_never_provisions_an_empty_replacement(
-    resize, monkeypatch, change
+    resize, monkeypatch, change, kind
 ):
     store, vm, kube, native, pvc, _ = resize
-    begin(resize)
+    queue(resize, kind)
     original_uid = pvc["metadata"]["uid"]
     original_delete = native.DeleteSandbox
 
@@ -383,3 +428,95 @@ def test_command_exits_during_resize(
     assert native.sandboxes[vm.scope, vm.name].status.exit_code == exit_code
     store.mode(vm.name, OWNER, "Running")
     assert native.sandboxes[vm.scope, vm.name].status.phase == pb.SANDBOX_PHASE_READY
+
+
+@pytest.mark.parametrize("stale", ["uid", "revision", "profile_revision", "target_image"])
+def test_image_replacement_requires_exact_approval(resize, stale):
+    store, vm, _, native, pvc, _ = resize
+    before = deepcopy(pvc)
+    with pytest.raises(HTTPException, match="Review"):
+        update_image(resize, **{stale: "stale"})
+    assert not store.metadata.get_sandbox(vm.record.id).operation
+    assert native.create_calls == 1 and pvc == before
+
+
+def test_catalog_changed_before_handoff_leaves_source_owned(resize):
+    store, vm, _, native, pvc, _ = resize
+    queue(resize, "image")
+    catalog(store, TARGET[:-1] + "b")
+    with pytest.raises(Conflict, match="Profile revision changed"):
+        store.retry(vm.name, OWNER)
+    assert not store.metadata.get_sandbox(vm.record.id).operation
+    assert pvc["metadata"]["ownerReferences"][0]["uid"] == vm.uid
+    assert native.create_calls == 1
+
+
+def test_cutover_preserves_late_integration_edits_and_fences_old_request(resize, monkeypatch):
+    store, vm, _, native, _, _ = resize
+    queue(resize, "image")
+    old = store.metadata.get_sandbox(vm.record.id)
+    finish = store.metadata.finish_replacement
+
+    def concurrent_edit(key, *args, **kwargs):
+        store.metadata.save_mcp(
+            key, {"enabled": True}, expected_revision=store.metadata.get_sandbox(key).revision
+        )
+        return finish(key, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(store.metadata, "finish_replacement", concurrent_edit)
+        assert not store.reconcile_resources()
+    final = store.get(vm.name, OWNER)
+    assert final.record.mcp.enabled and not final.record.operation
+    begin((store, final, *resize[2:]))
+    with pytest.raises(Conflict, match="operation changed"):
+        store._perform_attempt(old)
+    assert native.create_calls == 2
+
+
+def test_image_verification_requires_original_workspace_and_live_digest(resize, monkeypatch):
+    store, vm, kube, native, pvc, _ = resize
+    stopped = update_image(resize)
+    assert store.configuration(stopped)["image_verification"] == "pending"
+    assert not store.configuration(stopped)["profile_changes"]["updated"]
+    running = store.mode(vm.name, OWNER, "Running")
+    pod = kube.read_namespaced_pod(vm.name, vm.scope)
+    agent = SimpleNamespace(name="agent", ready=True, image_id="unconfirmed")
+    pod.status.container_statuses = [agent]
+    monkeypatch.setattr(kube, "read_namespaced_pod", lambda *a, **k: pod)
+    assert store.configuration(running)["image_verification"] == "unverified"
+    agent.image_id = "docker-pullable://" + TARGET
+    assert store.configuration(running)["image_verification"] == "verified"
+    pvc["spec"]["volumeName"] = "different-volume"
+    assert store.configuration(running)["image_verification"] == "unverified"
+    store.mode(vm.name, OWNER, "Suspended")
+    with pytest.raises(HTTPException, match="disk identity"):
+        store.mode(vm.name, OWNER, "Running")
+    assert native.create_calls == 2
+    assert sum(call[0] == "start" for call in native.calls) == 1
+
+
+def test_failed_image_boot_cannot_allocate_another_target(resize, monkeypatch):
+    store, vm, _, native, pvc, _ = resize
+    create = native.CreateSandbox
+
+    def failed(*args, **kwargs):
+        create(*args, **kwargs)
+        target = native.sandboxes[vm.scope, vm.name]
+        target.status.phase = pb.SANDBOX_PHASE_ERROR
+        return pb.SandboxResponse(sandbox=target)
+
+    monkeypatch.setattr(native, "CreateSandbox", failed)
+    with pytest.raises(HTTPException, match="startup failed"):
+        update_image(resize)
+    pending = store.get(vm.name, OWNER)
+    assert "startup failed" in pending.message
+    assert pending.record.operation.state == "needs_attention"
+    assert pending.record.operation.parameters["phase"] == "verify"
+    assert pending.record.provider_manifest == vm.record.provider_manifest
+    with pytest.raises(HTTPException, match="startup failed"):
+        store.retry(vm.name, OWNER)
+    del native.sandboxes[vm.scope, vm.name]
+    with pytest.raises(HTTPException, match="missing or changed"):
+        store.retry(vm.name, OWNER)
+    assert native.create_calls == 2 and pvc["metadata"]["annotations"][HANDOFF]

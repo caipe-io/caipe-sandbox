@@ -1,7 +1,7 @@
 """Native OpenShell gateway integration."""
 
 from ...names import sandbox_name as sandbox_name
-from ...storage import OPENSHELL_WORKSPACE_REPLACEMENT, SandboxRecord
+from ...storage import OPENSHELL_IMAGE_REPLACEMENT, OPENSHELL_REPLACEMENTS, SandboxRecord
 from ..status import OperationStatus
 from . import policy as policy
 from . import profile
@@ -23,12 +23,14 @@ def is_workspace_replacement(record: SandboxRecord) -> bool:
         record.provider == key
         and record.operation
         and record.operation.kind == "configure"
-        and record.operation.parameters.get("method") == OPENSHELL_WORKSPACE_REPLACEMENT
+        and record.operation.parameters.get("method") in OPENSHELL_REPLACEMENTS
     )
 
 
 def operation_status(record: SandboxRecord) -> OperationStatus | None:
     if is_workspace_replacement(record):
+        if record.operation.parameters["method"] == OPENSHELL_IMAGE_REPLACEMENT:
+            return OperationStatus("Updating", "Image update requested")
         return OperationStatus("Resizing", "Resize requested")
     return None
 
