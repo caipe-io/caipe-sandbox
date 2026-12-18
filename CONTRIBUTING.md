@@ -44,7 +44,7 @@ should not add product-specific policy to core routes or storage.
 
 ## CI and releases
 
-There is one workflow, `.github/workflows/ci.yml`, using GitHub-hosted runners:
+The main workflow, `.github/workflows/ci.yml`, uses GitHub-hosted runners:
 
 1. Verify Python (SQLite/PostgreSQL), browser, packaged charts and documentation.
 2. Build portal/default images on native Linux amd64 and arm64 runners. Audit
@@ -52,7 +52,32 @@ There is one workflow, `.github/workflows/ci.yml`, using GitHub-hosted runners:
 3. On main or a version tag only, push the tested images to GHCR, combine their
    platform manifests and package the chart with those exact image digests.
 
-Fork PRs need no organization secrets and publish nothing. Main publishes
+### Test an unmerged portal in dev
+
+Use a same-repository branch named `dev-image/<topic>` and open a PR against
+`main`. Drafts work. Only use this prefix for trusted work intended for dev.
+Ordinary PRs and forks publish nothing. After tests, docs and both architecture
+scans pass, **Publish temporary portal image** combines the already scanned
+portal images from that run. It publishes only to
+`ghcr.io/<owner>/caipe-sandbox-portal-pr`. The run summary identifies the PR
+head, tested merge SHA and Helm `image.repository` and `image.digest` values.
+
+1. Check the head against the PR. Use the exact digest from the successful run.
+   For a private package, configure registry read access in the test cluster.
+2. Keep the current chart for compatible changes. For chart changes, use the
+   `chart-preview` artifact from the same run in an isolated install. Test schema
+   changes against a disposable database before upgrading a shared environment.
+3. Revert both image overrides after testing. Refresh or remove the pin before
+   14 days. The daily cleanup targets only expired PR versions in the temporary
+   package. Artifact retention is separate.
+
+No cluster credentials or deployment steps belong in the PR workflow. Rehearse
+the final main or release digests in dev before promoting those same pins
+together. Never promote the temporary package to production.
+
+### Releases
+
+Main publishes
 `sha-<commit>` image tags and a unique `<chart version>-dev.<commit>` OCI chart.
 For a release, update the main chart's `version` and `appVersion` together, merge
 that change, then push a matching `vMAJOR.MINOR.PATCH` tag. The workflow rejects
