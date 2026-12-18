@@ -435,10 +435,11 @@ class Store:
                     )
                     if image:
                         result["image_update"] = image
-                        raise ValueError(
+                        result["blocked"] = (
                             "This image change requires runtime replacement. "
                             "Profile sync cannot replace the runtime."
                         )
+                        return result, retained
                 raise ValueError(
                     "This profile changes the native workload. Create a sandbox with the new profile."
                 )
@@ -446,6 +447,55 @@ class Store:
             result["blocked"] = str(getattr(exc, "detail", exc))
             return result, {}
         return result, retained
+
+    def _adopt_profile(self, snapshot, revision, retained):
+        latest = self.profiles.get(snapshot["id"], revision)
+        snapshot.setdefault("creation_revision", snapshot["revision"])
+        snapshot.update(
+            definition=latest.snapshot_definition(), revision=latest.revision, overrides=retained
+        )
+
+    def replace_profile_image(
+        self, sandbox_id, owner, *, uid, revision, profile_revision, target_image
+    ):
+        """Start a reviewed, stopped OpenShell update. No implicit power change."""
+        from .integrations.openshell import replacement
+
+        sandbox = self.check_access(self.get(str(sandbox_id), owner))
+        record = sandbox.record
+        if (
+            str(record.id) != str(sandbox_id)
+            or record.owner != owner
+            or record.provider != "openShell"
+            or sandbox.uid != uid
+            or record.revision != revision
+            or not sandbox.reference
+            or record.operation
+            or record.requested_mode != "suspended"
+        ):
+            raise HTTPException(409, "Review the stopped sandbox again")
+        changes, retained = self._profile_sync_plan(sandbox)
+        image = changes.get("image_update")
+        if (
+            not image
+            or image["target"] != target_image
+            or changes["latest_revision"] != profile_revision
+        ):
+            raise HTTPException(409, "Profile or image changed. Review the update again")
+        target = deepcopy(applied(sandbox))
+        self._adopt_profile(target, profile_revision, retained)
+        parameters = replacement.plan(
+            self._backend(record), record, target_profile=target, image=image
+        )
+        if len(encoded(target).encode()) > MAX_SNAPSHOT_BYTES:
+            raise HTTPException(422, "Profile settings exceed the snapshot limit")
+        record = self._begin(
+            sandbox, "configure", record.provider_manifest, "Suspended", owner,
+            parameters=parameters,
+        )
+        if self.settings.reconcile_interval_seconds:
+            return self._observe(record)
+        return self._perform(record)
 
     def save_profile(self, sandbox, request, *, sync=False):
         self.check_access(sandbox)
@@ -482,11 +532,7 @@ class Store:
                 raise HTTPException(
                     409, changes["blocked"] or "Profile changed; review again"
                 )
-            latest = self.profiles.get(snapshot["id"], request.profile_revision)
-            snapshot.setdefault("creation_revision", snapshot["revision"])
-            snapshot.update(
-                definition=latest.snapshot_definition(), revision=latest.revision, overrides=retained
-            )
+            self._adopt_profile(snapshot, request.profile_revision, retained)
         else:
             fields = profile_fields.descriptors(base)
             values = dict(snapshot.get("overrides", {}))
@@ -550,6 +596,7 @@ class Store:
             )
             result["profile"] = public
             result["creation"] = {**snapshot, "definition": public}
+            result["creation"].pop("image_workspace", None)
         return result
 
     def check_access(self, sandbox):
@@ -879,7 +926,22 @@ class Store:
                     owner.check()
                     self._check_operation_access(record)
 
-                binding = replacement.run(backend, record, check)
+                def remember_target(target_id):
+                    check()
+                    self.metadata.resume_replacement(
+                        record.id, expected_revision=record.revision,
+                        target_id=target_id, **fence,
+                    )
+
+                try:
+                    binding = replacement.run(backend, record, check, remember_target)
+                except replacement.ReviewRequired:
+                    owner.check()
+                    self.metadata.finish_operation(
+                        record.id, expected_revision=record.revision,
+                        resource_usage=record.resource_usage, **fence,
+                    )
+                    raise
                 if binding is None:
                     if operation.state == "needs_attention":
                         check()
@@ -935,6 +997,10 @@ class Store:
                     size = backend.allocation(record.provider_manifest)
                     backend.configure(observed.reference, size)
                 elif operation.kind == "mode":
+                    if record.requested_mode == "running":
+                        verify = getattr(backend, "verify_resume", None)
+                        if verify:
+                            verify(observed.reference, record.profile_snapshot)
                     backend.mode(
                         observed.reference,
                         record.requested_mode.title(),

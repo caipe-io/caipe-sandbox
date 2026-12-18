@@ -132,7 +132,11 @@ class Native:
                     "podTemplate": {
                         "spec": {
                             "runtimeClassName": "kata-dev",
-                            "containers": [{"name": "agent", "resources": resources}],
+                            "containers": [{
+                                "name": "agent",
+                                "image": request.spec.template.image,
+                                "resources": resources,
+                            }],
                         }
                     },
                     "volumeClaimTemplates": [
