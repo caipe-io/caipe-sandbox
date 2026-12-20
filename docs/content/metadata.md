@@ -65,11 +65,19 @@ The schema lives in `apps/portal/portal/storage/schema.py`. Versioned DDL lives 
 
 | Table               | Purpose                                                                                                                                             |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sandboxes`         | Identity, owner/scope, applied profile, intended manifest, native binding, requested mode, accounting, pending operation, revisions and timestamps. |
+| `sandboxes`         | Identity, owner/scope, applied profile, intended manifest, native binding, requested mode, accounting, approved update schedule, pending operation, revisions and timestamps. |
 | `scope_grants`      | Namespace-scoped view/shell grants, separate from VM ownership.                                                                                     |
 | `creation_requests` | Creator/request-ID association and input fingerprint, so a repeated creation can resolve to the original allocation.                                |
 | `portal_controls`   | Global and per-user restrictions, announcements and namespace controls/policy definitions.                                                          |
 | `portal_leases`     | Renewable ownership of operation and maintenance work across portal replicas.                                                                       |
+
+Before deploying a release that introduces `0015_scheduled_updates`, use the
+`Recreate` migration procedure below. Existing rows start with no approval.
+An approval retains the owner and reviewed source and target identities without
+a session cookie or access token. Before starting, the controller checks current
+sandbox and namespace permissions and platform controls. It cannot detect
+external group changes that only appear at the next identity-provider login.
+Use portal restrictions to block work immediately.
 
 The pending operation is JSON on the sandbox row, not a separate append-only
 history table. Completion clears it; retirement sets `deleted_at`. Keep action
@@ -107,7 +115,8 @@ sandboxes.
 | Periodic configuration sync | Default interval is 30 seconds; `settings.reconcileIntervalSeconds: 0` disables it. Replicas coordinate through shared leases.                                                   |
 | Direct Agent Sandbox        | Checks the bound, existing Sandbox CR and conditionally patches supported saved spec/metadata. Its controller manages the underlying Pods/claims.                                |
 | OpenShell                   | Exposes native drift, identity checks and policy operations. It currently has no general `reconcile` method, so periodic/manual configuration sync is not universally available. |
-| Profile revision update | **Sandbox Update → Update now** adopts compatible settings on a stopped VM. A [reviewed OpenShell image update](./profiles.md#update-an-openshell-image) records the remaining boot check alongside the new binding when the sandbox was running. |
+| Profile revision update | **Update available → Update now** adopts compatible settings on a stopped VM. A [reviewed OpenShell image update](./profiles.md#update-an-openshell-image) records the remaining boot check alongside the new binding when the sandbox was running. |
+| Scheduled update | Schema `0015_scheduled_updates` adds one nullable JSON column. The approved target, source fingerprint and start window are separate from active operations. A revision-checked write consumes the schedule when work starts. |
 | Manual drift repair | **Reapply saved configuration** restores the saved native intent where the provider supports reconciliation. Native UID, saved revision and pending-operation checks protect the write. |
 | Administrative maintenance  | A separate loop retries supported access enforcement and eligible namespace cleanup, with a ten-second delay, when configured.                                                   |
 

@@ -187,7 +187,7 @@ export const groups = [
     "platform-operations",
     "deployment",
     "Portal limits & workers",
-    /^settings\.(maxSandboxesPerUser|terminalIoWorkers|reconcileIntervalSeconds|operationLeaseSeconds)/,
+    /^settings\.(maxSandboxesPerUser|terminalIoWorkers|scheduledUpdates|reconcileIntervalSeconds|operationLeaseSeconds)/,
     "Platform operator",
     ["portal", "database"],
     "API validation, shared database reservations, leases and reconciliation. These settings do not define in-guest agent permissions.",
@@ -462,6 +462,10 @@ const notes = {
     "Maximum non-deleted allocations per creator across namespaces/providers, including suspended and unresolved creations. 0 disables this count limit. Chart default is 0, not the pilot's environment-specific 5.",
   "settings.terminalIoWorkers":
     "Blocking terminal-I/O workers per portal process, separate from management/database workers. This is not a terminal session count limit.",
+  "settings.scheduledUpdates.maxHoursInAdvance":
+    "How far ahead the owner may schedule an update, measured from submission. Defaults to 48 hours.",
+  "settings.scheduledUpdates.maxDelayHours":
+    "How late work may start after the chosen time. Defaults to 48 hours. A missed window requires new approval.",
   "settings.reconcileIntervalSeconds":
     "Periodic reconciliation of supported native Kubernetes resources against saved intent. 0 disables automatic reconciliation; unsupported integrations are not automatically repaired.",
   "settings.operationLeaseSeconds":
@@ -669,6 +673,8 @@ const envValues = {
   DATABASE_BACKEND: "Derived from database mode by Helm",
   OPERATION_LEASE_SECONDS: "settings.operationLeaseSeconds",
   TERMINAL_IO_WORKERS: "settings.terminalIoWorkers",
+  SCHEDULED_UPDATES_MAX_HOURS_IN_ADVANCE: "settings.scheduledUpdates.maxHoursInAdvance",
+  SCHEDULED_UPDATES_MAX_DELAY_HOURS: "settings.scheduledUpdates.maxDelayHours",
   RECONCILE_INTERVAL_SECONDS: "settings.reconcileIntervalSeconds",
   MAX_SANDBOXES_PER_USER: "settings.maxSandboxesPerUser",
   RECIPIENT_DIRECTORY: "settings.recipientDirectory",
@@ -768,6 +774,16 @@ const stateNotes = {
     "Namespace-scoped view/shell grants presented with the record. Sharing applies to the namespace; it does not grant arbitrary lifecycle ownership.",
   "record.control":
     "Saved per-sandbox administrator restrictions and notice. These do not rewrite the profile.",
+  "record.scheduled_update.version": "Unique version required to reschedule or cancel this approval.",
+  "record.scheduled_update.owner": "Sandbox owner who authorized the scheduled update.",
+  "record.scheduled_update.scheduled_for": "Chosen start as UTC epoch seconds.",
+  "record.scheduled_update.latest_start": "Last approved start boundary as UTC epoch seconds. A shorter platform window takes precedence.",
+  "record.scheduled_update.profile_revision": "Exact approved target profile revision.",
+  "record.scheduled_update.target_image": "Approved image pinned by digest for an image replacement.",
+  "record.scheduled_update.source": "Fingerprint of the reviewed source workload, binding and applicable volume identity.",
+  "record.scheduled_update.running": "Whether approval includes restarting a running sandbox.",
+  "record.scheduled_update.via_mcp": "Whether the owner scheduled through MCP. Revoking MCP access pauses this approval.",
+  "record.scheduled_update.review_required": "Work is paused pending a fresh owner review.",
   "record.operation.kind":
     "Journaled create/configure/mode/delete/integration action awaiting confirmation or recovery.",
   "record.operation.request_id":

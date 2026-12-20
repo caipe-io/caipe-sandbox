@@ -39,7 +39,7 @@ from .inventory import Sandbox
 from .namespace_access import NamespaceAccess
 from .namespaces import namespace_config
 from .integrations import profile_backend
-from . import profile_fields
+from . import profile_fields, scheduled_updates
 from .profiles import MAX_SNAPSHOT_BYTES, Profile, Profiles, applied, encoded, helper
 from .resources import Allocation
 from .storage import (
@@ -306,11 +306,15 @@ class Store:
             ) or self.metadata.find_sandbox(name, scope_owner=owner)
         if record is None or owner not in {record.owner, record.scope_owner}:
             raise HTTPException(404, "Sandbox not found")
+        self._require_grant(record, actor, shell)
+        return self._observe(record)
+
+    @staticmethod
+    def _require_grant(record, actor, shell):
         if actor not in {record.owner, record.scope_owner} and record.grants.get(
             actor
         ) not in ({"shell"} if shell else {"view", "shell"}):
             raise HTTPException(404, "Sandbox not found")
-        return self._observe(record)
 
     def shared_list(self, actor, owner):
         return self._observed(
@@ -328,9 +332,10 @@ class Store:
         ]
         snapshot = applied(sandbox)
         profile = Profile.model_validate(snapshot["definition"]) if snapshot else None
-        latest = self.profiles.items.get(snapshot["id"]) if snapshot else None
         updating = image_update.active(sandbox.record)
-        row["profile_update"] = bool(not updating and latest and latest.revision != snapshot["revision"])
+        row["profile_update"] = bool(not updating and scheduled_updates.available(self, sandbox.record))
+        if sandbox.record.scheduled_update:
+            row["scheduled_update"] = scheduled_updates.status(self, sandbox.record)
         if updating:
             op = sandbox.record.operation
             row["operation"].update(
@@ -473,9 +478,21 @@ class Store:
         owner_update=False,
     ):
         """Only explicit owner approval can interrupt a running sandbox."""
+        sandbox = self.check_access(self.get(str(sandbox_id), owner))
+        if sandbox.record.scheduled_update:
+            raise HTTPException(409, "Cancel the scheduled update first")
+        parameters = self.plan_image_update(
+            sandbox, sandbox_id, owner, uid=uid, revision=revision, profile_revision=profile_revision,
+            target_image=target_image, owner_update=owner_update,
+        )
+        return self.start_image_update(sandbox, parameters)
+
+    def plan_image_update(
+        self, sandbox, sandbox_id, owner, *, uid, revision, profile_revision, target_image,
+        owner_update=True,
+    ):
         from .integrations.openshell import replacement
 
-        sandbox = self.check_access(self.get(str(sandbox_id), owner))
         record = sandbox.record
         if (
             str(record.id) != str(sandbox_id)
@@ -509,15 +526,20 @@ class Store:
             parameters["deadline"] = time.time() + image_update.WINDOW
         if len(encoded(target).encode()) > MAX_SNAPSHOT_BYTES:
             raise HTTPException(422, "Profile settings exceed the snapshot limit")
+        return parameters
+
+    def start_image_update(self, sandbox, parameters):
         record = self._begin(
-            sandbox, "configure", record.provider_manifest, sandbox.requested_mode, owner,
-            parameters=parameters,
+            sandbox, "configure", sandbox.record.provider_manifest, sandbox.requested_mode,
+            sandbox.owner, parameters=parameters,
         )
         if self.settings.reconcile_interval_seconds:
             return self._observe(record)
         return self._perform(record)
 
-    def save_profile(self, sandbox, request, *, sync=False):
+    def save_profile(self, sandbox, request, *, sync=False, scheduled=False):
+        if sandbox.record.scheduled_update and not scheduled and sync:
+            raise HTTPException(409, "Cancel the scheduled update before syncing this profile")
         self.check_access(sandbox)
         record = sandbox.record
         if (
@@ -539,7 +561,7 @@ class Store:
             raise HTTPException(409, "This sandbox has no applied profile")
         base = Profile.model_validate(snapshot["definition"])
         if sync:
-            if request.overrides:
+            if not scheduled and request.overrides:
                 raise HTTPException(
                     422, "Save profile options separately before syncing"
                 )
@@ -575,7 +597,7 @@ class Store:
         if len(encoded(snapshot).encode()) > MAX_SNAPSHOT_BYTES:
             raise HTTPException(422, "Profile settings exceed the snapshot limit")
         return self.metadata.save_profile_snapshot(
-            record.id, snapshot, expected_revision=request.revision
+            record.id, snapshot, expected_revision=request.revision, consume_schedule=scheduled
         ).revision
 
     def configuration(self, sandbox, viewer=None):
@@ -584,6 +606,8 @@ class Store:
         changes, _ = self._profile_sync_plan(sandbox)
         result = {
             "profile_changes": changes,
+            "scheduled_update": scheduled_updates.status(self, record),
+            "schedule_limits": scheduled_updates.limits(self),
             "creation": snapshot,
             "profile": snapshot["definition"] if snapshot else None,
             "namespace": sandbox.scope,
@@ -1499,6 +1523,9 @@ class Store:
                     break
                 guard.check()
                 try:
+                    if record.scheduled_update and not record.operation:
+                        if scheduled_updates.reconcile(self, record):
+                            continue
                     if is_workspace_replacement(record) and record.operation.state == "pending":
                         self._perform(record)
                         continue
@@ -1563,15 +1590,22 @@ class Store:
         self._native(sandbox)
         return self.integrations.execution(sandbox)
 
-    def mcp_sandbox(self, sandbox_id, actor, *, shell=False):
+    def mcp_record(self, sandbox_id, actor, *, shell=False):
         record = self._record(str(uuid.UUID(str(sandbox_id))))
-        sandbox = self.shared_get(str(record.id), actor, record.owner, shell=shell)
-        self.check_access(sandbox)
-        if not sandbox.record.mcp.enabled:
+        self._require_grant(record, actor, shell)
+        if not record.mcp.enabled:
             raise HTTPException(
                 404,
                 "Sandbox is unavailable through MCP; check list_sandboxes and portal access",
             )
+        subject = SimpleNamespace(owner=record.owner, control=SandboxControl.model_validate(record.control))
+        if reason := disabled(subject, self.controls.read()[0]):
+            raise HTTPException(403, reason)
+        return record
+
+    def mcp_sandbox(self, sandbox_id, actor, *, shell=False):
+        sandbox = self._observe(self.mcp_record(sandbox_id, actor, shell=shell))
+        sandbox.require_metadata()
         return sandbox
 
     def configure_mcp(self, sandbox_id, actor, configuration, revision, *, admin=False):

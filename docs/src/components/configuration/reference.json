@@ -941,6 +941,20 @@
       "minimum": 1
     },
     {
+      "path": "settings.scheduledUpdates.maxHoursInAdvance",
+      "type": "integer",
+      "default": 48,
+      "minimum": 1,
+      "maximum": 8760
+    },
+    {
+      "path": "settings.scheduledUpdates.maxDelayHours",
+      "type": "integer",
+      "default": 48,
+      "minimum": 1,
+      "maximum": 8760
+    },
+    {
       "path": "settings.reconcileIntervalSeconds",
       "type": "integer",
       "default": 30,
@@ -1385,6 +1399,16 @@
       "default": 30
     },
     {
+      "path": "PORTAL_SCHEDULED_UPDATES_MAX_HOURS_IN_ADVANCE",
+      "type": "int",
+      "default": 48
+    },
+    {
+      "path": "PORTAL_SCHEDULED_UPDATES_MAX_DELAY_HOURS",
+      "type": "int",
+      "default": 48
+    },
+    {
       "path": "PORTAL_MAX_SANDBOXES_PER_USER",
       "type": "int",
       "default": 0
@@ -1749,6 +1773,61 @@
       "path": "record.resource_usage",
       "type": "object",
       "required": false
+    },
+    {
+      "path": "record.scheduled_update.version",
+      "type": "string",
+      "required": true
+    },
+    {
+      "path": "record.scheduled_update.owner",
+      "type": "string",
+      "required": true
+    },
+    {
+      "path": "record.scheduled_update.scheduled_for",
+      "type": "number",
+      "required": true
+    },
+    {
+      "path": "record.scheduled_update.latest_start",
+      "type": "number",
+      "required": true
+    },
+    {
+      "path": "record.scheduled_update.profile_revision",
+      "type": "string",
+      "required": true
+    },
+    {
+      "path": "record.scheduled_update.target_image",
+      "type": [
+        "string",
+        "null"
+      ],
+      "required": true
+    },
+    {
+      "path": "record.scheduled_update.source",
+      "type": "string",
+      "required": true
+    },
+    {
+      "path": "record.scheduled_update.running",
+      "type": "boolean",
+      "required": true
+    },
+    {
+      "path": "record.scheduled_update.via_mcp",
+      "type": "boolean",
+      "required": false,
+      "default": false
+    },
+    {
+      "path": "record.scheduled_update.review_required",
+      "type": "boolean",
+      "required": false,
+      "default": false
     },
     {
       "path": "record.binding.key",

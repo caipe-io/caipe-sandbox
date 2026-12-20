@@ -103,7 +103,22 @@ class NativeBinding(BaseModel):
     reference: dict[str, JsonValue]
 
 
+class ScheduledUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+    version: UUID
+    owner: str
+    scheduled_for: float
+    latest_start: float
+    profile_revision: str
+    target_image: str | None
+    source: str
+    running: bool
+    via_mcp: bool = False
+    review_required: bool = False
+
+
 class SandboxRecord(SandboxIntent):
+    scheduled_update: ScheduledUpdate | None = None
     binding: NativeBinding | None = None
     revision: int
     created_at: datetime
@@ -236,6 +251,14 @@ class MetadataStore(Protocol):
 
     def save_sandbox_control(
         self, sandbox_id: UUID, control: dict[str, JsonValue], *, expected_revision: int
+    ) -> SandboxRecord: ...
+
+    def save_profile_snapshot(
+        self, sandbox_id: UUID, snapshot: dict, *, expected_revision: int, consume_schedule: bool = False
+    ) -> SandboxRecord: ...
+
+    def save_schedule(
+        self, sandbox_id: UUID, schedule: ScheduledUpdate | None, *, expected_revision: int
     ) -> SandboxRecord: ...
 
     def begin_operation(

@@ -159,6 +159,10 @@ spec:
               value: {{ .Values.settings.maxSandboxesPerUser | quote }}
             - name: PORTAL_TERMINAL_IO_WORKERS
               value: {{ .Values.settings.terminalIoWorkers | quote }}
+            - name: PORTAL_SCHEDULED_UPDATES_MAX_HOURS_IN_ADVANCE
+              value: {{ .Values.settings.scheduledUpdates.maxHoursInAdvance | quote }}
+            - name: PORTAL_SCHEDULED_UPDATES_MAX_DELAY_HOURS
+              value: {{ .Values.settings.scheduledUpdates.maxDelayHours | quote }}
             - name: PORTAL_RECONCILE_INTERVAL_SECONDS
               value: {{ .Values.settings.reconcileIntervalSeconds | quote }}
             - name: WEB_CONCURRENCY

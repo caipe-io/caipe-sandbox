@@ -27,8 +27,19 @@ export function runtimeError(sandbox, {status = false} = {}) {
 
 export function runtimeStatus(sandbox) {
   if (sandbox.state === "Error" || sandbox.operation?.state === "needs_attention") return runtimeError(sandbox, {status:true});
-  const message = sandbox.state === "Running" && sandbox.message === "Waiting for sandbox readiness" ? "micro VM ready" : sandbox.message || sandbox.state;
-  return `<div class="sandbox-status" role="status">${icon("info")}<span data-status-message>${escape(message)}</span></div>`;
+  const message = sandbox.state === "Running" && sandbox.message === "Waiting for sandbox readiness" ? "micro VM ready" : sandbox.message;
+  const [first, ...others] = String(message || "").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  return `<div class="sandbox-status" role="status">${icon("info")}
+    <div class="status-copy">
+      <div class="status-lead">
+        <span data-status-message>${escape(first || sandbox.state)}</span>
+        <button type="button" data-action="toggle-status" aria-expanded="false" ${others.length ? "" : "hidden"}>
+          <span>${others.length ? "+" + others.length + " more" : "more"}</span><span>Less</span>
+        </button>
+      </div>
+      ${others.map(text => `<div class="status-extra">${escape(text)}</div>`).join("")}
+    </div>
+  </div>`;
 }
 
 export async function copyRuntimeError(button) {

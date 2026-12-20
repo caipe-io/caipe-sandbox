@@ -34,6 +34,7 @@ sandboxes = sa.Table(
     sa.Column("scope_owner", sa.String(254), nullable=False, server_default=""),
     sa.Column("resource_usage", sa.JSON, nullable=False, server_default="{}"),
     sa.Column("control", sa.JSON, nullable=False, server_default="{}"),
+    sa.Column("scheduled_update", sa.JSON(none_as_null=True)),
     sa.Column("operation", sa.JSON(none_as_null=True)),
     sa.Column("deleted_at", sa.DateTime(timezone=True)),
     sa.Column("requested_mode", sa.String(16), nullable=False),

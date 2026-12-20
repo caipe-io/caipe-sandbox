@@ -740,6 +740,15 @@
           "type": "integer",
           "minimum": 1
         },
+        "scheduledUpdates": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["maxHoursInAdvance", "maxDelayHours"],
+          "properties": {
+            "maxHoursInAdvance": {"type": "integer", "minimum": 1, "maximum": 8760},
+            "maxDelayHours": {"type": "integer", "minimum": 1, "maximum": 8760}
+          }
+        },
         "reconcileIntervalSeconds": {
           "type": "integer",
           "minimum": 0
