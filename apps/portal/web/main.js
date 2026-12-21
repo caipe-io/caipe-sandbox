@@ -42,6 +42,7 @@ for (const element of document.querySelectorAll("[data-icon]")) element.innerHTM
 const base = location.pathname.replace(/\/$/, "");
 const sharedOwner = new URLSearchParams(location.search).get("owner");
 const adminView = new URLSearchParams(location.search).get("view") === "admin";
+document.body.classList.toggle("admin-view",adminView);
 const scope = sharedOwner && !adminView ? "?owner=" + encodeURIComponent(sharedOwner) : "";
 const byId = (id) => document.getElementById(id);
 for (const button of document.querySelectorAll("[data-close-dialog]")) button.onclick = () => byId(button.dataset.closeDialog).close();
@@ -529,10 +530,10 @@ function sandboxCard(s) {
 function inventoryDetails(s) {
   const key = `${s.namespace}/${s.id}`;
   return {
-    name: `<strong>${esc(s.title)}</strong>${sandboxRestartWarning(key)}<small>${esc(s.native_id || s.id)}</small>${sandboxPolicyBadges(s, adminControls)}${s.admin_control?.notice ? `<small class="admin-message-marker">${icon("message")}${esc(s.admin_control.notice.title)}</small>` : ""}`,
-    owner: `${esc(s.owner || "Unassigned")}<small>${esc(s.namespace)}${namespaceLockBadge(s.namespace_locked,s.id)}</small>`,
-    status: `<span class="admin-status ${esc(s.state.toLowerCase())}"><i class="led ${s.state === "Running" ? "running" : s.state === "Error" ? "error" : "provisioning"}"></i>${esc(s.state)}</span><small>${terminalCount(s.active_terminals, terminalCoverage)}</small>${integrationBadges(s.integrations,{key:`admin-${key}/${s.uid || ""}`,assetBase:base + "/assets/integrations",limit:1})}${s.disabled ? `<small class="access-lock-label">${icon("shield")}Access disabled</small>` : ""}<small>${esc(s.disabled ? s.disabled_reason : s.state === "Error" ? "Needs attention" : s.reason || "")}</small>${runtimeError(s)}`,
-    ports: `<div class="admin-feature-badges">${mcpEnabledBadge(s,mcpConfiguration,`data-namespace="${esc(s.namespace)}"`)}${sandboxPortBadges(s,`data-id="${esc(s.id)}" data-namespace="${esc(s.namespace)}"`)}</div>`,
+    name: `<strong class="fleet-text" title="${esc(s.title)}">${esc(s.title)}</strong>${sandboxRestartWarning(key)}<small class="fleet-text" title="${esc(s.native_id || s.id)}">${esc(s.native_id || s.id)}</small>${sandboxPolicyBadges(s, adminControls)}${s.admin_control?.notice ? `<small class="admin-message-marker">${icon("message")}${esc(s.admin_control.notice.title)}</small>` : ""}`,
+    owner: `<span class="fleet-text" title="${esc(s.owner || "Unassigned")}">${esc(s.owner || "Unassigned")}</span><small><span class="fleet-text" title="${esc(s.namespace)}">${esc(s.namespace)}</span>${namespaceLockBadge(s.namespace_locked,s.id)}</small>`,
+    status: `<span class="admin-status ${esc(s.state.toLowerCase())}"><i class="led ${s.state === "Running" ? "running" : s.state === "Error" ? "error" : "provisioning"}"></i>${esc(s.state)}</span><small class="fleet-terminals">${terminalCount(s.active_terminals, terminalCoverage)}</small>${integrationBadges(s.integrations,{key:`admin-${key}/${s.uid || ""}`,assetBase:base + "/assets/integrations",limit:1})}${s.disabled ? `<small class="access-lock-label">${icon("shield")}Access disabled</small>` : ""}<small>${esc(s.disabled ? s.disabled_reason : s.state === "Error" ? "Needs attention" : s.reason || "")}</small>${runtimeError(s)}`,
+    ports: `<div class="admin-feature-badges">${mcpEnabledBadge(s,mcpConfiguration,`data-namespace="${esc(s.namespace)}"`,true)}${sandboxPortBadges(s,`data-id="${esc(s.id)}" data-namespace="${esc(s.namespace)}"`)}</div>`,
     actions: actionTrigger(s,true),
   };
 }
@@ -1223,7 +1224,10 @@ async function handleAction(event) {
   }
   if (action === "copy-error") { await copyRuntimeError(button); return; }
   const menu = byId("admin-row-actions");
-  if (action === "sandbox-menu") return actions.open(button);
+  if (action === "sandbox-menu") {
+    event.preventDefault();
+    return actions.open(button);
+  }
   if (button.closest("[popover]")) menu.hidePopover();
   if (action === "activity") {
     const row = sandboxRows.get(adminView ? `${button.dataset.namespace}/${id}` : id);

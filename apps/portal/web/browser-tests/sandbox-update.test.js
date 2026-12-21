@@ -201,10 +201,12 @@ test("schedule, reschedule and cancel use the same review and the latest version
     await page.emulateMedia({colorScheme});
     const banners = await card.locator(".card-banner").evaluateAll(nodes => nodes.map(node => ({
       action:node.dataset.action, rgb:getComputedStyle(node).color.match(/\d+/g).map(Number),
+      stripe:getComputedStyle(node).borderLeftWidth,
       left:node.querySelector(".card-banner-icon").getBoundingClientRect().left,
     })));
     assert.deepEqual(banners.map(b => b.action), ["profile-update","notice"]);
     const [restart, admin] = banners;
+    assert.ok(banners.every(b => b.stripe === "0px"));
     assert.equal(restart.left, admin.left);
     assert.ok(restart.rgb[0] > restart.rgb[2] && admin.rgb[2] > admin.rgb[0]);
     assert.equal(await card.getByText("Plan ahead.").count(),0);

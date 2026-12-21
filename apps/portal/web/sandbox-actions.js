@@ -7,7 +7,7 @@ import { mcpAction } from "./mcp-view.js";
 export function actionTrigger(s,admin) {
   return `<button type="button" class="secondary sandbox-actions" data-action="sandbox-menu" data-id="${esc(s.id)}"
     ${admin ? `data-namespace="${esc(s.namespace)}"` : ""}
-    aria-label="${admin ? "More actions for "+esc(s.title) : "Sandbox actions"}" aria-controls="admin-row-actions" aria-expanded="false">
+    aria-label="${admin ? "More actions for "+esc(s.title) : "Sandbox actions"}" popovertarget="admin-row-actions" aria-controls="admin-row-actions" aria-expanded="false">
     Actions${icon("chevron")}</button>`;
 }
 
@@ -54,15 +54,30 @@ function contents(s,{admin,canMcp,mcp,integrations,busy}) {
 }
 
 export function actionsMenu(menu,config) {
-  let key, trigger, identity, markup;
+  let key, identity, markup;
+  const rowKey = ({dataset:{namespace,id}}) => namespace ? namespace+"/"+id : id;
   function anchor() {
-    return [...document.querySelectorAll(".sandbox-actions")].find(el => el.dataset.id === trigger);
+    return [...document.querySelectorAll(".sandbox-actions")].find(el => rowKey(el) === key);
   }
   function position(button) {
     const rect = button.getBoundingClientRect();
-    menu.style.left = Math.max(8,Math.min(rect.right-menu.offsetWidth,innerWidth-menu.offsetWidth-8))+"px";
-    menu.style.top = (rect.bottom + 5 + menu.offsetHeight <= innerHeight ? rect.bottom + 5 :
-      Math.max(8,rect.top-menu.offsetHeight-5)) + "px";
+    if (rect.top >= innerHeight || rect.bottom <= 0) return menu.hidePopover();
+    const margin = 8, gap = 6;
+    menu.style.maxHeight = "";
+    const width = menu.offsetWidth, height = menu.offsetHeight;
+    const above = rect.top-gap-margin, below = innerHeight-rect.bottom-gap-margin;
+    let left = Math.max(margin,Math.min(rect.right-width,innerWidth-width-margin));
+    let top;
+    // Keep the trigger clickable even in a short embedded viewport.
+    if (height > Math.max(above,below) && (rect.left >= width+gap+margin || innerWidth-rect.right >= width+gap+margin)) {
+      left = rect.left >= width+gap+margin ? rect.left-width-gap : rect.right+gap;
+      top = Math.max(margin,Math.min(rect.top,innerHeight-height-margin));
+    } else {
+      menu.style.maxHeight = Math.max(0,above,below)+"px";
+      top = below >= height || below >= above ? rect.bottom+gap : rect.top-menu.offsetHeight-gap;
+    }
+    menu.style.left = left+"px";
+    menu.style.top = top+"px";
   }
   menu.addEventListener("keydown",event => {
     if (event.key === "Escape") {
@@ -83,16 +98,25 @@ export function actionsMenu(menu,config) {
     position(button);
   }
   window.addEventListener("resize",sync);
+  document.addEventListener("scroll",event => {
+    if (!menu.contains(event.target)) sync();
+  },true);
   return {sync,open(button) {
-    const {namespace,id} = button.dataset;
-    key = namespace ? namespace+"/"+id : id;
+    const next = rowKey(button);
+    if (menu.matches(":popover-open")) {
+      anchor()?.setAttribute("aria-expanded","false");
+      menu.hidePopover();
+      if (key === next) return button.focus({preventScroll:true});
+    }
+    key = next;
     const row = config.rows.get(key);
     if (!row) return;
     identity = row.uid;
-    trigger = id;
     markup = contents(row,config.options(row));
     menu.innerHTML = markup;
     menu.showPopover();
+    button.setAttribute("aria-expanded","true");
+    menu.scrollTop = 0;
     position(button);
     menu.querySelector("button:enabled")?.focus({preventScroll:true});
   }};

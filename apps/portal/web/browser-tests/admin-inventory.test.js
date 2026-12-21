@@ -134,3 +134,52 @@ test("filters and ordering follow browser history without persisting selected id
   await page.getByLabel("Select research-lab").waitFor();
   assert.ok(!await page.getByLabel("Select research-lab").isChecked());
 });
+
+test("Actions stays clear of its trigger and toggles closed on rows and cards", async t => {
+  const {rows,activity} = sample();
+  Object.assign(rows[0],{owner:"alex.morgan@example.org",namespace:"research-development-2026",
+    native_id:"sandbox-a3150c61ea304b70bd4983e56e200adc"});
+  const page = await portalPage(t,rows,route => route.fulfill({json:{
+    sandboxes:rows, page:{matching:3}, fleet:{total:3,link_ports:3},
+    terminal_activity:{total:4,coverage:"complete",observed_at:activity.observed_at},
+    profiles:[{title:"Engineering",id:"engineering"}], controls:{},user_id:"admin",
+    role:"admin",resource_policy:policy,mcp:{enabled:true},
+  }}));
+  const menu = page.locator("#admin-row-actions");
+  async function toggle(trigger) {
+    await trigger.click();
+    await menu.waitFor();
+    await page.evaluate(() => document.getElementById("refresh").onclick());
+    assert.equal(await trigger.getAttribute("aria-expanded"),"true");
+    assert.ok(await trigger.evaluate(button => {
+      const a = button.getBoundingClientRect();
+      const b = document.getElementById("admin-row-actions").getBoundingClientRect();
+      return b.left >= 0 && b.right <= innerWidth && b.top >= 0 && b.bottom <= innerHeight &&
+        (a.bottom <= b.top || a.top >= b.bottom || a.right <= b.left || a.left >= b.right);
+    }));
+    await trigger.click();
+    await menu.waitFor({state:"hidden"});
+    assert.equal(await trigger.getAttribute("aria-expanded"),"false");
+    assert.equal(await page.locator("dialog[open]").count(),0);
+  }
+  await page.setViewportSize({width:1024,height:650});
+  await page.emulateMedia({colorScheme:"dark"});
+  await page.goto("https://portal.test/?view=admin");
+  const first = page.getByLabel("More actions for research-lab");
+  const second = page.getByLabel("More actions for webhooks");
+  await toggle(second);
+  assert.ok(await second.evaluate(el => el.scrollWidth <= el.clientWidth && el.offsetHeight <= 32));
+  assert.ok(await page.locator(".admin-inventory").evaluate(el => el.scrollWidth <= el.clientWidth));
+  await first.click();
+  await second.click();
+  await menu.getByText("webhooks",{exact:true}).waitFor();
+  assert.equal(await first.getAttribute("aria-expanded"),"false");
+  await page.keyboard.press("Escape");
+  await page.getByLabel("Select research-lab").check();
+  if (process.env.INVENTORY_SCREENSHOTS) await page.screenshot({path:process.env.INVENTORY_SCREENSHOTS+"/inventory-dark.png",fullPage:true});
+  await page.setViewportSize({width:390,height:650});
+  await toggle(first);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.goto("https://portal.test/");
+  await toggle(page.getByRole("button",{name:"Sandbox actions",exact:true}).first());
+});

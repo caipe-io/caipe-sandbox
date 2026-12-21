@@ -118,13 +118,17 @@ export function inventory({byId,api,refresh,error,navigation,details}) {
     const detail = count ? (key === "traffic" && a?.errors ? number(a.errors)+" app 5xx" : "") :
       (event ? event.actor + (key === "last" ? (event.channel === "mcp" ? " · MCP" : " · Terminal") : "") : "");
     return `<button class="usage-link" data-action="activity" data-id="${esc(s.id)}" data-namespace="${esc(s.namespace)}"
-      aria-label="${columns[key]} for ${esc(s.title)}">${a ? text : "Unavailable"}${a?.partial ? '<small class="attention">Partial</small>' : ""}${detail ? `<small>${esc(detail)}</small>` : ""}</button>`;
+      aria-label="${columns[key]} for ${esc(s.title)}">${a ? text : "Unavailable"}${a?.partial ? '<small class="attention">Partial</small>' : ""}${detail ? `<small class="fleet-text" title="${esc(detail)}">${esc(detail)}</small>` : ""}</button>`;
   }
   function row(s) {
     const cells = details(s);
     const a = s.allocation;
     const schedule = scheduleLabel(s.scheduled_update);
-    cells.update = schedule || s.profile_update ? `<span class="attention">${esc(schedule || "Update available")}</span>` : "—";
+    const scheduled = s.scheduled_update?.status === "scheduled";
+    const label = scheduled ? "Update Scheduled" : schedule || "Update available";
+    const date = scheduled ? new Date(s.scheduled_update.scheduled_for).toLocaleString(undefined,
+      {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}) : "";
+    cells.update = schedule || s.profile_update ? `<span class="fleet-update" title="${esc(schedule || label)}">${esc(label)}</span>${date ? `<small class="fleet-date">${esc(date)}</small>` : ""}` : "—";
     cells.resources = a ? `${number(a.cpu_limit_millicores/1000)} cores · ${number(a.memory_limit_mib/1024)} GiB · ${number(a.workspace_gib)} GiB` : "—";
     cells.created = s.created_at ? esc(new Date(s.created_at).toLocaleDateString()) : "—";
     cells.profile = esc(s.profile?.title || "—");
@@ -136,7 +140,7 @@ export function inventory({byId,api,refresh,error,navigation,details}) {
   function heading(key,title) {
     const active = sort() === key;
     return `<th ${active ? 'aria-sort="'+(direction()==="asc"?"ascending":"descending")+'"' : ""}>${sorts[key] ?
-      `<button data-order="${key}">${title} ${active ? arrow() : ""}</button>` : title}</th>`;
+      `<button data-order="${key}">${title} <span aria-hidden="true">${active ? arrow() : "↕"}</span></button>` : title}</th>`;
   }
   function redraw() {
     const left = root.querySelector(".admin-inventory")?.scrollLeft || 0;
@@ -146,7 +150,7 @@ export function inventory({byId,api,refresh,error,navigation,details}) {
     const key = focus?.closest("tr")?.dataset.sandbox;
     root.innerHTML = `<div class="admin-inventory" data-access="${esc(p.get("ports"))}"><table><thead><tr>
       <th><input type="checkbox" id="select-page" aria-label="Select this page only" ${rows.length ? "" : "disabled"}></th>
-      ${heading("name","Sandbox")}${visible.map(k=>heading(k,columns[k])).join("")}<th>Actions</th></tr></thead>
+      ${heading("name","Sandbox")}${visible.map(k=>heading(k,k === "owner" ? "Owner" : columns[k])).join("")}<th>Actions</th></tr></thead>
       <tbody>${rows.map(row).join("")}</tbody></table>${rows.length ? "" : '<p class="hint">No matching sandboxes on this page.</p>'}</div>
       <div class="fleet-pagination"><label>Rows per page<select id="page-limit">${limits.map(n=>`<option ${n===Number(p.get("limit"))?"selected":""}>${n}</option>`).join("")}</select></label>
       <button class="secondary" data-turn="previous" ${p.has("after")?"":"disabled"}>${p.has("after") && !previous.has(p.get("after"))?"First page":"Previous"}</button>
