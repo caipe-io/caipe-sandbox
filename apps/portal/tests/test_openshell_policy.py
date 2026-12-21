@@ -625,8 +625,12 @@ def test_tls_conflict_across_rules_does_not_save_or_call_gateway(pattern):
     with pytest.raises(HTTPException) as error:
         update(store, sandbox, candidate)
     assert error.value.status_code == 422
-    assert pattern.lower() in error.value.detail
-    assert "rpc.dev.example.com:443" in error.value.detail
+    assert error.value.detail == (
+        "TLS passthrough for rpc.dev.example.com:443 conflicts with "
+        f"{pattern.lower()} on port 443. "
+        "Turn off passthrough or narrow the overlapping rule. "
+        "An exact hostname cannot override another TLS setting."
+    )
     assert panel(store, sandbox)["revision"] == current["revision"]
     assert not any(name == "policy" for name, _ in native.calls)
 
