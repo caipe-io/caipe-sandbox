@@ -7,9 +7,13 @@ const equal = (a,b) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
 const protocols = [["","Default · no request inspection"],["rest","HTTP / REST"],["tcp","TCP · connection only"],["websocket","WebSocket"],["graphql","GraphQL"],["mcp","MCP"],["json-rpc","JSON-RPC"]];
 const access = [["","No access preset"],["NETWORK_ACCESS_PRESET_READ_ONLY","Read only"],["NETWORK_ACCESS_PRESET_READ_WRITE","Read / write"],["NETWORK_ACCESS_PRESET_FULL","Full access"]];
 const enforcement = [["","Audit · default"],["NETWORK_ENFORCEMENT_MODE_ENFORCE","Enforce"],["NETWORK_ENFORCEMENT_MODE_AUDIT","Audit · log only"]];
-const knownEndpoint = ["host","port","protocol","access","enforcement"];
+const knownEndpoint = ["host","port","protocol","access","enforcement","tls"];
+const skip = "NETWORK_TLS_MODE_SKIP";
+const passthrough = endpoint => endpoint.tls === skip || endpoint.tls === 1;
+const automatic = endpoint => !endpoint.tls || endpoint.tls === "NETWORK_TLS_MODE_UNSPECIFIED";
+const tlsLabel = endpoint => passthrough(endpoint) ? "TLS passthrough" : automatic(endpoint) ? "Automatic TLS" : `Native TLS mode: ${endpoint.tls}`;
 const extra = (value, fields) => Object.fromEntries(Object.entries(value || {}).filter(([key]) => !fields.includes(key)));
-const protocolEditable = endpoint => !Object.keys(extra(endpoint,[...knownEndpoint,"allowed_ips","ports"])).length;
+const protocolEditable = endpoint => automatic(endpoint) && !Object.keys(extra(endpoint,[...knownEndpoint,"allowed_ips","ports"])).length;
 const label = (options, value) => options.find(([key]) => key === value)?.[1] || String(value || options[0][1]);
 const attributes = (rule, index, field, kind="endpoint") => `data-network-rule="${esc(rule)}" data-${kind}="${index}" data-network-field="${field}"`;
 const disabled = busy => busy ? "disabled" : "";
@@ -37,16 +41,32 @@ function action(action, text, key, busy, index="", kind="endpoint", glyph="plus"
   return `<button class="secondary network-action ${glyph === "trash" ? "network-remove" : ""}" type="button" data-network-action="${action}" data-network-rule="${esc(key)}" data-${kind}="${index}" aria-label="${esc(text)}" title="${esc(text)}" ${disabled(busy)}>${icon(glyph)}${glyph === "trash" ? "" : esc(text)}</button>`;
 }
 
+function tlsControl(endpoint, key, index, editable, busy) {
+  const checked = passthrough(endpoint);
+  const wildcard = !checked && String(endpoint.host).includes("*");
+  const value = checked ? "On" : "Off";
+  if (!automatic(endpoint) && !checked) return `<span class="network-value">${esc(tlsLabel(endpoint))}</span>`;
+  return `<label class="network-field network-tls"><span>TLS passthrough</span>
+    ${editable ? `<span class="network-tls-switch">
+      <input type="checkbox" role="switch" aria-label="TLS passthrough" ${attributes(key,index,"tls")} ${checked ? "checked" : ""} ${disabled(busy || wildcard)}>
+      <span aria-hidden="true">${value}</span>
+    </span>` : `<span class="network-value">${value}</span>`}
+  </label>`;
+}
+
 function endpointForm(endpoint, key, index, editable, busy) {
   const advanced = Object.keys(extra(endpoint,knownEndpoint)).length;
   const inspected = endpoint.protocol && endpoint.protocol !== "tcp";
-  return `<div class="network-endpoint"><div class="network-destination-fields">
+  const checked = passthrough(endpoint);
+  const wildcard = !checked && String(endpoint.host).includes("*");
+  return `<div class="network-endpoint"><div class="network-destination-fields${inspected ? "" : " network-connection"}">
     ${input("Destination",endpoint.host,attributes(key,index,"host"),editable,busy,`${endpoint.allowed_ips?.length ? "" : "required"} placeholder="api.example.com"`)}
-    ${input("Port",endpoint.ports ? endpoint.ports.join(", ") : endpoint.port,attributes(key,index,"port"),editable && !endpoint.ports,busy,'type="number" min="1" max="65535" required')}
-    ${select("Protocol",endpoint.protocol,protocols,attributes(key,index,"protocol"),editable && protocolEditable(endpoint),busy)}
-    ${inspected ? `${select("Access",endpoint.access,access,attributes(key,index,"access"),editable && !endpoint.rules?.length,busy)}${select("Mode",endpoint.enforcement,enforcement,attributes(key,index,"enforcement"),editable,busy)}` : ""}
+    ${input("Port",endpoint.ports?.length ? endpoint.ports.join(", ") : endpoint.port,attributes(key,index,"port"),editable && !endpoint.ports?.length,busy,'type="number" min="1" max="65535" required')}
+    ${select("Protocol",endpoint.protocol,protocols,attributes(key,index,"protocol"),editable && (checked || protocolEditable(endpoint)),busy || checked)}
+    ${inspected ? `${select("Access",endpoint.access,access,attributes(key,index,"access"),editable && !endpoint.rules?.length,busy)}${select("Mode",endpoint.enforcement,enforcement,attributes(key,index,"enforcement"),editable,busy)}` : tlsControl(endpoint,key,index,editable,busy)}
     ${editable ? action("remove-endpoint","Remove destination",key,busy,index,"endpoint","trash") : ""}</div>
-    ${!inspected ? '<p class="hint network-endpoint-note">Connection access without request inspection.</p>' : ""}
+    ${checked ? `<p class="network-tls-warning">${icon("info")}OpenShell cannot inspect requests or inject credentials for this destination.</p>` : ""}
+    ${!inspected && editable ? `<p class="hint network-endpoint-note" data-tls-hint ${wildcard ? "" : "hidden"}>Use an exact hostname to enable TLS passthrough.</p>` : ""}
     ${advanced ? '<p class="hint network-endpoint-note">Advanced settings retained · edit in JSON.</p>' : ""}
     ${endpoint.rules?.length ? '<p class="hint network-endpoint-note">Custom request rules define access instead of a preset.</p>' : ""}
     </div>`;
@@ -94,7 +114,10 @@ export function editNetwork(value, target, inputValue) {
     const field = target.networkField;
     if (!knownEndpoint.includes(field)) throw new Error("Use JSON to edit this field");
     if (field === "protocol" && !protocolEditable(endpoint)) throw new Error("Use JSON to change the protocol of an advanced endpoint");
-    if (inputValue === "") delete endpoint[field];
+    if (field === "tls") {
+      if (inputValue) endpoint.tls = skip;
+      else delete endpoint.tls;
+    } else if (inputValue === "") delete endpoint[field];
     else endpoint[field] = field === "port" ? Number(inputValue) : inputValue;
     if (field === "protocol" && (!inputValue || inputValue === "tcp")) {
       delete endpoint.access; delete endpoint.enforcement;
@@ -110,7 +133,7 @@ function newEndpoint() {
   return {host:"",port:443,protocol:"rest",access:"NETWORK_ACCESS_PRESET_READ_ONLY",enforcement:"NETWORK_ENFORCEMENT_MODE_ENFORCE"};
 }
 
-const destinations = rule => (rule?.endpoints || []).map(e => `${e.host || (e.allowed_ips || []).join(", ") || "No destination"}:${e.ports?.join(",") || e.port || "?"} · ${label(protocols,e.protocol)}${e.protocol && e.protocol !== "tcp" ? ` · ${e.rules?.length ? "Custom request rules" : label(access,e.access)} · ${label(enforcement,e.enforcement)}` : ""}`).join("\n");
+const destinations = rule => (rule?.endpoints || []).map(e => `${e.host || (e.allowed_ips || []).join(", ") || "No destination"}:${e.ports?.join(",") || e.port || "?"} · ${label(protocols,e.protocol)}${!e.protocol || e.protocol === "tcp" || e.tls ? ` · ${tlsLabel(e)}` : ""}${e.protocol && e.protocol !== "tcp" ? ` · ${e.rules?.length ? "Custom request rules" : label(access,e.access)} · ${label(enforcement,e.enforcement)}` : ""}`).join("\n");
 const binaries = rule => (rule?.binaries || []).map(b=>b.path).join("\n");
 const advanced = rule => ({...extra(rule,["name","endpoints","binaries"]), endpoints:(rule?.endpoints || []).map(e=>extra(e,knownEndpoint)).filter(value=>Object.keys(value).length), binaries:(rule?.binaries || []).map(b=>extra(b,["path"])).filter(value=>Object.keys(value).length)});
 

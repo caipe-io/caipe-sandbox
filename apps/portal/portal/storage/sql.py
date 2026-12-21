@@ -1239,6 +1239,7 @@ class SQLMetadataStore:
         *,
         expected_revision,
         resource_usage,
+        restore_manifest=None,
         deleted=False,
         lease=None,
         operation_id=None,
@@ -1264,10 +1265,18 @@ class SQLMetadataStore:
                     and not cancelled_creation
                 ):
                     raise Conflict("Deletion has not been requested")
+                restored = {}
+                if restore_manifest is not None:
+                    if current.operation.kind != "integration":
+                        raise Conflict("Only an integration edit can be rolled back")
+                    restored["manifest"] = self._with_saved_integrations(
+                        connection, sandbox_id, expected_revision, restore_manifest
+                    )
                 self._revise(
                     connection,
                     sandbox_id,
                     expected_revision,
+                    **restored,
                     operation=None,
                     resource_usage=resource_usage,
                     deleted_at=datetime.now(UTC) if deleted else None,

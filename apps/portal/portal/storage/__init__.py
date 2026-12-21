@@ -294,6 +294,7 @@ class MetadataStore(Protocol):
         *,
         expected_revision: int,
         resource_usage: dict[str, str],
+        restore_manifest: dict | None = None,
         deleted: bool = False,
         lease: Lease | None = None,
         operation_id: UUID | None = None,
