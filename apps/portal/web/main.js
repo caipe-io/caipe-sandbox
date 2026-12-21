@@ -466,7 +466,7 @@ async function checkTools(s, fresh = false) {
 }
 function sandboxCard(s) {
   const running = s.state === "Running", a = s.allocation;
-  const stateClass = ({Running:"running", Suspended:"suspended", Restarting:"provisioning", "Restart interrupted":"error", Resizing:"provisioning", Updating:"provisioning", "Update interrupted":"error", Provisioning:"provisioning", Suspending:"provisioning", Deleting:"deleting", Error:"error", Unknown:"provisioning"})[s.state] || "suspended";
+  const stateClass = ({Running:"running", Suspended:"suspended", Restarting:"restarting", "Restart interrupted":"error", Resizing:"provisioning", Updating:"provisioning", "Update interrupted":"error", Provisioning:"provisioning", Suspending:"provisioning", Deleting:"deleting", Error:"error", Unknown:"provisioning"})[s.state] || "suspended";
   const button = (action, text, glyph, disabled = false, className = "secondary", content = "") => {
     const denied = ["configuration", "profile-update", "integration-panel"].includes(action) ? false : s.disabled || (action === "sharing" ? !s.can_share : (action === "terminal" || action === "workspace") ? !s.can_shell : action !== "chat" && !s.can_manage);
     return `<button class="${className}" data-action="${action}" data-id="${esc(s.id)}" aria-label="${esc(text)}" title="${esc(text)}" ${disabled || denied || busy.has(s.id) ? "disabled" : ""}>${icon(glyph)}${content || `<span>${esc(text)}</span>`}</button>`;
@@ -510,15 +510,15 @@ function sandboxCard(s) {
       ${icon("chevron")}
     </button>` : ""}
     ${s.disabled ? `<div class="sandbox-disabled-note">${icon("shield")}<span><strong>Access disabled</strong> · ${esc(s.disabled_reason)}</span></div>` : ""}
-    <div class="machine-top"><div class="machine-symbol"><svg viewBox="0 0 64 64" aria-hidden="true">
-      <use class="cube-core" href="#sandbox-cube-core"></use>
+    <div class="machine-top"><div class="machine-symbol"><svg viewBox="0 0 56 56" aria-hidden="true">
       <use href="#sandbox-cube-shell"></use>
+      <use class="cube-core" href="#sandbox-cube-core"></use>
     </svg></div><div class="machine-title"><h2 title="${esc(s.title)}">${esc(s.title)}</h2><code class="machine-id" title="Sandbox ID">${esc(s.native_id || s.id)}</code>${integrationBadges(s.integrations,{key:`card-${s.namespace}/${s.id}/${s.uid || ""}`,assetBase:base + "/assets/integrations",limit:3})}</div><div class="machine-controls">${stateButton}</div></div>${sandboxRestartWarning(s.id)}
     <div class="machine-status-row">${runtimeStatus(s)}${overflow}</div>
     ${a ? `<div class="capacity-grid">
-      <div class="capacity" title="${esc(a.cpu_request_millicores/1000)} ${cpuUnit(a.cpu_request_millicores)} reserved; ${esc(a.cpu_limit_millicores/1000)} ${cpuUnit(a.cpu_limit_millicores)} limit"><span>${icon("cpu")}CPU</span><strong>${esc(a.cpu_limit_millicores/1000)}<small>${cpuUnit(a.cpu_limit_millicores)}</small></strong></div>
-      <div class="capacity" title="${esc(a.memory_request_mib/1024)} GiB reserved; ${esc(a.memory_limit_mib/1024)} GiB limit"><span>${icon("memory")}Memory</span><strong>${esc(a.memory_limit_mib/1024)}<small>GiB</small></strong></div>
-      <div class="capacity" title="Persistent disk"><span>${icon("disk")}Disk</span><strong>${esc(a.workspace_gib)}<small>GiB</small></strong></div>
+      <div class="capacity" title="${esc(a.cpu_request_millicores/1000)} ${cpuUnit(a.cpu_request_millicores)} reserved; ${esc(a.cpu_limit_millicores/1000)} ${cpuUnit(a.cpu_limit_millicores)} limit"><span>CPU</span><strong>${esc(a.cpu_limit_millicores/1000)} ${cpuUnit(a.cpu_limit_millicores)}</strong></div>
+      <div class="capacity" title="${esc(a.memory_request_mib/1024)} GiB reserved; ${esc(a.memory_limit_mib/1024)} GiB limit"><span>Memory</span><strong>${esc(a.memory_limit_mib/1024)} GiB</strong></div>
+      <div class="capacity" title="Persistent disk"><span>Disk</span><strong>${esc(a.workspace_gib)} GiB</strong></div>
     </div>` : ""}
     <div class="machine-feature-row">${mcpEnabledBadge(s,mcpConfiguration)}${namespaceSharingBadge(s,`data-id="${esc(s.id)}"`)}${sandboxPortBadges(s,`data-id="${esc(s.id)}"`)}${s.profile_update || scheduled ? button("profile-update",updateBadge,scheduled ? "clock" : "refresh",false,"machine-feature-badge profile-update-badge") : ""}</div>
     ${scheduled ? button("profile-update",scheduled,"clock",false,"scheduled-time",`<span>${esc(scheduled)}</span>${icon("chevron")}`) : ""}
