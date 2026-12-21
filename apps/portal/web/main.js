@@ -1,3 +1,4 @@
+import { restartDialog, restartProgress } from "./restarts.js";
 import { esc } from "./escape.js";
 import { reviewUpdate, scheduleLabel, restartReminder } from "./sandbox-update.js";
 import { terminalCount, terminalSummary } from "./terminal-activity.js";
@@ -465,7 +466,7 @@ async function checkTools(s, fresh = false) {
 }
 function sandboxCard(s) {
   const running = s.state === "Running", a = s.allocation;
-  const stateClass = ({Running:"running", Suspended:"suspended", Resizing:"provisioning", Updating:"provisioning", "Update interrupted":"error", Provisioning:"provisioning", Suspending:"provisioning", Deleting:"deleting", Error:"error", Unknown:"provisioning"})[s.state] || "suspended";
+  const stateClass = ({Running:"running", Suspended:"suspended", Restarting:"provisioning", "Restart interrupted":"error", Resizing:"provisioning", Updating:"provisioning", "Update interrupted":"error", Provisioning:"provisioning", Suspending:"provisioning", Deleting:"deleting", Error:"error", Unknown:"provisioning"})[s.state] || "suspended";
   const button = (action, text, glyph, disabled = false, className = "secondary", content = "") => {
     const denied = ["configuration", "profile-update", "integration-panel"].includes(action) ? false : s.disabled || (action === "sharing" ? !s.can_share : (action === "terminal" || action === "workspace") ? !s.can_shell : action !== "chat" && !s.can_manage);
     return `<button class="${className}" data-action="${action}" data-id="${esc(s.id)}" aria-label="${esc(text)}" title="${esc(text)}" ${disabled || denied || busy.has(s.id) ? "disabled" : ""}>${icon(glyph)}${content || `<span>${esc(text)}</span>`}</button>`;
@@ -480,7 +481,7 @@ function sandboxCard(s) {
   const powerText = cancel ? "Cancel creation" : retry ? retryText : s.capabilities?.start ? "Start" : canStart ? "Resume" : "Suspend";
   const blocked = updating && paused && !retry;
   const powerIcon = cancel ? "trash" : blocked ? "lock" : updating || retry ? "refresh" : "power";
-  const powerState = blocked ? "Paused" : retry && !running ? "Needs attention" : s.state;
+  const powerState = s.operation?.kind==="restart" && (running || canStart) ? s.message : blocked ? "Paused" : retry && !running ? "Needs attention" : s.state;
   const waiting = busy.has(s.id) || (!retry && (s.operation || (!canStart && !["Running","Error"].includes(s.state))));
   const unavailable = !retry && !canStart && s.capabilities?.suspend === false;
   const disabledHint = s.disabled ? "Access locked" : !s.can_manage ? "Owner only" : blocked ? "Contact admin" :
@@ -532,7 +533,7 @@ function inventoryDetails(s) {
   return {
     name: `<strong class="fleet-text" title="${esc(s.title)}">${esc(s.title)}</strong>${sandboxRestartWarning(key)}<small class="fleet-text" title="${esc(s.native_id || s.id)}">${esc(s.native_id || s.id)}</small>${sandboxPolicyBadges(s, adminControls)}${s.admin_control?.notice ? `<small class="admin-message-marker">${icon("message")}${esc(s.admin_control.notice.title)}</small>` : ""}`,
     owner: `<span class="fleet-text" title="${esc(s.owner || "Unassigned")}">${esc(s.owner || "Unassigned")}</span><small><span class="fleet-text" title="${esc(s.namespace)}">${esc(s.namespace)}</span>${namespaceLockBadge(s.namespace_locked,s.id)}</small>`,
-    status: `<span class="admin-status ${esc(s.state.toLowerCase())}"><i class="led ${s.state === "Running" ? "running" : s.state === "Error" ? "error" : "provisioning"}"></i>${esc(s.state)}</span><small class="fleet-terminals">${terminalCount(s.active_terminals, terminalCoverage)}</small>${integrationBadges(s.integrations,{key:`admin-${key}/${s.uid || ""}`,assetBase:base + "/assets/integrations",limit:1})}${s.disabled ? `<small class="access-lock-label">${icon("shield")}Access disabled</small>` : ""}<small>${esc(s.disabled ? s.disabled_reason : s.state === "Error" ? "Needs attention" : s.reason || "")}</small>${runtimeError(s)}`,
+    status: `<span class="admin-status ${esc(s.state.toLowerCase())}"><i class="led ${s.state === "Running" ? "running" : s.state === "Error" ? "error" : "provisioning"}"></i>${esc(s.state)}</span><small class="fleet-terminals">${terminalCount(s.active_terminals, terminalCoverage)}</small>${integrationBadges(s.integrations,{key:`admin-${key}/${s.uid || ""}`,assetBase:base + "/assets/integrations",limit:1})}${s.disabled ? `<small class="access-lock-label">${icon("shield")}Access disabled</small>` : ""}<small>${esc(s.disabled ? s.disabled_reason : s.operation?.kind==="restart" ? s.message : s.state === "Error" ? "Needs attention" : s.reason || "")}</small>${runtimeError(s)}`,
     ports: `<div class="admin-feature-badges">${mcpEnabledBadge(s,mcpConfiguration,`data-namespace="${esc(s.namespace)}"`,true)}${sandboxPortBadges(s,`data-id="${esc(s.id)}" data-namespace="${esc(s.namespace)}"`)}</div>`,
     actions: actionTrigger(s,true),
   };
@@ -668,6 +669,7 @@ async function refresh() {
     byId("user").title = data.user_id;
     byId("avatar").textContent = data.user_id.slice(0,2).toUpperCase();
     if (adminView) {
+      restartProgress(byId("restart-progress"),data.restarts,api,refresh,error);
       byId("page-title").textContent = "All sandboxes";
       byId("stat-total").previousElementSibling.textContent = "ON PAGE";
       byId("page-description").textContent = "Review activity and manage sandboxes across all users and namespaces.";
@@ -1229,6 +1231,11 @@ async function handleAction(event) {
     return actions.open(button);
   }
   if (button.closest("[popover]")) menu.hidePopover();
+  if (["restart","admin-restart","update-restart","admin-update-restart"].includes(action)) {
+    const row = sandboxRows.get(adminView ? button.dataset.namespace+"/"+id : id);
+    if (row) await restartDialog(byId("selection-dialog"),row,adminView,api,refresh,action.includes("update") ? "update" : "restart");
+    return;
+  }
   if (action === "activity") {
     const row = sandboxRows.get(adminView ? `${button.dataset.namespace}/${id}` : id);
     if (row?.can_view_activity) await showActivity(byId("activity-dialog"),row,api);
@@ -1308,6 +1315,7 @@ async function handleAction(event) {
       try { await api(`/admin/sandboxes/${encodeURIComponent(id)}/control?namespace=${encodeURIComponent(namespace)}&uid=${encodeURIComponent(row.uid)}`, "PUT", {resource_version:row.resource_version,operating_mode:action === "admin-suspend" ? "Suspended" : "Running"}); }
       catch (err) { error(err); } finally { await refresh(); } return;
     }
+    if (action !== "admin-delete") return;
     if (!confirm(failedCreation(row) ? deletionConfirmation(row) : `Delete ${row.title} in ${namespace}, owned by ${row.owner || "an unassigned owner"}? This stops its processes and deletes its persistent disk claim. Retained disks follow the storage policy; external controllers may recreate managed sandboxes.`)) return;
     button.disabled = true;
     try {

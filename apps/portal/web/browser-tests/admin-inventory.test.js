@@ -42,6 +42,14 @@ test("admin preserves specific IDs across pages, reviews stale records and submi
       return route.fulfill({json:{sandboxes,terminal_activity:{coverage:"complete"}}});
     }
     if (path.endsWith("/activity")) return route.fulfill({json:activity});
+    if (path === "/api/restarts/review") return route.fulfill({json:{
+      proofs:["proof"], active_terminals:2, deadline:Math.floor(Date.now()/1000)+3600,
+    }});
+    if (path === "/api/restarts") {
+      const {action,targets} = req.postDataJSON();
+      writes.push([action,targets,params.get("admin")]);
+      return route.fulfill({status:202,json:{}});
+    }
     if (path.endsWith("/control")) writes.push([path,params.get("uid"),req.postDataJSON()]);
     return route.fulfill({status:204});
   });
@@ -74,6 +82,7 @@ test("admin preserves specific IDs across pages, reviews stale records and submi
   assert.match(await page.locator("#selection-count").innerText(),/3 selected · 2 off this page/);
   await page.getByRole("searchbox",{name:"Search"}).fill("none");
   await page.getByText("No matching sandboxes on this page.").waitFor();
+  await page.locator("#bulk-trigger").click();
   await page.locator("#suspend-selected").click();
   const dialog = page.locator("#selection-dialog");
   await dialog.getByText("Changed",{exact:true}).waitFor();
@@ -81,12 +90,14 @@ test("admin preserves specific IDs across pages, reviews stale records and submi
   await dialog.getByRole("button",{name:"Deselect research-lab"}).click();
   stale = false;
   await dialog.getByRole("button",{name:"Cancel"}).click();
+  await page.locator("#bulk-trigger").click();
   await page.locator("#suspend-selected").click();
   await dialog.getByText("Skip",{exact:true}).waitFor();
   if (process.env.INVENTORY_SCREENSHOTS) await page.screenshot({path:process.env.INVENTORY_SCREENSHOTS+"/selection.png"});
+  await dialog.locator("[data-owners]").check();
   await dialog.getByRole("button",{name:"Suspend 1"}).click();
   await dialog.waitFor({state:"hidden"});
-  assert.deepEqual(writes,[["/api/admin/sandboxes/id-2/control","uid-2",{resource_version:"4",operating_mode:"Suspended"}]]);
+  assert.deepEqual(writes,[["suspend",[{id:"id-2",uid:"uid-2",revision:4}],"true"]]);
   await page.goto("https://portal.test/");
   await page.emulateMedia({colorScheme:"dark"});
   const card = page.getByRole("article").first();
@@ -154,6 +165,16 @@ test("Actions stays clear of its trigger and toggles closed on rows and cards", 
   async function toggle(trigger) {
     await trigger.click();
     await menu.waitFor();
+    const remove = menu.getByRole("button",{name:"Delete sandbox"});
+    const style = await remove.evaluate(el => {
+      const {backgroundColor,color} = getComputedStyle(el);
+      return {backgroundColor,color,icon:getComputedStyle(el.querySelector(".icon")).color};
+    });
+    assert.equal(style.backgroundColor,"rgba(0, 0, 0, 0)");
+    assert.equal(style.color,style.icon);
+    assert.ok(["rgb(188, 48, 67)","rgb(250, 146, 146)"].includes(style.color));
+    if (process.env.INVENTORY_SCREENSHOTS) await menu.screenshot({path:process.env.INVENTORY_SCREENSHOTS+
+      (page.url().includes("admin")?"/admin-menu.png":"/owner-menu.png")});
     await page.evaluate(() => document.getElementById("refresh").onclick());
     assert.equal(await trigger.getAttribute("aria-expanded"),"true");
     assert.ok(await trigger.evaluate(button => {
@@ -185,6 +206,102 @@ test("Actions stays clear of its trigger and toggles closed on rows and cards", 
   await page.setViewportSize({width:390,height:650});
   await toggle(first);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.emulateMedia({colorScheme:"light"});
   await page.goto("https://portal.test/");
   await toggle(page.getByRole("button",{name:"Sandbox actions",exact:true}).first());
+});
+
+test("owner, admin row and bulk restarts review the exact affected IDs before submitting", async t => {
+  const {rows} = sample();
+  const writes = [], errors = [];
+  let batches = [];
+  const page = await portalPage(t,rows,(route,path) => {
+    const req = route.request();
+    if (path === "/api/admin/sandboxes") return route.fulfill({json:{
+      sandboxes:rows, restarts:batches, page:{matching:3}, fleet:{total:3,link_ports:3},
+      terminal_activity:{total:4,coverage:"complete"}, role:"admin",controls:{},user_id:"admin",resource_policy:policy,
+    }});
+    if (path.endsWith("/selection")) return route.fulfill({json:{
+      sandboxes:req.postDataJSON().ids.map(id=>rows.find(r=>r.portal_id===id)),
+      terminal_activity:{coverage:"complete"},
+    }});
+    if (path === "/api/restarts/review") return route.fulfill({json:{
+      updates:req.postDataJSON().action==="update" ? req.postDataJSON().targets.map(()=>({
+        summary:["Container image update"],image:true,changes:{
+          current:{integrations:{openShell:{image:"sandbox:1.0"}}},
+          latest:{integrations:{openShell:{image:"sandbox:1.1"}}},
+        },
+      })) : [],
+      proofs:req.postDataJSON().targets.map(()=> "proof"), active_terminals:req.postDataJSON().targets[0].id==="id-1"?0:2,
+      deadline:Math.floor(Date.now()/1000)+3600,
+    }});
+    if (path === "/api/restarts") {
+      const body = req.postDataJSON();
+      writes.push([new URL(req.url()).search,body.targets.map(t=>t.id),body.action]);
+      batches = [{id:body.request_id,actor:"admin",created:Date.now()/1000,state:"running",
+        targets:body.targets.map(t=>({title:t.id,phase:"queued"}))}];
+      return route.fulfill({json:batches[0],status:202});
+    }
+    if (path.endsWith("/cancel")) {
+      batches[0].state="cancelled";
+      batches[0].targets.forEach(t=>t.phase="skipped");
+      return route.fulfill({json:batches[0]});
+    }
+    return route.fulfill({status:204});
+  });
+  page.on("pageerror", e => errors.push(e.message));
+  const menu = page.locator("#admin-row-actions"), dialog = page.locator("#selection-dialog");
+  const open = async (n,name="Restart") => {
+    await page.locator(".sandbox-actions").nth(n).click();
+    await menu.getByRole("button",{name,exact:true}).click();
+    await dialog.locator("[data-apply]").waitFor();
+  };
+  await page.goto("https://portal.test/");
+  await open(1,"Update & Restart");
+  await dialog.getByText("The sandbox will stay suspended.").waitFor();
+  await dialog.locator(".restart-diff summary").click();
+  if (process.env.INVENTORY_SCREENSHOTS) await dialog.screenshot({path:process.env.INVENTORY_SCREENSHOTS+"/update-restart.png"});
+  assert.match(await dialog.locator(".restart-diff").innerText(),/sandbox:1\.1/);
+  await dialog.getByText("Cancel").click();
+  await open(0);
+  await dialog.getByText("Cancel").click();
+  assert.equal(writes.length,0);
+  await open(0);
+  await dialog.locator("[data-apply]").click();
+  await dialog.waitFor({state:"hidden"});
+  await page.goto("https://portal.test/?view=admin");
+  await page.locator("#select-page").check();
+  await open(2,"Update & Restart");
+  await dialog.getByText(/replaces the matching owner schedule/).waitFor();
+  await dialog.locator("[data-owners]").check();
+  await dialog.locator("[data-apply]").click();
+  await dialog.waitFor({state:"hidden"});
+  await open(2);
+  assert.ok(await dialog.locator("[data-apply]").isDisabled());
+  await dialog.locator("[data-owners]").check();
+  await dialog.locator("[data-apply]").click();
+  await dialog.waitFor({state:"hidden"});
+  await page.locator("#bulk-trigger").click();
+  await page.locator("#update-selected").click();
+  await dialog.getByText("Update · stay suspended").waitFor();
+  await dialog.getByText(/First sandbox · analytics/).waitFor();
+  if (process.env.INVENTORY_SCREENSHOTS) await dialog.screenshot({path:process.env.INVENTORY_SCREENSHOTS+"/rollout-review.png"});
+  await dialog.locator("[data-owners]").check();
+  await dialog.getByRole("button",{name:"Update & Restart 2"}).click();
+  await dialog.waitFor({state:"hidden"});
+  await page.locator("#select-page").check();
+  await page.locator("#bulk-trigger").click();
+  await page.locator("#restart-selected").click();
+  await dialog.getByText("Skip",{exact:true}).waitFor();
+  await dialog.locator("[data-owners]").check();
+  await dialog.getByRole("button",{name:"Restart 2"}).click();
+  await dialog.waitFor({state:"hidden"});
+  await page.reload();
+  await page.getByText("Stop remaining").click();
+  await page.locator("#restart-progress").getByText(/cancelled/).waitFor();
+  assert.deepEqual(writes,[
+    ["",["id-0"],"restart"],["?admin=true",["id-2"],"update"],["?admin=true",["id-2"],"restart"],
+    ["?admin=true",["id-2","id-1"],"update"],["?admin=true",["id-0","id-2"],"restart"],
+  ]);
+  assert.deepEqual(errors,[]);
 });

@@ -356,6 +356,19 @@ class Store:
         ]
         row["profile_options"] = bool(profile and profile.admin and profile.admin.custom_editable_fields)
         row["resource_bounds"] = self.profiles.bounds(profile)
+        if sandbox.record.operation and sandbox.record.operation.kind == "restart":
+            from .restarts import LABELS, MESSAGES
+
+            params = sandbox.record.operation.parameters
+            phase, action = params["phase"], params["action"]
+            state = {"suspend": "Suspending", "resume": "Starting", "update": "Updating"}.get(action, "Restarting")
+            message = MESSAGES[phase]
+            if phase == "queued":
+                state, message = sandbox.state, LABELS[action] + " queued"
+            if phase == "failed":
+                state, message = LABELS[action] + " interrupted", params.get("_error", message)
+            row.update(state=state, message=message)
+            return self.integrations.status(sandbox, row)
         if sandbox.reference is None:
             try:
                 row = self.integrations.for_sandbox(sandbox).status(None, row)
@@ -569,6 +582,12 @@ class Store:
     def save_profile(self, sandbox, request, *, sync=False, scheduled=False):
         if sandbox.record.scheduled_update and not scheduled and sync:
             raise HTTPException(409, "Cancel the scheduled update before updating this profile")
+        snapshot = self.plan_profile_snapshot(sandbox, request, sync=sync, scheduled=scheduled)
+        return self.metadata.save_profile_snapshot(
+            sandbox.record.id, snapshot, expected_revision=request.revision, consume_schedule=scheduled
+        ).revision
+
+    def plan_profile_snapshot(self, sandbox, request, *, sync=False, scheduled=False):
         self.check_access(sandbox)
         record = sandbox.record
         if request.uid != sandbox.uid or request.revision != record.revision:
@@ -621,9 +640,7 @@ class Store:
             snapshot["overrides"] = values
         if len(encoded(snapshot).encode()) > MAX_SNAPSHOT_BYTES:
             raise HTTPException(422, "Profile settings exceed the snapshot limit")
-        return self.metadata.save_profile_snapshot(
-            record.id, snapshot, expected_revision=request.revision, consume_schedule=scheduled
-        ).revision
+        return snapshot
 
     def configuration(self, sandbox, viewer=None):
         record = sandbox.record
@@ -983,6 +1000,10 @@ class Store:
         operation = record.operation
         if operation is None:
             return self._observe(record)
+        if operation.kind == "restart":
+            from .restarts import retry
+
+            return retry(self, record, owner)
         backend = self._backend(record)
         fence = {"lease": owner.lease, "operation_id": operation.request_id}
         try:
@@ -1415,6 +1436,15 @@ class Store:
                             "error": "Integration policies need administrator attention",
                         }
                     )
+            if (record.operation and record.operation.kind == "restart"
+                    and disabled(sandbox, policy)):
+                from .restarts import release_disabled
+
+                try:
+                    release_disabled(self, record)
+                except StorageError:
+                    pass
+                continue
             if (
                 not disabled(sandbox, policy)
                 or sandbox.observed_mode == "Suspended"
@@ -1603,7 +1633,7 @@ class Store:
         sandbox = self.shared_get(name, owner, sharing_owner or owner, shell=True)
         self.check_access(sandbox)
         self._native(sandbox)
-        if sandbox.record.operation:
+        if sandbox.record.operation and not sandbox.record.restart_queued:
             raise HTTPException(
                 409, "Resolve the pending sandbox operation before opening a shell"
             )

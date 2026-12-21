@@ -1449,3 +1449,34 @@ def test_schedule_cancel_races_atomic_claim(store, database):
         assert current.operation == (operation if started else None)
     finally:
         peer.close()
+
+
+def test_restart_reservations_are_atomic_across_clients(store, database):
+    records = []
+    for name in ("red-fox", "blue-fox"):
+        row = create(store, name=name)
+        records.append(store.confirm_binding(
+            row.id, NativeBinding(key=name, reference={}), expected_revision=row.revision
+        ))
+    targets = [{"id":str(r.id),"revision":r.revision,"phase":"queued"} for r in records]
+    other = SQLMetadataStore(database)
+    try:
+        def reserve(client):
+            try:
+                request = uuid4()
+                client.restarts.reserve(request, "admin", True, targets)
+                return request
+            except Conflict:
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            winner, = filter(None, pool.map(reserve, [store, other]))
+        assert all(other.get_sandbox(r.id).restart_queued for r in records)
+        other.restarts.cancel(winner)
+        assert not store.restarts.recent(active=True)
+        assert all(not store.get_sandbox(r.id).operation for r in records)
+        with pytest.raises(Conflict):
+            store.restarts.reserve(uuid4(), "admin", True, targets)
+        assert not store.restarts.recent(active=True)
+    finally:
+        other.close()

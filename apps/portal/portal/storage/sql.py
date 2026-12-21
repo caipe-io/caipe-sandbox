@@ -37,6 +37,7 @@ from .activity import activity_summaries, save_activity
 from .inventory import page_ids
 from .database import DatabaseSettings
 from .executions import ExecutionRecords
+from .restarts import RestartRecords
 from .schema import (
     app_routes,
     attachments,
@@ -68,6 +69,7 @@ class SQLMetadataStore:
     def __init__(self, settings: DatabaseSettings):
         self.engine = settings.engine()
         self.executions = ExecutionRecords(self._transaction, self._database_time)
+        self.restarts = RestartRecords(self)
         self.migration_lock_timeout_ms = settings.timeout_seconds * 1000
 
     def close(self):

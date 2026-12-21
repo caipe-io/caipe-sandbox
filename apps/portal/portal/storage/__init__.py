@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 if TYPE_CHECKING:
     from .executions import ExecutionRecords
+    from .restarts import RestartRecords
     from .database import DatabaseSettings
 
 
@@ -84,7 +85,7 @@ OPENSHELL_REPLACEMENTS = OPENSHELL_IMAGES | {OPENSHELL_WORKSPACE_REPLACEMENT}
 class PendingOperation(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    kind: Literal["create", "configure", "mode", "delete", "integration"]
+    kind: Literal["create", "configure", "mode", "delete", "integration", "restart"]
     request_id: UUID
     actor: str
     state: Literal["pending", "needs_attention"] = "pending"
@@ -129,6 +130,11 @@ class SandboxRecord(SandboxIntent):
     deleted_at: datetime | None = None
 
     @property
+    def restart_queued(self):
+        return bool(self.operation and self.operation.kind == "restart"
+                    and self.operation.parameters.get("phase") == "queued")
+
+    @property
     def provider_manifest(self):
         return {
             key: value for key, value in self.manifest.items() if key != "integrations"
@@ -152,6 +158,7 @@ class MetadataStore(Protocol):
     """Shared guarantees; authorization and provider calls belong to the caller."""
 
     executions: "ExecutionRecords"
+    restarts: "RestartRecords"
 
     def save_activity(self, rows: list[dict]) -> None: ...
 

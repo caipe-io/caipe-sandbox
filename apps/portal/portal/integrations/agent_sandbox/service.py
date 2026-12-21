@@ -11,6 +11,7 @@ from kubernetes.utils.quantity import parse_quantity
 
 from ...profile_layout import profile_spec
 from .execution import target
+from ..kubernetes import restart
 from ..kubernetes.inventory import Inventory, describe
 from ..kubernetes.metadata import (
     binding,
@@ -287,6 +288,12 @@ class Integration:
                 409,
                 "Native allocation differs from the reserved resources; administrator investigation is required",
             )
+
+    def restart_workspace(self, cr):
+        return restart.claims(self.catalog.core, cr)
+
+    def restart_ready(self, cr):
+        return restart.running(self.catalog.core, cr)
 
     def plan_mode(self, saved, mode):
         candidate = deepcopy(saved)
