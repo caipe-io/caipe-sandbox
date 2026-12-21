@@ -53,6 +53,10 @@ test("admin preserves specific IDs across pages, reviews stale records and submi
   const modal = page.locator("#activity-dialog");
   await modal.getByText("Sam · MCP").waitFor();
   const detail = await modal.locator("section").innerText();
+  for (const name of ["Activity","Recent interactions","App traffic"]) {
+    assert.ok(await modal.getByRole("heading",{level:3,name}).isVisible());
+  }
+  assert.ok(await modal.locator(".usage-stats").evaluate(el=>el.offsetHeight < 60));
   if (process.env.INVENTORY_SCREENSHOTS) await page.screenshot({path:process.env.INVENTORY_SCREENSHOTS+"/activity.png"});
   await page.keyboard.press("Escape");
   await page.getByRole("button",{name:"Columns"}).click();
@@ -97,6 +101,7 @@ test("admin preserves specific IDs across pages, reviews stale records and submi
   await modal.getByText("Sam · MCP").waitFor();
   const stable = text => text.replace(/\d+m ago/g,"recent");
   assert.equal(stable(await modal.locator("section").innerText()),stable(detail));
+  if (process.env.INVENTORY_SCREENSHOTS) await modal.screenshot({path:process.env.INVENTORY_SCREENSHOTS+"/activity-dark.png"});
   await page.setViewportSize({width:390,height:810});
   assert.ok(await modal.evaluate(el=>el.scrollWidth <= el.clientWidth));
   assert.deepEqual(errors,[]);

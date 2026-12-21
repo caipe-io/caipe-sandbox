@@ -57,6 +57,40 @@ test("the card and configuration review the same update before a single owner re
   assert.equal(await card.getByText("Retry operation").count(),0);
 });
 
+test("a running sandbox can schedule or apply compatible settings without restart warnings", async t => {
+  const sandbox = {id:"native",portal_id:"canary",uid:"vm-uid",title:"Research workspace",owner:"alice",
+    namespace:"demo",state:"Running",allocation,can_manage:true,profile_update:true,helpers:[],integrations:[]};
+  const data = {revision:7,uid:"vm-uid",requested_mode:"running",can_edit_profile:true,
+    schedule_limits:{max_hours_in_advance:48,max_delay_hours:48},
+    profile_changes:{updated:true,latest_revision:"reviewed",current:{title:"Old"},latest:{title:"New"}}};
+  const writes = [];
+  const page = await portalPage(t,[sandbox],(route,path) => {
+    if (path.endsWith("/configuration")) return route.fulfill({json:data});
+    if (route.request().method() !== "GET") writes.push([path,route.request().postDataJSON()]);
+    return route.fulfill({json:{}});
+  });
+  const dialog = page.locator("#update-dialog");
+  const button = name => dialog.getByRole("button",{name,exact:true});
+  await page.goto("https://portal.test/");
+  for (const action of ["Schedule","Update now"]) {
+    await page.getByRole("button",{name:"Update available",exact:true}).click();
+    await dialog.getByText(/Your sandbox will remain running/).waitFor();
+    assert.doesNotMatch(await dialog.innerText(),/turn off|save your work|will restart/i);
+    assert.ok(await button("Update now").isEnabled() && await button("Schedule").isEnabled());
+    if (process.env.UPDATE_SCREENSHOTS && action === "Schedule")
+      await dialog.screenshot({path:process.env.UPDATE_SCREENSHOTS + "/profile-running.png"});
+    await button(action).click();
+    if (action === "Schedule") {
+      await dialog.getByLabel("I approve this scheduled update.").check();
+      await button("Confirm schedule").click();
+    }
+    await dialog.waitFor({state:"hidden"});
+  }
+  assert.deepEqual(writes.map(([path])=>path),["/api/sandboxes/canary/scheduled-update","/api/sandboxes/canary/profile-sync"]);
+  assert.ok(!("target_image" in writes[0][1]));
+  assert.deepEqual(writes[1][1],{uid:"vm-uid",revision:7,profile_revision:"reviewed"});
+});
+
 test("card controls reflect update permissions and keep signed-out helpers neutral", async t => {
   const operation = {kind:"configure",state:"needs_attention",update_id:"abc"};
   const sandboxes = [

@@ -18,7 +18,12 @@ test("only eligible image updates may interrupt a running VM", () => {
   assert.equal(updateBlocker(data, row), "");
   assert.match(updateBlocker({...data,can_edit_profile:false}, row), /owner/);
   assert.match(updateBlocker(data, {...row,uid:"other"}), /Refresh/);
-  assert.match(updateBlocker({...data,profile_changes:{latest:{}}},row), /turn off/);
+  const profile = {...data,profile_changes:{latest:{}}};
+  assert.equal(updateBlocker(profile,row), "");
+  assert.match(updateBlocker(profile,{...row,state:"Provisioning"}), /stable/);
+  assert.match(updateBlocker(profile,{...row,state:"Suspended"}), /stable/);
+  assert.match(updateBlocker({...profile,configuration_drift:true},row), /configuration/);
+  assert.equal(updateBlocker({...profile,requested_mode:"suspended"},{...row,state:"Suspended"}), "");
   assert.equal(updateBlocker({...data,profile_changes:{latest:{},blocked:"Unsupported"}},row), "Unsupported");
 });
 

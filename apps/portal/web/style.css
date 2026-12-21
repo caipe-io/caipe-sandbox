@@ -904,6 +904,7 @@ body.embedded main{padding-top:16px}
 .update-summary h3 { font-size: 13px; }
 .update-summary ul { display: grid; gap: 6px; margin: 8px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.5; }
 .update-summary li::marker { color: var(--accent); }
+[data-update-impact]:not(.update-impact) { margin: 14px 0; font-size: 13px; color: var(--accent); }
 .update-impact, [data-update-message] { margin: 14px 0; padding: 2px 12px; border-left: 3px solid var(--amber); font-size: 13px; line-height: 1.5; }
 .update-impact p { margin: 5px 0 0; }
 .update-impact code { font-size: 12px; }

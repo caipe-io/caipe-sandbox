@@ -78,7 +78,7 @@ def status(store, record):
     return {
         "status": state, "scheduled_for": iso(schedule.scheduled_for),
         "latest_start": iso(end), "schedule_version": str(schedule.version),
-        "restart": schedule.running,
+        "restart": schedule.running and schedule.target_image is not None,
     }
 
 
@@ -94,8 +94,8 @@ def blocker(store, sandbox, changes):
         return reason
     if not limits(store):
         return "Automatic reconciliation is required for scheduling."
-    if not image and record.requested_mode != "suspended":
-        return "Suspend the sandbox before scheduling profile sync."
+    if not image and (reason := store.profile_update_blocker(sandbox)):
+        return reason
     if sandbox.configuration_drift or sandbox.deleting or not sandbox.reference:
         return "Refresh the configuration and wait for a stable power state."
     policy, _ = store.controls.read()
@@ -133,7 +133,7 @@ def review(store, sandbox, *, owner):
     elif image:
         impact = "Restarts the sandbox. Terminals disconnect and apps may need restarting."
     else:
-        impact = "Suspend the sandbox before applying this change."
+        impact = "The sandbox keeps running. No restart is required."
     result.update(
         can_schedule=not reason, blocked=reason, limits=limits(store),
         summary=summary or ["Profile revision changed"], impact=impact,
@@ -171,11 +171,8 @@ def plan(store, sandbox, request):
         )
         source = dict(parameters["source"])
         source.pop("sandbox_revision", None)
-    else:
-        verify = getattr(store._backend(record), "require_stopped", None)
-        if not verify:
-            raise HTTPException(409, "The provider cannot confirm suspension.")
-        verify(sandbox.reference)
+    elif record.requested_mode == "suspended":
+        store.require_stopped(sandbox)
     # Bind approval to the original workload and disk, independent of ports and MCP settings.
     values = [str(record.id), sandbox.uid, record.profile_snapshot, record.provider_manifest,
               record.requested_mode, record.provider_instance, record.scope, source]

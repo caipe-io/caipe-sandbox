@@ -34,7 +34,8 @@ def register(service):
         sandbox_id: str, review: updates.Review, scheduled_for: AwareDatetime
     ) -> CallToolResult:
         """Schedule or reschedule only with owner approval. Pass the exact review from get_sandbox_update
-        and an ISO 8601 start with UTC offset. Running sandboxes restart. After a
+        and an ISO 8601 start with UTC offset. Explain the reported impact. Compatible profile
+        updates keep the sandbox running. Image updates restart a running sandbox. After a
         conflict or uncertain result check get_sandbox_update before retrying. Renew approval for changes."""
         return await service.tool(
             "schedule_sandbox_update", sandbox_id=sandbox_id,
@@ -56,18 +57,21 @@ def notice(store, record):
     schedule = record.scheduled_update
     kind, priority = "update", "P4"
     if schedule:
-        state = updates.status(store, record)["status"]
+        status = updates.status(store, record)
+        state = status["status"]
         key = str(schedule.version) + ":" + state
         if state == "review_required":
             priority, message = "P2", "Scheduled update paused. Review the update again."
         else:
-            if schedule.running:
+            if status["restart"]:
                 kind = "restart"
             action = "Sandbox " + kind
             minutes = math.ceil((schedule.scheduled_for - time.time()) / 60)
             if state == "pending":
-                priority, message = "P1", action + " pending. Save work now."
-            elif minutes <= 60:
+                message = action + " pending."
+                if status["restart"]:
+                    priority, message = "P1", message + " Save work now."
+            elif status["restart"] and minutes <= 60:
                 key += ":" + str(next(m for m in (1, 5, 15, 60) if minutes <= m))
                 priority = "P1"
                 message = f"{action} in {max(1, minutes)} min."
