@@ -111,6 +111,22 @@ HTTP request timed out. Existing workloads may continue running while the portal
 or database is unavailable; management and revalidated access still depend on the
 control plane.
 
+## Restart progress
+
+Schema `0017_restart_batches` adds the restart journal. Use the schema-change
+upgrade procedure before running this portal version. Each request reserves the
+reviewed records in one transaction. Other clients can continue using queued
+workloads. The controller checks the native binding and the original bound
+workspace before stopping, starting and reporting success. An unverifiable
+workspace blocks the operation. Restart never deletes a sandbox or a claim.
+
+With automatic reconciliation enabled, each replica checks for pending restarts
+at most every five seconds. The existing per-sandbox lease fences checkpoints.
+A batch accepts new starts for up to one hour after review. A started target
+has 15 minutes to recover automatically before manual review. Successful and
+cancelled batches are eligible for cleanup after seven days on a subsequent
+request. Leave reconciliation enabled until all approved work has finished.
+
 ## Drift and reconciliation
 
 The saved manifest describes accepted intent, including supported user policy

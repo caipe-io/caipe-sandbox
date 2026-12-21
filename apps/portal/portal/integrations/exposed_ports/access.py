@@ -154,7 +154,7 @@ class Access:
             or not profile.supports_sandbox(record)
             or sandbox.state != "Running"
             or record.requested_mode != "running"
-            or record.operation
+            or (record.operation and not record.restart_queued)
             or not sandbox.reference
             or port not in self.platform.ports(profile.options(record))
         ):

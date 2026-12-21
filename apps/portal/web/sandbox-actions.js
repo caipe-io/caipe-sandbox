@@ -1,3 +1,4 @@
+import { canRestart } from "./restarts.js";
 import { esc } from "./escape.js";
 import { icon } from "./icons.js";
 import { failedCreation } from "./error-view.js";
@@ -22,7 +23,7 @@ function contents(s,{admin,canMcp,mcp,integrations,busy}) {
   const start = s.state === "Suspended" || s.capabilities?.start;
   const blocked = s.disabled && !admin;
   const cancel = failedCreation(s) && s.operation.creation_rejected;
-  const retry = s.operation && !cancel && (!s.operation.update_id ||
+  const retry = s.operation && !cancel && (s.operation.kind !== "restart" || s.operation.state === "needs_attention") && (!s.operation.update_id ||
     (s.operation.state === "needs_attention" && (admin || s.operation.retryable)));
   const common = [
     shell && item("terminal","Open terminal","terminal",!running || s.disabled),
@@ -43,6 +44,7 @@ function contents(s,{admin,canMcp,mcp,integrations,busy}) {
   ];
   const lifecycle = admin || s.can_manage ? [
     retry && item("retry",s.operation.update_id ? "Retry update" : "Retry operation","refresh",blocked),
+    !cancel && item("restart","Restart","refresh",!canRestart(s),"attention"),
     !cancel && item(start ? "resume" : "suspend",s.capabilities?.start ? "Start" : start ? "Resume" : "Suspend","power",
       s.operation || blocked || (start ? s.disabled : !["Running","Error"].includes(s.state) || s.capabilities?.suspend === false),
       start ? "" : "attention"),

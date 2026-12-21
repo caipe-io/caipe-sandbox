@@ -162,3 +162,17 @@ usage = sa.Table(
     sa.Column("errors", sa.BigInteger, nullable=False),
 )
 sa.Index("ix_activity_bucket", usage.c.bucket)
+
+
+restart_batches = sa.Table(
+    "restart_batches",
+    metadata,
+    sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("actor", sa.String(254), nullable=False),
+    sa.Column("admin", sa.Boolean, nullable=False),
+    sa.Column("slot", sa.String(16), unique=True),
+    sa.Column("state", sa.String(20), nullable=False),
+    sa.Column("created", sa.BigInteger, nullable=False),
+    sa.Column("targets", sa.JSON, nullable=False),
+)
+sa.Index("ix_restart_state", restart_batches.c.state, restart_batches.c.created)

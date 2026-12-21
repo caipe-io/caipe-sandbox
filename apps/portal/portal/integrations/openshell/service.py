@@ -12,6 +12,7 @@ from openshell._proto import sandbox_pb2 as spb
 
 from ...profile_layout import profile_spec
 from ...storage import NativeBinding
+from ..kubernetes import restart
 from ..kubernetes.inventory import Inventory, describe
 from ..kubernetes.metadata import (
     binding as compute_binding,
@@ -504,6 +505,22 @@ class Integration:
         ):
             raise HTTPException(409, "Sandbox terminal is not ready")
         return pod
+
+    @native_errors
+    def restart_workspace(self, cr):
+        if not volumes.managed(cr):
+            return restart.claims(self.catalog.core, cr)
+        pvc = self.volumes.verify(cr, self.volumes.read(cr))
+        volumes.require_sandbox_owner(cr, pvc)
+        if pvc.get("status", {}).get("phase") != "Bound" or not pvc["spec"].get("volumeName"):
+            raise HTTPException(409, "Workspace disk is not bound")
+        return [pvc["metadata"]["uid"], pvc["spec"]["volumeName"]]
+
+    def restart_ready(self, cr):
+        return restart.running(self.catalog.core, cr)
+
+    def restart_mode(self, cr, mode, request_id):
+        return self.mode(cr, mode, gateway_request_id=request_id)
 
     @native_errors
     def verify_resume(self, cr, snapshot):

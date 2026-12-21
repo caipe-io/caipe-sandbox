@@ -1,6 +1,8 @@
+import { acknowledgement, canRestart, prepareRestart } from "./restarts.js";
 import { esc } from "./escape.js";
 
 const actions = {
+  restart: {verb:"Restart", detail:"Running sandboxes restart one at a time with the current configuration. Terminals disconnect and apps may need restarting. Pending updates are retained. Overlapping schedules require a new review.",eligible:canRestart},
   suspend: {verb:"Suspend", detail:"Running processes stop. Workspace storage is retained.",
     eligible:s => s.state === "Running" && s.capabilities?.suspend !== false,
     update:{operating_mode:"Suspended"}},
@@ -56,7 +58,23 @@ export function selection({api, refresh, byId, error, redraw}) {
   }
   byId("clear-selected").onclick = () => { clear(); redraw(); };
   byId("review-selected").onclick = () => review();
-  for (const key of Object.keys(actions)) byId(key + "-selected").onclick = () => review(actions[key]);
+  const menu = byId("bulk-menu"), trigger = byId("bulk-trigger");
+  menu.ontoggle = () => {
+    if (!menu.matches(":popover-open")) return;
+    const rect = trigger.getBoundingClientRect();
+    menu.style.left = Math.max(8,rect.right-menu.offsetWidth)+"px";
+    menu.style.top = Math.max(8,Math.min(innerHeight-menu.offsetHeight-8,rect.bottom+5))+"px";
+    for (const [key,action] of Object.entries(actions)) {
+      const count = [...selected.values()].filter(action.eligible).length;
+      const button = byId(key+"-selected");
+      button.textContent = action.verb+" ("+count+")";
+      button.disabled = !count;
+    }
+  };
+  for (const key of Object.keys(actions)) byId(key + "-selected").onclick = () => {
+    menu.hidePopover();
+    review(actions[key]);
+  };
   dialog.oncancel = e => { if (pending) e.preventDefault(); };
 
   async function review(action) {
@@ -98,6 +116,9 @@ export function selection({api, refresh, byId, error, redraw}) {
           <td class="${reason ? "attention" : ""}">${reason || (eligible ? action?.verb || "Selected" : "Skip")}</td>
           <td><button class="secondary" data-remove="${esc(id)}" aria-label="Deselect ${esc(original.title)}">×</button></td></tr>`;
       });
+      const restarting = action === actions.restart;
+      const restart = restarting && !blocked && targets.length ? await prepareRestart(api,targets,true) : null;
+      if (session !== generation || !dialog.open) return;
       body.innerHTML = `<p>${action?.detail || "Removing a row here only clears its selection."}</p>
         <p>${targets.length} eligible · ${partial ? "at least " : ""}${active} with active terminals · ${exposed} with exposed ports · ${scheduled} owner scheduled</p>
         ${partial ? '<p class="attention">Terminal counts may be incomplete.</p>' : ""}
@@ -105,19 +126,31 @@ export function selection({api, refresh, byId, error, redraw}) {
         <div class="review-list"><table><thead><tr>${["Sandbox","Owner","Status","Terminals","Ports","Owner scheduled","Action",""].map(h => "<th>"+h+"</th>").join("")}</tr></thead>
         <tbody>${items.join("")}</tbody></table></div>
         ${blocked ? '<p class="attention">Remove unavailable or changed entries and reselect them after checking their current state.</p>' : ""}
+        ${restart ? `<p>First sandbox · <b>${esc(targets[0].title)}</b> · Start remaining by ${esc(restart.deadline)}. Pause on failure.</p>${acknowledgement()}` : ""}
         <div class="dialog-actions"><button class="secondary" data-dismiss>${action ? "Cancel" : "Close"}</button>
-          ${action ? `<button data-apply class="${action === actions.enable ? "" : "secondary attention"}" ${blocked || !targets.length ? "disabled" : ""}>${action.verb} ${targets.length}</button>` : ""}</div>`;
+          ${action ? `<button data-apply class="${action === actions.enable ? "" : "secondary attention"}" ${blocked || !targets.length || restart ? "disabled" : ""}>${action.verb} ${targets.length}</button>` : ""}</div>`;
       body.querySelector("[data-dismiss]").onclick = () => dialog.close();
       for (const remove of body.querySelectorAll("[data-remove]")) remove.onclick = () => {
         selected.delete(remove.dataset.remove);
         redraw();
         if (selected.size) review(action); else dialog.close();
       };
+      if (restart) body.querySelector("[data-owners]").onchange = e => {
+        body.querySelector("[data-apply]").disabled = !e.target.checked;
+      };
       if (action) body.querySelector("[data-apply]").onclick = async () => {
         pending = true;
         close.disabled = true;
         let done = 0;
         try {
+          if (restart) {
+            body.textContent = "Submitting reviewed restart…";
+            await restart.submit();
+            if (session !== generation) return;
+            for (const row of targets) selected.delete(row.portal_id);
+            dialog.close();
+            return;
+          }
           for (const row of targets) {
             if (session !== generation) return;
             body.textContent = action.verb + " · " + (done+1) + " of " + targets.length;
@@ -130,7 +163,7 @@ export function selection({api, refresh, byId, error, redraw}) {
           }
           dialog.close();
         } catch (e) {
-          body.textContent = done + " completed. Stopped before continuing. Review remaining selections. " + e.message;
+          body.textContent = restart ? "Check restart progress before retrying. " + e.message : done + " completed. Stopped before continuing. Review remaining selections. " + e.message;
         } finally {
           close.disabled = pending = false;
           if (session === generation) { redraw(); await refresh(); }

@@ -117,6 +117,25 @@ Include one controlled portal replacement, policy changes, lifecycle operations
 and cleanup under load. Record the tested image/chart/runtime versions and
 concurrency; do not turn a local benchmark result into a universal engineer limit.
 
+## Restart a sandbox
+
+Owners can choose **Actions → Restart** on a running sandbox. Administrators
+can use the same action on any managed row or select up to 50 explicit IDs
+across pages and use **Actions → Restart** in the selection bar. A row action
+always applies only to that row. Review active terminals, exposed ports and
+owner schedules first. Terminals disconnect. Apps that need to come back
+automatically should run under **Startup & services**.
+
+Restart keeps the current profile, image, workspace and sharing settings.
+Suspended machines are skipped. A scheduled update stays separate. If its
+time arrives during the restart, the owner must review it again.
+
+The controller verifies the workspace and processes one selected sandbox
+at a time. Close the tab safely after confirmation. Reopen Admin to see
+progress. **Stop remaining** releases queued entries and lets an in-flight
+restart recover. After a failure, resolve the reported problem and review
+the remaining selection again. Recovery retries never request another stop.
+
 ## Active terminals in Admin Status
 
 The administrator inventory shows the number of attached browser terminals for each

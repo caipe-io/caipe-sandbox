@@ -55,7 +55,7 @@ from .storage import Conflict, StorageError
 from .storage import MCPConfiguration
 from .storage.database import DatabaseSettings
 from .telemetry import RequestTelemetry, Tracing, bind, event, span
-from . import scheduled_updates
+from . import restarts, scheduled_updates
 from .terminal_activity import TerminalActivity
 from .terminal import TerminalDrain, TerminalIO, attach_exec, warn_restart
 from .tools import ToolStatus
@@ -265,6 +265,25 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
                                 "configuration_reconcile_unavailable"
                             )
 
+                async def reconcile_restarts():
+                    while True:
+                        await asyncio.sleep(min(5, settings.reconcile_interval_seconds))
+                        if drain.remaining() is not None:
+                            return
+                        work = asyncio.create_task(maintenance(
+                            "restart.reconcile", restarts.reconcile,
+                            store=app.state.store, admins=auth.admins,
+                            stopping=lambda: reconciliation_stop.is_set() or drain.remaining() is not None,
+                        ))
+                        try:
+                            await asyncio.shield(work)
+                        except asyncio.CancelledError:
+                            await work
+                            raise
+                        except (ApiException, HTTPException, StorageError):
+                            logging.getLogger("uvicorn.error").warning("restart_reconcile_unavailable")
+
+                tasks.append(asyncio.create_task(reconcile_restarts()))
                 tasks.append(asyncio.create_task(reconcile_resources()))
             if auth.admins or json.loads(settings.namespace_policy).get(
                 "deleteWhenEmpty"
@@ -654,7 +673,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
                 )
                 and not row["disabled"]
                 and item.reference is not None
-                and not item.record.operation
+                and (not item.record.operation or item.record.restart_queued)
             )
             row["can_share"] = (
                 item.record.scope_owner == actor
@@ -788,6 +807,8 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
         return JSONResponse(
             {
                 **summary,
+                "restarts": [restarts.summary(batch) for batch in
+                             await asyncio.to_thread(app.state.store.metadata.restarts.recent)],
                 "user_id": principal.owner,
                 "role": principal.role,
                 "can_manage": False,
@@ -824,6 +845,36 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
         principal = await current_principal(request)
         principal.require_admin()
         return principal.owner
+
+    async def restart_actor(request, admin):
+        drain.require_accepting()
+        return await administrator(request) if admin else await mutate(request)
+
+    @app.post(prefix + "/api/restarts/review")
+    async def restart_review(request: Request, body: restarts.Review, admin: bool = False):
+        actor = await restart_actor(request, admin)
+        targets = await asyncio.to_thread(restarts.review, app.state.store, body, actor, admin)
+        terminals, counts = await asyncio.to_thread(app.state.terminal_activity.summary)
+        return {
+            "proofs": [t["proof"] for t in targets],
+            "deadline": int(time.time()) + restarts.START_WINDOW,
+            "active_terminals": sum(counts.get(t["id"], 0) for t in targets)
+            if terminals["coverage"] == "complete" else None,
+        }
+
+    @app.post(prefix + "/api/restarts", status_code=202)
+    async def restart(request: Request, body: restarts.Confirm, admin: bool = False):
+        actor = await restart_actor(request, admin)
+        return await asyncio.to_thread(restarts.submit, app.state.store, body, actor, admin)
+
+    @app.post(prefix + "/api/admin/restarts/{request_id}/cancel")
+    async def stop_restarts(request: Request, request_id: UUID):
+        actor = await administrator(request)
+        records = app.state.store.metadata.restarts
+        await asyncio.to_thread(records.cancel, request_id)
+        batch = await asyncio.to_thread(records.get, request_id)
+        restarts.audit(batch, "stop_remaining", actor=actor)
+        return restarts.summary(batch)
 
     @app.get(prefix + "/api/namespaces")
     async def namespace_choices(request: Request):

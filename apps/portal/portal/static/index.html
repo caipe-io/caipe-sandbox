@@ -59,13 +59,16 @@
   <div class="fleet-actions">
     <strong id="selection-count"></strong><button id="review-selected" class="secondary">Review</button>
     <button class="secondary" id="clear-selected">Clear selection</button>
-    <div class="bulk-actions">
+    <button id="bulk-trigger" class="secondary" popovertarget="bulk-menu">Actions<span data-icon="chevron"></span></button>
+    <div id="bulk-menu" popover="auto" aria-label="Selected sandbox actions">
+      <button id="restart-selected" class="secondary attention">Restart</button>
       <button id="suspend-selected" class="secondary attention">Suspend</button>
       <button id="disable-selected" class="secondary attention">Disable</button>
       <button id="enable-selected" class="secondary">Re-enable</button>
     </div>
   </div>
 </div>
+<section id="restart-progress" hidden></section>
 <p id="error" role="alert" hidden></p><section id="sandboxes" aria-labelledby="page-title"></section>
 </div>
 <div class="inventory-footer"><div><a id="own-sandboxes" href="__PORTAL_BASE_PATH__/" hidden>My sandboxes</a><span class="namespace-label">NAMESPACE</span> <code id="namespace">—</code></div><span id="refresh-state" role="status"></span></div>

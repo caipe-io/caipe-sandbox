@@ -356,6 +356,15 @@ class Store:
         ]
         row["profile_options"] = bool(profile and profile.admin and profile.admin.custom_editable_fields)
         row["resource_bounds"] = self.profiles.bounds(profile)
+        if sandbox.record.operation and sandbox.record.operation.kind == "restart":
+            from .restarts import MESSAGES
+
+            phase = sandbox.record.operation.parameters["phase"]
+            row.update(
+                state="Restart interrupted" if phase == "failed" else sandbox.state if phase == "queued" else "Restarting",
+                message=MESSAGES[phase],
+            )
+            return self.integrations.status(sandbox, row)
         if sandbox.reference is None:
             try:
                 row = self.integrations.for_sandbox(sandbox).status(None, row)
@@ -983,6 +992,10 @@ class Store:
         operation = record.operation
         if operation is None:
             return self._observe(record)
+        if operation.kind == "restart":
+            from .restarts import retry
+
+            return retry(self, record, owner)
         backend = self._backend(record)
         fence = {"lease": owner.lease, "operation_id": operation.request_id}
         try:
@@ -1415,6 +1428,15 @@ class Store:
                             "error": "Integration policies need administrator attention",
                         }
                     )
+            if (record.operation and record.operation.kind == "restart"
+                    and disabled(sandbox, policy)):
+                from .restarts import release_disabled
+
+                try:
+                    release_disabled(self, record)
+                except StorageError:
+                    pass
+                continue
             if (
                 not disabled(sandbox, policy)
                 or sandbox.observed_mode == "Suspended"
@@ -1603,7 +1625,7 @@ class Store:
         sandbox = self.shared_get(name, owner, sharing_owner or owner, shell=True)
         self.check_access(sandbox)
         self._native(sandbox)
-        if sandbox.record.operation:
+        if sandbox.record.operation and not sandbox.record.restart_queued:
             raise HTTPException(
                 409, "Resolve the pending sandbox operation before opening a shell"
             )
