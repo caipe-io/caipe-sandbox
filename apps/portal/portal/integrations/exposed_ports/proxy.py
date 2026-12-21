@@ -209,7 +209,7 @@ class PreviewHosts:
                 route = await asyncio.to_thread(
                     self.access.route, host, self.portal.state.store, app_listener=app_listener
                 )
-                result = await self.serve(request, ws, host)
+                result = await self.serve(request, ws, host, route[0])
         except HTTPException as exc:
             event(
                 "exposed_port_access",
@@ -232,7 +232,7 @@ class PreviewHosts:
         elif ws.client_state.name != "DISCONNECTED":
             await ws.close(code=1008 if result is not None else 1000)
 
-    async def serve(self, request, ws, host):
+    async def serve(self, request, ws, host, sandbox_id):
         store = self.portal.state.store
         origin = request.headers.get("origin")
         if ws is None and request.url.path == LAUNCH_PATH:
@@ -330,7 +330,12 @@ class PreviewHosts:
             while asyncio.get_running_loop().time() < deadline:
                 done, _ = await asyncio.wait({task}, timeout=RECHECK_SECONDS)
                 if done:
-                    return task.result()
+                    result = task.result()
+                    if ws is None:
+                        self.portal.state.activity.record(
+                            sandbox_id, "app", exposure=revision, error=500 <= result.status_code < 600
+                        )
+                    return result
                 current, current_port, current_revision = await asyncio.to_thread(
                     self.access.target, *args
                 )

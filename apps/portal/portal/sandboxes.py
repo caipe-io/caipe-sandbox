@@ -290,6 +290,14 @@ class Store:
     def admin_list(self):
         return self._observed(self._pages())
 
+    def admin_page(self, page, mcp, ids=None):
+        records, summary = self.metadata.admin_records(
+            page=page, ids=ids, mcp=mcp,
+            revisions={k: v.revision for k, v in self.profiles.items.items()},
+            max_delay=self.settings.scheduled_updates_max_delay_hours,
+        )
+        return self._observed(records), summary
+
     def admin_get(self, name, namespace):
         sandbox = self._observe(self._record(name, scope=namespace))
         if sandbox.state == "Deleted":
@@ -1328,9 +1336,9 @@ class Store:
             raise HTTPException(409, "Sandbox changed; refresh and retry")
         return self._delete(sandbox)
 
-    def admin_delete(self, name, namespace, uid):
+    def admin_delete(self, name, namespace, uid, revision=None):
         sandbox = self.admin_get(name, namespace)
-        if sandbox.uid != uid:
+        if sandbox.uid != uid or (revision is not None and sandbox.resource_version != revision):
             raise HTTPException(409, "Sandbox changed; refresh and retry")
         return self._delete(sandbox)
 

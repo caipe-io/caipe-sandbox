@@ -560,6 +560,10 @@ def test_owner_manages_allowed_ports_through_mcp(monkeypatch, custom_names):
             "can_manage": True,
         }
         listing = await client.call_tool("list_exposed_ports", target)
+        await app.state.activity.flush()
+        record = store.metadata.get_sandbox(identity)
+        activity = app.state.activity.summaries([record])[str(identity)]
+        assert activity["calls"] == 2 and activity["mcp"]["actor"] == record.owner
         assert listing.structured_content["custom_names"] is custom_names
         assert "request the user" in tools["expose_port"].description
         assert listing.structured_content["available_ports"] == [3000, 8080]

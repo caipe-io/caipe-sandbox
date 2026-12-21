@@ -263,6 +263,8 @@ class MCPService:
             metadata = await asyncio.to_thread(
                 notices.metadata, store, sandbox.record, actor.owner, refresh=refresh, shell=shell
             )
+            if not error:
+                self.app.state.activity.record(sandbox.record.id, "mcp", actor=actor.owner)
             return self.response({**data, "metadata": metadata}, error=error)
 
         try:

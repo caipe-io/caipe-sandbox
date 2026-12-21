@@ -410,6 +410,11 @@ def test_two_portals_report_attached_user_and_admin_terminals(monkeypatch):
                 assert ws.receive_json(mode="binary") == {"type": "ready"}
             expect_counts(2, 1)
         expect_counts(0, 0)
+        for browser in clients:
+            browser.portal.call(browser.app.state.activity.flush)
+        for sandbox, count in [(first, 2), (second, 1)]:
+            data = clients[0].get(BASE + f"/sandboxes/{sandbox.record.id}/activity", headers=HEADERS).json()
+            assert data["opens"] == count and data["last"]["actor"] == OWNER
 
 
 def test_admin_workspace_inspects_other_owner_without_granting_write_access(admin_setup):

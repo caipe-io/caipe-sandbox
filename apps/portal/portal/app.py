@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 from starlette.middleware.sessions import SessionMiddleware
 from websocket import WebSocketException
 
+from .activity import Activity
 from .auth import COOKIE, Authentication
 from .config import Settings, header_links
 from .controls import (
@@ -49,6 +50,7 @@ from .profiles import Helper, Identifier, Profiles, applied
 from .profiles import helper as applied_helper
 from .resources import Allocation, policy
 from .sandboxes import Store, shares, view
+from .storage.inventory import Page
 from .storage import Conflict, StorageError
 from .storage import MCPConfiguration
 from .storage.database import DatabaseSettings
@@ -65,6 +67,11 @@ from .workspace import (
 STATIC = Path(__file__).parent / "static"
 AUTH_RECHECK_SECONDS = 30
 TERMINAL_CONNECT_SECONDS = 10
+
+
+class Selection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ids: list[UUID] = Field(min_length=1, max_length=50)
 
 
 class ProfileChange(SyncConfiguration):
@@ -208,6 +215,8 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
             activity = TerminalActivity(app.state.store, settings)
             app.state.terminal_activity = activity
             publisher = asyncio.create_task(activity.publish())
+            metrics = app.state.activity = Activity(app.state.store.metadata)
+            writer = asyncio.create_task(metrics.publish())
             tasks = [asyncio.create_task(announce_drain())]
             reconciliation_stop = threading.Event()
 
@@ -306,7 +315,8 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
                 activity.stopping.set()
-                await publisher
+                metrics.stopping.set()
+                await asyncio.gather(publisher, writer)
                 app.state.terminal_io.close()
                 await asyncio.to_thread(app.state.store.close)
                 await asyncio.to_thread(telemetry.close)
@@ -631,6 +641,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
             ).creation_disabled
             grants = shares(item)
             mine = item.owner == actor
+            row["can_view_activity"] = mine and principal.role in {"user", "admin"}
             row["can_manage"] = (
                 mine and principal.role in {"user", "admin"} and not row["disabled"]
             )
@@ -677,17 +688,73 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
             headers={"Cache-Control": "no-store"},
         )
 
+    @app.get(prefix + "/api/sandboxes/{sandbox_id}/activity")
+    async def sandbox_activity(sandbox_id: UUID, request: Request):
+        principal = await current_principal(request)
+        principal.require_user()
+        store = app.state.store
+        record = await asyncio.to_thread(store.metadata.get_sandbox, sandbox_id)
+        if not record or record.deleted_at or (
+            principal.role != "admin" and record.owner != principal.owner
+        ):
+            raise HTTPException(404, "Sandbox not found")
+        key = str(sandbox_id)
+        by_id = await asyncio.to_thread(app.state.activity.summaries, [record])
+        data = by_id[key]
+        terminals, counts = await asyncio.to_thread(app.state.terminal_activity.summary)
+        data["terminal_coverage"] = terminals["coverage"]
+        data["active_terminals"] = counts.get(key, 0) if terminals["total"] is not None else None
+        data["mcp_enabled"] = mcp_policy.enabled and record.mcp.enabled
+        data["partial"] = app.state.activity.incomplete_until > time.time()
+        data["ports"] = [
+            {"port": p["port"], "mode": p.get("sharing", {}).get("mode", "private"),
+             **data["ports"].get(str(p["port"]), {})}
+            for p in port_panel.saved_ports(record)
+        ]
+        return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
     @app.get(prefix + "/api/admin/sandboxes")
-    async def admin_sandboxes(request: Request):
+    async def admin_sandboxes(request: Request, page: Page = Query()):
         principal = await current_principal(request)
         principal.require_admin()
-        items = await asyncio.to_thread(app.state.store.admin_list)
+        if not Page.model_fields.keys() & request.query_params.keys():
+            items = await asyncio.to_thread(app.state.store.admin_list)
+            summary = {}
+        else:
+            if page.after:
+                try:
+                    page.anchor()
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from None
+            items, summary = await asyncio.to_thread(app.state.store.admin_page, page, mcp_policy.enabled)
+        return await admin_inventory(principal, items, summary)
+
+    @app.post(prefix + "/api/admin/sandboxes/selection")
+    async def admin_selection(request: Request, body: Selection):
+        origin(request)
+        principal = await current_principal(request)
+        principal.require_admin()
+        ids = list(map(str, body.ids))
+        if len(set(ids)) != len(ids):
+            raise HTTPException(422, "Select each sandbox only once")
+        items, _ = await asyncio.to_thread(app.state.store.admin_page, None, mcp_policy.enabled, ids)
+        return await admin_inventory(principal, items, {}, ids)
+
+    async def admin_inventory(principal, items, summary, ids=None):
         control_policy, version = await asyncio.to_thread(app.state.store.controls.read)
         observations = await asyncio.to_thread(app.state.store.status_views, items)
         badges = await asyncio.to_thread(
             port_panel.badges, app.state.store, items, principal.owner, admin=True
         )
         terminals, counts = await asyncio.to_thread(app.state.terminal_activity.summary)
+        metrics = {}
+        if summary:
+            try:
+                metrics = await asyncio.to_thread(
+                    app.state.activity.summaries, [item.record for item in items]
+                )
+            except StorageError:
+                logging.getLogger(__name__).warning("activity_read_failed")
         rows = []
         for sandbox, row in zip(items, observations, strict=True):
             row["exposed_ports"] = badges.get(str(sandbox.record.id), [])
@@ -698,6 +765,12 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
             row["active_terminals"] = (
                 counts.get(str(sandbox.record.id), 0) if terminals["total"] is not None else None
             )
+            row["can_view_activity"] = True
+            if summary:
+                row["activity"] = metrics.get(str(sandbox.record.id))
+                if row["activity"] is not None:
+                    row["activity"].pop("ports")
+                    row["activity"]["partial"] = app.state.activity.incomplete_until > time.time()
             row["provider"] = sandbox.provider
             row["disabled_reason"] = disabled(sandbox, control_policy)
             row["disabled"] = bool(row["disabled_reason"])
@@ -705,8 +778,16 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
                 row["namespace_key"], NamespaceControl()
             ).creation_disabled
             rows.append(row)
+        if ids is not None:
+            indexed = {row["portal_id"]: row for row in rows}
+            return JSONResponse(
+                {"sandboxes": [indexed.get(key, {"portal_id": key, "missing": True}) for key in ids],
+                 "terminal_activity": terminals},
+                headers={"Cache-Control": "no-store"},
+            )
         return JSONResponse(
             {
+                **summary,
                 "user_id": principal.owner,
                 "role": principal.role,
                 "can_manage": False,
@@ -838,12 +919,13 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
         request: Request,
         namespace: str = Query(min_length=1),
         uid: str = Query(min_length=1),
+        revision: str | None = None,
     ):
         origin(request)
         principal = await current_principal(request)
         principal.require_admin()
         result = await asyncio.to_thread(
-            app.state.store.admin_delete, name, namespace, uid
+            app.state.store.admin_delete, name, namespace, uid, revision
         )
         event(
             "sandbox_delete_requested",
@@ -1473,6 +1555,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
                 await ws.send_bytes(b'{"type":"ready"}')
                 session.active = True
                 app.state.terminal_activity.attach(str(sandbox.record.id))
+                app.state.activity.record(sandbox.record.id, "terminal", actor=actor)
                 logger.info(
                     "terminal_ready id=%s namespace=%s sandbox=%s",
                     request_id,
