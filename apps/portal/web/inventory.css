@@ -19,8 +19,8 @@ button.sandbox-actions { white-space:nowrap; min-width:max-content; gap:6px; min
 #admin-row-actions .icon { width:15px; height:15px; color:var(--muted); }
 #admin-row-actions .attention .icon, #admin-row-actions .remove-sandbox .icon { color:inherit; }
 #admin-row-actions [data-action=activity] .icon { color:var(--accent); }
-#admin-row-actions button.remove-sandbox { background:#bc3043; color:white; margin-top:5px; }
-#admin-row-actions button.remove-sandbox:hover:not(:disabled) { background:#a02335; }
+#admin-row-actions button.remove-sandbox { color:#bc3043; }
+@media (prefers-color-scheme:dark) { #admin-row-actions button.remove-sandbox { color:#fa9292; } }
 
 /* Inventory */
 .admin-view, #admin-row-actions, #activity-dialog, #selection-dialog {

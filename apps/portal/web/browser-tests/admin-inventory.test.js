@@ -165,6 +165,16 @@ test("Actions stays clear of its trigger and toggles closed on rows and cards", 
   async function toggle(trigger) {
     await trigger.click();
     await menu.waitFor();
+    const remove = menu.getByRole("button",{name:"Delete sandbox"});
+    const style = await remove.evaluate(el => {
+      const {backgroundColor,color} = getComputedStyle(el);
+      return {backgroundColor,color,icon:getComputedStyle(el.querySelector(".icon")).color};
+    });
+    assert.equal(style.backgroundColor,"rgba(0, 0, 0, 0)");
+    assert.equal(style.color,style.icon);
+    assert.ok(["rgb(188, 48, 67)","rgb(250, 146, 146)"].includes(style.color));
+    if (process.env.INVENTORY_SCREENSHOTS) await menu.screenshot({path:process.env.INVENTORY_SCREENSHOTS+
+      (page.url().includes("admin")?"/admin-menu.png":"/owner-menu.png")});
     await page.evaluate(() => document.getElementById("refresh").onclick());
     assert.equal(await trigger.getAttribute("aria-expanded"),"true");
     assert.ok(await trigger.evaluate(button => {
@@ -196,6 +206,7 @@ test("Actions stays clear of its trigger and toggles closed on rows and cards", 
   await page.setViewportSize({width:390,height:650});
   await toggle(first);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.emulateMedia({colorScheme:"light"});
   await page.goto("https://portal.test/");
   await toggle(page.getByRole("button",{name:"Sandbox actions",exact:true}).first());
 });
