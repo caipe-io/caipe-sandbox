@@ -111,8 +111,14 @@ h2 { font-size: 14px; margin: 0; font-weight: 600; letter-spacing: -.2px; }
 .sandbox-card.deleting, .sandbox-card.error, .sandbox-card.update-blocked { --status: var(--problem); }
 .sandbox-card.provisioning, .sandbox-card.update-retry { --status: var(--notice); }
 .machine-top { padding: var(--gutter) var(--gutter) 14px; display: grid; grid-template-columns: 48px minmax(0,1fr) auto; gap: 2px 10px; align-items: center; }
-.machine-symbol { grid-column: 1; grid-row: 1 / 4; color: var(--status); }
-.machine-symbol svg { display: block; width: 100%; filter: drop-shadow(0 1px 8px color-mix(in srgb,currentColor 23%,transparent)); }
+.machine-symbol { grid-column: 1; grid-row: 1 / 4; position: relative; isolation: isolate; color: var(--status); }
+.machine-symbol svg { display: block; width: 100%; }
+.machine-symbol::before {
+  content: ""; position: absolute; inset: -12px; z-index: -1; pointer-events: none;
+  background: radial-gradient(circle, color-mix(in srgb,currentColor 40%,transparent), color-mix(in srgb,currentColor 19%,transparent) 34%, transparent 70%);
+  opacity: .7;
+}
+.suspended .machine-symbol::before { opacity: .25; }
 .suspended .machine-symbol { opacity: .72; }
 .suspended .cube-core { opacity: .35; }
 @media (prefers-reduced-motion: no-preference) {
@@ -299,6 +305,7 @@ dialog h2 { font-size: 20px; letter-spacing: -.4px; margin-top: 4px; }
 @media (prefers-color-scheme: dark) {
   :root { color-scheme: dark; --bg: #0a0c10; --surface: #11141b; --inset: #1a1e28; --ink: #f1f5f9; --muted: #9ba5b6; --line: #2a303d; --primary: #2dd4bf; --primary-ink: #082f2b; --accent: #5eead4; --focus: #2dd4bf; }
   .sandbox-card { --ready: #5ee2c9; --info: #8ebeff; --on-status: #10151d; --notice: #ffb869; --problem: #ff9cac; --status: #9fb8c6; box-shadow: 0 1px 3px #0003; }
+  .machine-symbol::before { opacity: 1; }
   .retention-note { color: var(--muted); }
   input, select, dialog { border-color: var(--line); }
   #error, #create-error, #resource-error, #sharing-error { background: #392c24; color: #e1b09f; border-color: #815848; }
