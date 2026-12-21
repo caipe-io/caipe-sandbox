@@ -95,12 +95,14 @@ test("card controls reflect update permissions and keep signed-out helpers neutr
   const operation = {kind:"configure",state:"needs_attention",update_id:"abc"};
   const sandboxes = [
     {title:"Research",state:"Running",message:"micro VM ready",profile_update:true,
+      namespace_shared:true,can_share:true,exposed_ports:[{port:8080,mode:"people"},{port:9000,mode:"private"}],
       helpers:[{id:"cli",title:"Sign in to CLI",icon:"terminal",status_available:true},{id:"git",title:"Git",icon:"git",status_available:true}]},
     {title:"Analytics",state:"Suspended",message:"Sandbox suspended"},
     {title:"Notebook",state:"Updating",message:"Applying the new base image",operation:{...operation,state:"pending"}},
     {title:"Experiment",state:"Update interrupted",operation:{...operation,retryable:true,error:"Startup timed out. Retry the update."}},
     {title:"Workspace",state:"Update interrupted",operation:{...operation,retryable:false,error:"Workspace verification failed. Contact your administrator."}},
     {title:"Shared project",state:"Running",message:"micro VM ready",can_manage:false},
+    {title:"Lab",state:"Restarting",message:"Starting with the saved configuration",operation:{kind:"restart",state:"pending"}},
   ].map((row, i) => ({id:"demo-"+i,portal_id:"vm-"+i,uid:"uid-"+i,namespace:"research",owner:"alice",
     can_manage:true,can_shell:true,allocation,helpers:[],created_at:"2026-03-02T14:00:00Z",
     integrations:[{id:"openshell",title:"OpenShell",icon:"shield",state:"configured"}],
@@ -112,6 +114,10 @@ test("card controls reflect update permissions and keep signed-out helpers neutr
   const cards = page.locator(".sandbox-card");
   const signedOut = cards.first().locator('[data-status="sign-in"]');
   await signedOut.waitFor();
+  const capacities = cards.first().locator(".capacity");
+  assert.deepEqual(await capacities.locator("strong").allTextContents(),["1 core","2 GiB","5 GiB"]);
+  assert.equal(await capacities.first().getAttribute("title"),"0.5 cores reserved; 1 core limit");
+  assert.equal(await cards.first().locator(".preview-port-badge .icon").count(),1);
   const control = i => cards.nth(i).locator(".power-button");
   const labels = [
     ["Suspend", "Running", "suspend"],
@@ -120,6 +126,7 @@ test("card controls reflect update permissions and keep signed-out helpers neutr
     ["Retry update", "Needs attention", "retry"],
     ["Paused", "Contact admin"],
     ["Running", "Owner only"],
+    ["Restarting", "Please wait"],
   ];
   for (const [index, [primary, secondary, action]] of labels.entries()) {
     const button = control(index);
@@ -138,7 +145,20 @@ test("card controls reflect update permissions and keep signed-out helpers neutr
     assert.equal(await animation(),"none");
     assert.ok(await cards.locator(".power-button").evaluateAll(buttons => buttons.every(button => button.offsetHeight === 44)));
     assert.ok(await cards.first().locator('[data-status="signed-in"]').evaluate(el => getComputedStyle(el).backgroundColor !== getComputedStyle(el.closest("article")).backgroundColor));
-    if (process.env.CARD_SCREENSHOTS) await page.locator("#sandboxes").screenshot({path:process.env.CARD_SCREENSHOTS + "/sandbox-cards-" + colorScheme + ".png"});
+    const tones = await cards.evaluateAll(rows => rows.map(row => {
+      const power = row.querySelector(".power-button");
+      return [
+        getComputedStyle(row.querySelector(".machine-symbol")).color,
+        getComputedStyle(row.querySelector(".sandbox-status")).color,
+        getComputedStyle(power)[power.disabled ? "color" : "backgroundColor"],
+      ];
+    }));
+    assert.ok(tones.every(colors => new Set(colors).size === 1));
+    assert.equal(new Set(tones.map(([color]) => color)).size,5);
+    if (process.env.CARD_SCREENSHOTS) {
+      await page.locator("#sandboxes").screenshot({path:process.env.CARD_SCREENSHOTS + "/sandbox-cards-" + colorScheme + ".png"});
+      await cards.first().screenshot({path:process.env.CARD_SCREENSHOTS + "/sandbox-card-" + colorScheme + ".png"});
+    }
   }
   const color = () => control(0).evaluate(el => getComputedStyle(el).backgroundColor);
   const idle = await color();
@@ -149,6 +169,7 @@ test("card controls reflect update permissions and keep signed-out helpers neutr
   await page.mouse.move(0,0);
   await page.mouse.up();
   await page.setViewportSize({width:320,height:800});
+  assert.ok(await capacities.evaluateAll(cols => cols.every(el => el.offsetTop === cols[0].offsetTop && Math.abs(el.offsetWidth - cols[0].offsetWidth) <= 1)));
   await cards.nth(3).locator(".runtime-error summary").click();
   await cards.nth(3).getByRole("button",{name:"Copy error"}).waitFor();
   assert.ok(await cards.evaluateAll(rows => rows.every(el => el.scrollWidth <= el.clientWidth)));

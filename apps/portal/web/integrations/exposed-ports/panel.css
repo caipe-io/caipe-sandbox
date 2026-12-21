@@ -32,12 +32,13 @@
   .port-destination { grid-column: 1 / -1; grid-row: 2; }
   .ports-privacy { flex-basis: 100%; }
 }
-.machine-feature-badge.preview-port-badge { color: #155480; background: #e6f2fc; border-color: #9dc5e4; font-family: var(--mono); }
-.preview-port-badge .icon { width: 12px; height: 12px; }
+.machine-feature-badge.preview-port-badge { font-family: var(--mono); }
+.machine-feature-row .preview-port-badge { color: var(--ready); }
+.admin-feature-badges span.preview-port-badge { color: #155480; background: #e6f2fc; border-color: #9dc5e4; }
 .port-destination small { color: var(--muted); font-size: 12px; }
 .port-destination [data-access] { color: #a34108; font-weight: 650; }
 @media (prefers-color-scheme: dark) {
-  .machine-feature-badge.preview-port-badge { color: #afdafa; background: #1b344a; border-color: #476d8a; }
+  .admin-feature-badges span.preview-port-badge { color: #afdafa; background: #1b344a; border-color: #476d8a; }
   .port-destination [data-access] { color: #ffb078; }
 }
 
