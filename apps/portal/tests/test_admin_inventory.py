@@ -225,10 +225,12 @@ def test_failed_activity_publish_replays_absolute_totals(store, monkeypatch):
     assert writer.summaries([record])[str(record.id)]["opens"] == 1
 
 
-def test_observation_cost_is_bounded_by_page_size(admin_setup, monkeypatch):
-    _, service, _ = admin_setup
+def test_observation_cost_is_bounded_by_page_size(request, monkeypatch):
+    # Seed without the portal lifespan's concurrent heartbeat and reconciliation writers.
+    service, _ = test_admin.admin_store()
+    request.addfinalizer(service.close)
     service.create(OWNER)
-    with service.metadata.engine.begin() as conn:
+    with service.metadata._transaction(write=True) as conn:
         seed = conn.execute(sa.select(sandboxes)).mappings().one()
         conn.execute(
             sandboxes.insert(),

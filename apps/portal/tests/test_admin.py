@@ -51,8 +51,7 @@ class AdminKubernetes(CleanupKubernetes):
         )
 
 
-@pytest.fixture
-def admin_setup():
+def admin_store():
     settings = replace(
         SETTINGS,
         admin_emails=json.dumps([OWNER.upper()]),
@@ -60,7 +59,7 @@ def admin_setup():
             {**json.loads(SETTINGS.namespace_policy), "deleteWhenEmpty": True}
         ),
     )
-    kube, upstream = AdminKubernetes(), Omnigent()
+    kube = AdminKubernetes()
     store = Store(
         settings,
         custom=kube,
@@ -68,7 +67,13 @@ def admin_setup():
         namespaces=UserNamespaces(settings, kube, kube, kube),
         metadata=kube.metadata,
     )
-    with TestClient(create_app(settings, store, upstream)) as browser:
+    return store, kube
+
+
+@pytest.fixture
+def admin_setup():
+    store, kube = admin_store()
+    with TestClient(create_app(store.settings, store, Omnigent())) as browser:
         yield browser, store, kube
 
 
