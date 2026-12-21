@@ -3,11 +3,13 @@
 import hashlib
 import json
 import time
+from typing import Literal
 from uuid import UUID, uuid5
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import scheduled_updates
 from .coordination import claim
 from .storage import Conflict, StorageError
 from .storage.restarts import DONE
@@ -16,6 +18,7 @@ from .telemetry import event
 # A deadline only limits new disruptions. In-flight recovery has its own timeout.
 START_WINDOW = 3600
 RECOVERY_TIMEOUT = 900
+LABELS = {"restart": "Restart", "update": "Update", "suspend": "Suspend", "resume": "Resume"}
 MESSAGES = {
     "queued": "Restart queued",
     "stopping": "Stopping the sandbox and preserving the workspace",
@@ -34,6 +37,7 @@ class Target(BaseModel):
 
 class Review(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    action: Literal["restart", "update", "suspend", "resume"] = "restart"
     targets: list[Target] = Field(min_length=1, max_length=50)
 
 
@@ -44,15 +48,28 @@ class Confirm(Review):
 
 
 def audit(batch, outcome, sandbox_id=None, *, actor=None):
-    event("sandbox_restart", category="audit", action="restart", outcome=outcome,
+    target = next((t for t in batch["targets"] if t["id"] == sandbox_id), {})
+    event("sandbox_restart", category="audit", action=batch["targets"][0]["action"], outcome=outcome,
+          approved_revision=target.get("revision"), schedule_version=target.get("schedule_version"),
           actor=actor or batch["actor"], operation_id=batch["id"], sandbox_id=sandbox_id)
+
+
+def progress(target):
+    phase, action = target["phase"], target["action"]
+    power = target["power"]
+    final = {"suspend": "suspended", "resume": "running"}.get(action, power)
+    result = {k: target[k] for k in ("id", "title", "phase")}
+    result.update(power=power, final=final)
+    if phase == "completed" and target.get("handoff"):
+        result["image_verification"] = "verified" if final == "running" else "pending"
+    return result
 
 
 def summary(batch):
     return {
         "id": batch["id"], "state": batch["state"], "actor": batch["actor"],
-        "created": batch["created"],
-        "targets": [{k: t[k] for k in ("id", "title", "phase")} for t in batch["targets"]],
+        "created": batch["created"], "action": batch["targets"][0]["action"],
+        "targets": [progress(t) for t in batch["targets"]],
     }
 
 
@@ -63,19 +80,60 @@ def workspace(backend, reference):
     return hashlib.sha256(json.dumps(inspect(reference)).encode()).hexdigest()
 
 
-def inspect_target(store, target, actor, admin):
+class UpdateUnavailable(HTTPException):
+    """An incompatible update can be excluded before an administrator approves a batch."""
+
+
+def update_plan(store, sandbox):
+    details = scheduled_updates.review(store, sandbox, owner=True)
+    if not details["can_schedule"]:
+        raise UpdateUnavailable(409, details.get("blocked") or "No update available")
+    request = scheduled_updates.Review(**details["review"])
+    image, source = scheduled_updates.plan(store, sandbox, request)
+    schedule = sandbox.record.scheduled_update
+    if schedule and (schedule.owner != sandbox.owner or schedule.source != source
+                     or schedule.profile_revision != request.profile_revision
+                     or schedule.target_image != request.target_image):
+        raise HTTPException(409, "Resolve the conflicting owner schedule before updating")
+    return {
+        "profile_revision": request.profile_revision, "image": request.target_image,
+        "source": source, "summary": details["summary"],
+    }, image, request
+
+
+def stable(store, sandbox, action):
+    record = sandbox.record
+    if store.profile_update_blocker(sandbox):
+        raise HTTPException(409, "Wait for a stable sandbox before proceeding")
+    if record.requested_mode == "running":
+        if action == "resume" or not store._backend(record).restart_ready(sandbox.reference):
+            raise HTTPException(409, "Check the running sandbox and its readiness")
+    elif action in {"update", "resume"} and record.requested_mode == "suspended":
+        store.require_stopped(sandbox)
+    else:
+        raise HTTPException(409, "This action requires a running sandbox")
+
+
+def inspect_target(store, target, actor, admin, action, details):
     record = store._record(str(target.id), owner=None if admin else actor)
     if (not record.binding or record.binding.key != target.uid or record.revision != target.revision
-            or record.requested_mode != "running" or record.operation):
-        raise Conflict("Sandbox changed or is busy. Review the restart again.")
+            or record.operation):
+        raise Conflict("Sandbox changed or is busy. Review the action again.")
     sandbox = store.check_access(store._observe(record))
-    if store.profile_update_blocker(sandbox):
-        raise Conflict("Wait for a stable running sandbox before restarting")
-    backend = store._backend(record)
-    proof = workspace(backend, sandbox.reference)
-    if not backend.restart_ready(sandbox.reference):
-        raise Conflict("Wait for the sandbox workload to be ready")
-    return {**target.model_dump(mode="json"), "title": record.title, "proof": proof, "phase": "queued"}
+    stable(store, sandbox, action)
+    item = {
+        **target.model_dump(mode="json"), "title": record.title, "phase": "queued",
+        "workspace": workspace(store._backend(record), sandbox.reference),
+        "action": action, "power": record.requested_mode,
+        "schedule_version": str(record.scheduled_update.version) if record.scheduled_update else None,
+    }
+    if action == "update":
+        item["update"], _, _ = update_plan(store, sandbox)
+    item["proof"] = hashlib.sha256(json.dumps(item, sort_keys=True).encode()).hexdigest()
+    if action == "update" and details:
+        changes, _ = store._profile_sync_plan(sandbox)
+        item["changes"] = {key: changes.get(key) for key in ("current", "latest", "defaults_changed", "policy_changed")}
+    return item
 
 
 def review(store, body, actor, admin):
@@ -85,7 +143,26 @@ def review(store, body, actor, admin):
         raise Conflict("Select each sandbox only once")
     if not admin and len(body.targets) != 1:
         raise HTTPException(403, "Only administrators can restart a selection")
-    return list(store.observers.map(lambda t: inspect_target(store, t, actor, admin), body.targets))
+    if not admin and body.action in {"suspend", "resume"}:
+        raise HTTPException(403, "Bulk power controls require an administrator")
+    details = len(body.targets) == 1 and not isinstance(body, Confirm)
+
+    def inspect(t):
+        try:
+            item = inspect_target(store, t, actor, admin, body.action, details)
+        except UpdateUnavailable as exc:
+            if not admin or isinstance(body, Confirm):
+                raise
+            return {"id": str(t.id), "skip": exc.detail}
+        return item
+
+    targets = list(store.observers.map(inspect, body.targets))
+    if not isinstance(body, Confirm):
+        for t in targets:
+            event("sandbox_restart", category="audit", action=body.action, actor=actor,
+                  sandbox_id=t["id"], approved_revision=t.get("revision"),
+                  outcome="skipped" if "skip" in t else "reviewed")
+    return targets
 
 
 def submit(store, body, actor, admin):
@@ -94,6 +171,7 @@ def submit(store, body, actor, admin):
     if previous:
         targets = [{k: t[k] for k in ("id", "uid", "revision")} for t in previous["targets"]]
         if (previous["actor"] != actor or previous["admin"] != admin
+                or previous["targets"][0]["action"] != body.action
                 or targets != body.model_dump(mode="json")["targets"]
                 or [t["proof"] for t in previous["targets"]] != body.proofs
                 or previous["targets"][0]["deadline"] != body.deadline):
@@ -126,12 +204,13 @@ def release_disabled(store, record):
 
 
 def retry(store, record, guard):
-    # A retry may recover service, but never issue another stop.
+    # Recover service without repeating a restart stop.
     if record.operation.state != "needs_attention":
         raise Conflict("Restart already in progress")
     guard.check()
     store._check_operation_access(record)
-    store.metadata.restarts.advance(record, guard.lease, "starting")
+    phase = "stopping" if record.operation.parameters["action"] == "suspend" else "starting"
+    store.metadata.restarts.advance(record, guard.lease, phase)
     return store._observe(store.metadata.get_sandbox(record.id))
 
 
@@ -150,10 +229,41 @@ def reconcile(store, *, admins, stopping=lambda: False):
             audit(batch, "checkpoint_conflict", target["id"])
 
 
+def image_result(store, record, target):
+    op = record.operation
+    if op:
+        if str(op.request_id) == target["handoff"] and op.state != "needs_attention":
+            return None
+        return "failed"
+    if (not record.binding or record.binding.key == target["uid"]
+            or record.requested_mode != target["power"]
+            or (record.profile_snapshot or {}).get("revision") != target["update"]["profile_revision"]):
+        return "failed"
+    try:
+        sandbox = store.check_access(store._observe(record))
+        backend = store._backend(record)
+        if not sandbox.reference or workspace(backend, sandbox.reference) != target["workspace"]:
+            return "failed"
+        if record.requested_mode == "running" and not backend.restart_ready(sandbox.reference):
+            return None if time.time() < target["started"] + RECOVERY_TIMEOUT else "failed"
+        stable(store, sandbox, "update")
+        return "completed"
+    except HTTPException:
+        return "failed"
+
+
 def step(store, batch, target, guard, admins):
     record = store.metadata.get_sandbox(UUID(target["id"]))
     op = record.operation if record else None
     phase = target["phase"]
+    action = target["action"]
+    if phase == "updating":
+        result = image_result(store, record, target) if record else "failed"
+        if result:
+            guard.check()
+            store.metadata.restarts.finish_image(batch["id"], target["id"], record, result)
+            audit(batch, result, target["id"])
+        return
     if (not op or op.kind != "restart" or op.parameters["batch"] != batch["id"]
             or op.parameters["phase"] != phase):
         return
@@ -176,17 +286,33 @@ def step(store, batch, target, guard, admins):
         elif time.time() >= target["started"] + RECOVERY_TIMEOUT:
             raise HTTPException(409, "Timed out waiting for the sandbox")
         backend = store._backend(record)
-        sandbox = store._observe(record)
+        # Plan under the reservation without treating our own operation as a conflict.
+        view = record.model_copy(update={"operation": None}) if phase == "queued" else record
+        sandbox = store._observe(view)
         if not sandbox.reference or sandbox.deleting or sandbox.uid != target["uid"]:
             raise HTTPException(409, "Cannot verify sandbox identity")
         ref = sandbox.reference
-        if workspace(backend, ref) != target["proof"]:
+        if workspace(backend, ref) != target["workspace"]:
             raise HTTPException(409, "Original workspace identity changed")
         state = store._provider_status(sandbox, sandbox.view())["state"]
         if phase == "queued":
-            if state != "Running" or not backend.restart_ready(ref) or backend.drift(record.provider_manifest, ref):
-                raise HTTPException(409, "Sandbox changed since review")
-            advance("stopping")
+            stable(store, sandbox, action)
+            if action == "update":
+                plan, parameters, request = update_plan(store, sandbox)
+                if plan != target["update"]:
+                    raise HTTPException(409, "Update changed since review")
+                if parameters:
+                    advance("updating", image=parameters, quota=store._quota(record.owner))
+                else:
+                    snapshot = store.plan_profile_snapshot(sandbox, request, sync=True, scheduled=True)
+                    advance("stopping" if state == "Running" else "completed", snapshot=snapshot)
+            elif action in {"suspend", "resume"}:
+                intent = "Suspended" if action == "suspend" else "Running"
+                power = backend.plan_mode(record.provider_manifest, intent), intent
+                advance("stopping" if action == "suspend" else "starting", power=power,
+                        quota=store._quota(record.owner) if action == "resume" else None)
+            else:
+                advance("stopping")
             return
 
         def mode(value):
@@ -196,7 +322,7 @@ def step(store, batch, target, guard, admins):
 
         if phase == "stopping":
             if state == "Running":
-                if (backend.drift(record.provider_manifest, ref) or
+                if ((action != "suspend" and backend.drift(record.provider_manifest, ref)) or
                         (batch["admin"] and batch["actor"].lower() not in admins)):
                     raise HTTPException(409, "Restart approval changed")
                 mode("Suspended")
@@ -207,7 +333,7 @@ def step(store, batch, target, guard, admins):
                     if exc.status_code == 409:
                         return
                     raise
-                advance("starting")
+                advance("completed" if action == "suspend" else "starting")
             elif state != "Suspending":
                 raise HTTPException(409, "Cannot confirm safe suspension")
         elif phase == "starting":
@@ -227,8 +353,13 @@ def step(store, batch, target, guard, admins):
             advance("completed")
         elif state in {"Error", "Deleted", "Deleting"}:
             raise HTTPException(409, "Sandbox failed to start")
+    except Conflict:
+        if phase != "queued":
+            raise
+        advance("failed")
     except HTTPException as exc:
         if exc.status_code >= 500 and phase != "queued":
             return
         # Never resume a restricted VM. Release its reservation so controls can suspend it.
-        advance("failed", error=MESSAGES["failed"], retain=phase != "queued" and exc.status_code != 403)
+        advance("failed", error=LABELS[action] + " interrupted. Check the workspace and retry recovery.",
+                retain=phase != "queued" and exc.status_code != 403)

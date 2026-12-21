@@ -47,5 +47,6 @@ def running(core, cr):
             return False
         raise
     return (pod.status.phase == "Running"
+            and any(c.type == "Ready" and c.status == "True" for c in pod.status.conditions or [])
             and not getattr(pod.metadata, "deletion_timestamp", None)
             and any(ref.uid == meta["uid"] for ref in pod.metadata.owner_references or []))

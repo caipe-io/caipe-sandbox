@@ -117,24 +117,39 @@ Include one controlled portal replacement, policy changes, lifecycle operations
 and cleanup under load. Record the tested image/chart/runtime versions and
 concurrency; do not turn a local benchmark result into a universal engineer limit.
 
-## Restart a sandbox
+## Restart or update sandboxes
 
-Owners can choose **Actions → Restart** on a running sandbox. Administrators
-can use the same action on any managed row or select up to 50 explicit IDs
-across pages and use **Actions → Restart** in the selection bar. A row action
-always applies only to that row. Review active terminals, exposed ports and
-owner schedules first. Terminals disconnect. Apps that need to come back
-automatically should run under **Startup & services**.
+Open **Actions** on your own sandbox or on a managed row in Admin. A row
+action always applies only to that row. Administrators can also select up to
+50 sandboxes across pages and open **Actions** in the selection bar.
 
-Restart keeps the current profile, image, workspace and sharing settings.
-Suspended machines are skipped. A scheduled update stays separate. If its
-time arrives during the restart, the owner must review it again.
+| Action | Running | Suspended |
+| --- | --- | --- |
+| Restart | Restart with the saved profile and image | Skip |
+| Update & Restart | Apply the reviewed update and restart once | Apply the update and finish suspended |
+| Suspend | Stop and verify suspension | Skip |
+| Resume | Skip | Start the saved configuration |
 
-The controller verifies the workspace and processes one selected sandbox
-at a time. Close the tab safely after confirmation. Reopen Admin to see
-progress. **Stop remaining** releases queued entries and lets an in-flight
-restart recover. After a failure, resolve the reported problem and review
-the remaining selection again. Recovery retries never request another stop.
+**Update & Restart** requires an available, supported update. Review the
+summary and expand **Compact diff** for a single sandbox. Compatible settings
+still restart a running sandbox when you choose this action. Use **Update now**
+or schedule the update to apply compatible settings while it stays running.
+For supported OpenShell image changes, the replacement reuses the workspace.
+Save work there first. Other files may be lost and startup tasks may repeat.
+
+Review active terminals, exposed ports and owner schedules before confirming.
+A stop disconnects terminals. Configure apps under **Startup & services** to
+bring them back automatically. Restart keeps pending updates separate. If
+an owner schedule falls due during a restart, or the final power mode changes,
+the owner must review it again. An explicit update takes over a matching
+schedule. Resolve conflicting schedules before updating.
+
+The first selected eligible running sandbox acts as the canary for updates.
+The controller verifies the workspace and processes one sandbox at a time.
+Close the tab safely after confirmation. Reopen Admin to see progress.
+**Stop remaining** releases queued entries and lets an in-flight action finish.
+After a failure, resolve the reported problem and review the remaining
+selection again. A restart recovery retry never requests another stop.
 
 ## Active terminals in Admin Status
 

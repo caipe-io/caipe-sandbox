@@ -854,8 +854,14 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
     async def restart_review(request: Request, body: restarts.Review, admin: bool = False):
         actor = await restart_actor(request, admin)
         targets = await asyncio.to_thread(restarts.review, app.state.store, body, actor, admin)
+        skipped = {t["id"]: t["skip"] for t in targets if "skip" in t}
+        targets = [t for t in targets if "skip" not in t]
         terminals, counts = await asyncio.to_thread(app.state.terminal_activity.summary)
         return {
+            **({"skipped": skipped} if skipped else {}),
+            **({"updates": [{"summary": t["update"]["summary"], "changes": t.get("changes"),
+                             "image": bool(t["update"]["image"])} for t in targets]}
+               if body.action == "update" else {}),
             "proofs": [t["proof"] for t in targets],
             "deadline": int(time.time()) + restarts.START_WINDOW,
             "active_terminals": sum(counts.get(t["id"], 0) for t in targets)

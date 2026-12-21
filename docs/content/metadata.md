@@ -71,8 +71,14 @@ The schema lives in `apps/portal/portal/storage/schema.py`. Versioned DDL lives 
 | `portal_controls`   | Global and per-user restrictions, announcements and namespace controls/policy definitions.                                                          |
 | `portal_leases`     | Renewable ownership of operation and maintenance work across portal replicas.                                                                       |
 | `sandbox_activity` | Approximate terminal, MCP and app counters, plus the latest terminal and MCP actor per sandbox. |
+| `restart_batches` | Reviewed owner and administrator actions, ordered sandbox identities, approval checks and recovery progress. |
 
-**Upgrade required.** Schema `0016_sandbox_activity` adds an empty table and a
+**Upgrade required.** Schema `0017_restart_batches` adds an empty journal.
+Use the [Recreate procedure](#schema-upgrades-and-replicas) and back up metadata
+first. Existing sandbox records, schedules and workspace bindings are unchanged.
+See [restart and update progress](#restart-and-update-progress).
+
+Schema `0016_sandbox_activity` adds an empty table and a
 bucket index. Follow the [Recreate procedure](#schema-upgrades-and-replicas)
 when upgrading from an earlier schema. Back up metadata first. The migration
 leaves existing sandboxes, schedules and storage bindings untouched. Activity
@@ -111,19 +117,29 @@ HTTP request timed out. Existing workloads may continue running while the portal
 or database is unavailable; management and revalidated access still depend on the
 control plane.
 
-## Restart progress
+## Restart and update progress
 
 Schema `0017_restart_batches` adds the restart journal. Use the schema-change
 upgrade procedure before running this portal version. Each request reserves the
 reviewed records in one transaction. Other clients can continue using queued
 workloads. The controller checks the native binding and the original bound
 workspace before stopping, starting and reporting success. An unverifiable
-workspace blocks the operation. Restart never deletes a sandbox or a claim.
+workspace blocks the operation. A plain restart never deletes a sandbox or a claim.
+
+For **Update & Restart**, the journal binds each approval to the reviewed
+profile revision, target image, original power state and workspace identity.
+At execution the controller checks the update again. Compatible settings use
+the existing profile sync planner. An OpenShell image change transfers the
+reservation to the provider replacement operation in the same transaction.
+The journal retains the matching owner schedule ID and waits for the provider
+to finish before checking the new binding and the original workspace. There
+is no second restart.
 
 With automatic reconciliation enabled, each replica checks for pending restarts
 at most every five seconds. The existing per-sandbox lease fences checkpoints.
-A batch accepts new starts for up to one hour after review. A started target
-has 15 minutes to recover automatically before manual review. Successful and
+A batch accepts new starts for up to one hour after review. A power transition
+has 15 minutes to recover automatically before manual review. Image replacement
+uses the provider's recovery policy. Successful and
 cancelled batches are eligible for cleanup after seven days on a subsequent
 request. Leave reconciliation enabled until all approved work has finished.
 

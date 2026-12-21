@@ -481,7 +481,7 @@ function sandboxCard(s) {
   const powerText = cancel ? "Cancel creation" : retry ? retryText : s.capabilities?.start ? "Start" : canStart ? "Resume" : "Suspend";
   const blocked = updating && paused && !retry;
   const powerIcon = cancel ? "trash" : blocked ? "lock" : updating || retry ? "refresh" : "power";
-  const powerState = s.operation?.kind==="restart" && running ? "Restart queued" : blocked ? "Paused" : retry && !running ? "Needs attention" : s.state;
+  const powerState = s.operation?.kind==="restart" && (running || canStart) ? s.message : blocked ? "Paused" : retry && !running ? "Needs attention" : s.state;
   const waiting = busy.has(s.id) || (!retry && (s.operation || (!canStart && !["Running","Error"].includes(s.state))));
   const unavailable = !retry && !canStart && s.capabilities?.suspend === false;
   const disabledHint = s.disabled ? "Access locked" : !s.can_manage ? "Owner only" : blocked ? "Contact admin" :
@@ -1231,9 +1231,9 @@ async function handleAction(event) {
     return actions.open(button);
   }
   if (button.closest("[popover]")) menu.hidePopover();
-  if (action === "restart" || action === "admin-restart") {
+  if (["restart","admin-restart","update-restart","admin-update-restart"].includes(action)) {
     const row = sandboxRows.get(adminView ? button.dataset.namespace+"/"+id : id);
-    if (row) await restartDialog(byId("selection-dialog"),row,adminView,api,refresh);
+    if (row) await restartDialog(byId("selection-dialog"),row,adminView,api,refresh,action.includes("update") ? "update" : "restart");
     return;
   }
   if (action === "activity") {

@@ -1,11 +1,14 @@
-import { acknowledgement, canRestart, prepareRestart } from "./restarts.js";
+import { acknowledgement, canRestart, canUpdateRestart, prepareRestart } from "./restarts.js";
 import { esc } from "./escape.js";
 
 const actions = {
-  restart: {verb:"Restart", detail:"Running sandboxes restart one at a time with the current configuration. Terminals disconnect and apps may need restarting. Pending updates are retained. Overlapping schedules require a new review.",eligible:canRestart},
-  suspend: {verb:"Suspend", detail:"Running processes stop. Workspace storage is retained.",
-    eligible:s => s.state === "Running" && s.capabilities?.suspend !== false,
-    update:{operating_mode:"Suspended"}},
+  update: {batch:"update",verb:"Update & Restart",eligible:canUpdateRestart,
+    detail:"Apply each reviewed profile. Running sandboxes restart once. Suspended sandboxes stay suspended. Matching owner schedules are replaced."},
+  restart: {batch:"restart",verb:"Restart", detail:"Running sandboxes restart one at a time with the current configuration. Terminals disconnect and apps may need restarting. Pending updates are retained. Overlapping schedules require a new review.",eligible:canRestart},
+  suspend: {batch:"suspend",verb:"Suspend", detail:"Running processes stop. Workspace storage is retained. Owner schedules will need review.",
+    eligible:canRestart},
+  resume: {batch:"resume",verb:"Resume",detail:"Start suspended sandboxes with their saved configuration. Owner schedules will need review.",
+    eligible:s => s.state === "Suspended" && !s.disabled && !s.operation && !s.configuration_drift},
   disable: {verb:"Disable", detail:"Stops processes and blocks startup.",
     eligible:s => !s.admin_control?.disabled,
     update:{disabled:true,reason:"Access disabled by an administrator"}},
@@ -91,21 +94,32 @@ export function selection({api, refresh, byId, error, redraw}) {
       const result = await api("/admin/sandboxes/selection","POST",{ids});
       if (session !== generation || !dialog.open) return;
       const rows = new Map(result.sandboxes.map(row => [row.portal_id,row]));
-      const targets = [];
-      let blocked = false, active = 0, exposed = 0, scheduled = 0;
-      const partial = result.terminal_activity?.coverage !== "complete";
-      const items = ids.map(id => {
+      const entries = ids.map(id => {
         const original = selected.get(id), row = rows.get(id);
         const reason = problem(original,row);
-        blocked ||= !!reason;
-        const eligible = !reason && (!action || action.eligible(row));
-        if (eligible) targets.push(row);
+        return {id,original,row,reason,eligible:!reason && (!action || action.eligible(row))};
+      });
+      const blocked = entries.some(e=>e.reason);
+      const candidates = entries.filter(e=>e.eligible).map(e=>e.row);
+      if (action === actions.update) candidates.sort((a,b)=>Number(b.state==="Running")-Number(a.state==="Running"));
+      const preflight = action?.batch && !blocked && candidates.length
+        ? await prepareRestart(api,candidates,true,action.batch) : null;
+      if (session !== generation || !dialog.open) return;
+      const targets = candidates.filter(row=>!preflight?.skipped[row.portal_id]);
+      const restart = targets.length ? preflight : null;
+      const partial = result.terminal_activity?.coverage !== "complete";
+      let active = 0, exposed = 0, scheduled = 0;
+      const items = entries.map(({id,original,row,reason,eligible}) => {
+        const skip = preflight?.skipped[row?.portal_id];
+        const included = eligible && !skip;
+        let effect = action?.verb || "Selected";
+        if (action === actions.update) effect = row?.state === "Suspended" ? "Update · stay suspended" : "Update & Restart";
         const plan = row?.scheduled_update;
         const valid = ["scheduled","pending"].includes(plan?.status);
         const ports = row?.exposed_ports?.length || 0;
         const count = row?.active_terminals;
         const terminals = partial ? (count ? "≥"+count : "Unknown") : count ?? "—";
-        if (eligible) {
+        if (included) {
           if (valid) scheduled++;
           if (row.active_terminals) active++;
           if (ports) exposed++;
@@ -113,14 +127,14 @@ export function selection({api, refresh, byId, error, redraw}) {
         return `<tr><td>${esc(original.title)}</td><td>${esc(original.owner)}</td><td>${esc(row?.state || "—")}</td>
           <td>${esc(terminals)}</td><td>${reason === "Missing" ? "—" : ports}</td>
           <td>${valid ? esc(new Date(plan.scheduled_for).toLocaleString()) : "—"}</td>
-          <td class="${reason ? "attention" : ""}">${reason || (eligible ? action?.verb || "Selected" : "Skip")}</td>
+          <td class="${reason ? "attention" : ""}">${esc(reason || (included ? effect : skip ? "Skip · "+skip : "Skip"))}</td>
           <td><button class="secondary" data-remove="${esc(id)}" aria-label="Deselect ${esc(original.title)}">×</button></td></tr>`;
       });
-      const restarting = action === actions.restart;
-      const restart = restarting && !blocked && targets.length ? await prepareRestart(api,targets,true) : null;
-      if (session !== generation || !dialog.open) return;
+      const images = restart?.updates.filter(u=>u.image).length;
       body.innerHTML = `<p>${action?.detail || "Removing a row here only clears its selection."}</p>
         <p>${targets.length} eligible · ${partial ? "at least " : ""}${active} with active terminals · ${exposed} with exposed ports · ${scheduled} owner scheduled</p>
+        ${images ? `<p class="attention">${images} image update${images===1?"":"s"}. Files outside the workspace may be lost and startup tasks may repeat.</p>` : ""}
+        ${restart?.updates.length ? `<details><summary>Review changes</summary>${restart.updates.map((u,i)=>`<p><b>${esc(targets[i].title)}</b> · ${esc(u.summary.join(" · "))}</p>`).join("")}</details>` : ""}
         ${partial ? '<p class="attention">Terminal counts may be incomplete.</p>' : ""}
         ${action ? "<p>Consider posting a global maintenance message before proceeding.</p>" : ""}
         <div class="review-list"><table><thead><tr>${["Sandbox","Owner","Status","Terminals","Ports","Owner scheduled","Action",""].map(h => "<th>"+h+"</th>").join("")}</tr></thead>
@@ -128,7 +142,7 @@ export function selection({api, refresh, byId, error, redraw}) {
         ${blocked ? '<p class="attention">Remove unavailable or changed entries and reselect them after checking their current state.</p>' : ""}
         ${restart ? `<p>First sandbox · <b>${esc(targets[0].title)}</b> · Start remaining by ${esc(restart.deadline)}. Pause on failure.</p>${acknowledgement()}` : ""}
         <div class="dialog-actions"><button class="secondary" data-dismiss>${action ? "Cancel" : "Close"}</button>
-          ${action ? `<button data-apply class="${action === actions.enable ? "" : "secondary attention"}" ${blocked || !targets.length || restart ? "disabled" : ""}>${action.verb} ${targets.length}</button>` : ""}</div>`;
+          ${action ? `<button data-apply class="${action === actions.enable ? "" : "secondary attention"}" ${blocked || !targets.length || restart ? "disabled" : ""}>${esc(action.verb)} ${targets.length}</button>` : ""}</div>`;
       body.querySelector("[data-dismiss]").onclick = () => dialog.close();
       for (const remove of body.querySelectorAll("[data-remove]")) remove.onclick = () => {
         selected.delete(remove.dataset.remove);
@@ -144,7 +158,7 @@ export function selection({api, refresh, byId, error, redraw}) {
         let done = 0;
         try {
           if (restart) {
-            body.textContent = "Submitting reviewed restart…";
+            body.textContent = "Submitting reviewed action…";
             await restart.submit();
             if (session !== generation) return;
             for (const row of targets) selected.delete(row.portal_id);
@@ -163,7 +177,7 @@ export function selection({api, refresh, byId, error, redraw}) {
           }
           dialog.close();
         } catch (e) {
-          body.textContent = restart ? "Check restart progress before retrying. " + e.message : done + " completed. Stopped before continuing. Review remaining selections. " + e.message;
+          body.textContent = restart ? "Check action progress before retrying. " + e.message : done + " completed. Stopped before continuing. Review remaining selections. " + e.message;
         } finally {
           close.disabled = pending = false;
           if (session === generation) { redraw(); await refresh(); }

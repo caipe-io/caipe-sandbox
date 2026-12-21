@@ -1875,7 +1875,8 @@
         "configure",
         "mode",
         "delete",
-        "integration"
+        "integration",
+        "restart"
       ]
     },
     {

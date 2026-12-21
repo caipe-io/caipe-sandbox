@@ -47,7 +47,7 @@ class RestartRecords:
                     raise Conflict("Selection changed. Review the restart again.")
                 operation = PendingOperation(
                     kind="restart", actor=actor, request_id=uuid4(),
-                    parameters={"batch": str(request_id), "phase": "queued"},
+                    parameters={"batch": str(request_id), "phase": "queued", "action": target.get("action", "restart")},
                 )
                 self.store._revise(db, record.id, record.revision, operation=operation.model_dump(mode="json"))
 
@@ -81,7 +81,8 @@ class RestartRecords:
                 slot=batch["slot"] if busy else None,
             ))
 
-    def advance(self, record, lease, phase, *, error=None, retain=False):
+    def advance(self, record, lease, phase, *, error=None, retain=False,
+                snapshot=None, image=None, power=None, quota=None):
         op = record.operation
         with self.store._transaction(write=True) as db:
             batch = self._lock(db, op.parameters["batch"])
@@ -94,15 +95,33 @@ class RestartRecords:
             now = int(self.store._database_time(db).timestamp())
             target["phase"] = phase
             values = {}
-            if phase == "stopping" or op.parameters["phase"] == "failed":
+            if quota:
+                self.store._check_quota(
+                    db, record.owner, record.resource_usage, quota["quota"], quota["retained_usage"], record.id
+                )
+            if power:
+                manifest, mode = power
+                values.update(
+                    manifest=self.store._with_saved_integrations(db, record.id, revision, manifest),
+                    requested_mode=mode.lower(),
+                )
+            if snapshot:
+                values.update(profile_snapshot=snapshot, scheduled_update=None)
+            if op.parameters["phase"] in ("queued", "failed") and phase not in DONE:
                 target["started"] = now
-            if phase in DONE and not retain:
+            if image:
+                target["handoff"] = str(op.request_id)
+                values.update(scheduled_update=None, operation=PendingOperation(
+                    kind="configure", actor=op.actor, request_id=op.request_id, parameters=image,
+                ).model_dump(mode="json"))
+            elif phase in DONE and not retain:
                 values["operation"] = None
                 schedule = record.scheduled_update
-                if schedule and target.get("started") and schedule.scheduled_for <= now:
+                if (not snapshot and schedule and target.get("started")
+                        and (schedule.scheduled_for <= now or schedule.running != (record.requested_mode == "running"))):
                     values["scheduled_update"] = {**schedule.model_dump(mode="json"), "review_required": True}
             else:
-                params = {"batch": batch["id"], "phase": phase}
+                params = {"batch": batch["id"], "phase": phase, "action": target["action"]}
                 if error:
                     params["_error"] = error
                 values["operation"] = {
@@ -110,13 +129,27 @@ class RestartRecords:
                     "state": "needs_attention" if error else "pending",
                 }
             self.store._revise(db, record.id, revision, **values)
-            state = "running" if op.parameters["phase"] == "failed" else batch["state"]
-            if phase == "failed":
-                self._release_queue(db, batch)
-                state = "failed"
-            elif all(t["phase"] in DONE for t in batch["targets"]):
-                state = "cancelled" if any(t["phase"] == "skipped" for t in batch["targets"]) else "completed"
-            db.execute(batches.update().where(batches.c.id == batch["id"]).values(
-                targets=batch["targets"], state=state,
-                slot=batch["slot"] if state in ACTIVE else None,
-            ))
+            self._progress(db, batch, phase, recovering=op.parameters["phase"] == "failed")
+
+    def finish_image(self, batch_id, sandbox_id, record, phase):
+        # The provider owns the sandbox through cutover. This writes only the batch result.
+        with self.store._transaction(write=True) as db:
+            batch = self._lock(db, batch_id)
+            target = next(t for t in batch["targets"] if t["id"] == sandbox_id)
+            if target["phase"] != "updating" or self.store._record(db, sandbox_id) != record:
+                raise Conflict("Image operation changed")
+            target["phase"] = phase
+            self._progress(db, batch, phase)
+
+    def _progress(self, db, batch, phase, *, recovering=False):
+        state = "running" if recovering else batch["state"]
+        if phase == "failed":
+            self._release_queue(db, batch)
+            state = "stopping" if any(t["phase"] not in DONE for t in batch["targets"]) else "failed"
+        elif all(t["phase"] in DONE for t in batch["targets"]):
+            phases = {t["phase"] for t in batch["targets"]}
+            state = "failed" if "failed" in phases else "cancelled" if "skipped" in phases else "completed"
+        db.execute(batches.update().where(batches.c.id == batch["id"]).values(
+            targets=batch["targets"], state=state,
+            slot=batch["slot"] if state in ACTIVE else None,
+        ))

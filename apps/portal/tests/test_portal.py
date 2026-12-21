@@ -296,7 +296,9 @@ class Kubernetes:
         ):
             raise ApiException(404)
         return SimpleNamespace(
-            status=SimpleNamespace(phase="Running"),
+            status=SimpleNamespace(
+                phase="Running", conditions=[SimpleNamespace(type="Ready", status="True")]
+            ),
             metadata=SimpleNamespace(
                 namespace=namespace,
                 name=name,

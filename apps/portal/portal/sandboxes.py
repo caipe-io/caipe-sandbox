@@ -357,13 +357,17 @@ class Store:
         row["profile_options"] = bool(profile and profile.admin and profile.admin.custom_editable_fields)
         row["resource_bounds"] = self.profiles.bounds(profile)
         if sandbox.record.operation and sandbox.record.operation.kind == "restart":
-            from .restarts import MESSAGES
+            from .restarts import LABELS, MESSAGES
 
-            phase = sandbox.record.operation.parameters["phase"]
-            row.update(
-                state="Restart interrupted" if phase == "failed" else sandbox.state if phase == "queued" else "Restarting",
-                message=MESSAGES[phase],
-            )
+            params = sandbox.record.operation.parameters
+            phase, action = params["phase"], params["action"]
+            state = {"suspend": "Suspending", "resume": "Starting", "update": "Updating"}.get(action, "Restarting")
+            message = MESSAGES[phase]
+            if phase == "queued":
+                state, message = sandbox.state, LABELS[action] + " queued"
+            if phase == "failed":
+                state, message = LABELS[action] + " interrupted", params.get("_error", message)
+            row.update(state=state, message=message)
             return self.integrations.status(sandbox, row)
         if sandbox.reference is None:
             try:
@@ -578,6 +582,12 @@ class Store:
     def save_profile(self, sandbox, request, *, sync=False, scheduled=False):
         if sandbox.record.scheduled_update and not scheduled and sync:
             raise HTTPException(409, "Cancel the scheduled update before updating this profile")
+        snapshot = self.plan_profile_snapshot(sandbox, request, sync=sync, scheduled=scheduled)
+        return self.metadata.save_profile_snapshot(
+            sandbox.record.id, snapshot, expected_revision=request.revision, consume_schedule=scheduled
+        ).revision
+
+    def plan_profile_snapshot(self, sandbox, request, *, sync=False, scheduled=False):
         self.check_access(sandbox)
         record = sandbox.record
         if request.uid != sandbox.uid or request.revision != record.revision:
@@ -630,9 +640,7 @@ class Store:
             snapshot["overrides"] = values
         if len(encoded(snapshot).encode()) > MAX_SNAPSHOT_BYTES:
             raise HTTPException(422, "Profile settings exceed the snapshot limit")
-        return self.metadata.save_profile_snapshot(
-            record.id, snapshot, expected_revision=request.revision, consume_schedule=scheduled
-        ).revision
+        return snapshot
 
     def configuration(self, sandbox, viewer=None):
         record = sandbox.record
