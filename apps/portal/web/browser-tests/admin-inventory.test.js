@@ -216,9 +216,13 @@ test("owner, admin row and bulk restarts review the exact affected IDs before su
     }});
     if (path === "/api/restarts/review") return route.fulfill({json:{
       updates:req.postDataJSON().action==="update" ? req.postDataJSON().targets.map(()=>({
-        summary:["Container image update"],image:true,changes:{current:{image:"before"},latest:{image:"after"}},
+        summary:["Container image update"],image:true,changes:{
+          current:{integrations:{openShell:{image:"sandbox:1.0"}}},
+          latest:{integrations:{openShell:{image:"sandbox:1.1"}}},
+        },
       })) : [],
-      proofs:req.postDataJSON().targets.map(()=> "proof"), active_terminals:2, deadline:Math.floor(Date.now()/1000)+3600,
+      proofs:req.postDataJSON().targets.map(()=> "proof"), active_terminals:req.postDataJSON().targets[0].id==="id-1"?0:2,
+      deadline:Math.floor(Date.now()/1000)+3600,
     }});
     if (path === "/api/restarts") {
       const body = req.postDataJSON();
@@ -245,7 +249,8 @@ test("owner, admin row and bulk restarts review the exact affected IDs before su
   await open(1,"Update & Restart");
   await dialog.getByText("The sandbox will stay suspended.").waitFor();
   await dialog.locator(".restart-diff summary").click();
-  assert.match(await dialog.locator(".restart-diff").innerText(),/after/);
+  if (process.env.INVENTORY_SCREENSHOTS) await dialog.screenshot({path:process.env.INVENTORY_SCREENSHOTS+"/update-restart.png"});
+  assert.match(await dialog.locator(".restart-diff").innerText(),/sandbox:1\.1/);
   await dialog.getByText("Cancel").click();
   await open(0);
   await dialog.getByText("Cancel").click();
@@ -269,6 +274,7 @@ test("owner, admin row and bulk restarts review the exact affected IDs before su
   await page.locator("#update-selected").click();
   await dialog.getByText("Update · stay suspended").waitFor();
   await dialog.getByText(/First sandbox · analytics/).waitFor();
+  if (process.env.INVENTORY_SCREENSHOTS) await dialog.screenshot({path:process.env.INVENTORY_SCREENSHOTS+"/rollout-review.png"});
   await dialog.locator("[data-owners]").check();
   await dialog.getByRole("button",{name:"Update & Restart 2"}).click();
   await dialog.waitFor({state:"hidden"});
