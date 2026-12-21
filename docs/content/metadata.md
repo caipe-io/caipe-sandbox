@@ -70,6 +70,14 @@ The schema lives in `apps/portal/portal/storage/schema.py`. Versioned DDL lives 
 | `creation_requests` | Creator/request-ID association and input fingerprint, so a repeated creation can resolve to the original allocation.                                |
 | `portal_controls`   | Global and per-user restrictions, announcements and namespace controls/policy definitions.                                                          |
 | `portal_leases`     | Renewable ownership of operation and maintenance work across portal replicas.                                                                       |
+| `sandbox_activity` | Approximate terminal, MCP and app counters, plus the latest terminal and MCP actor per sandbox. |
+
+**Upgrade required.** Schema `0016_sandbox_activity` adds an empty table and a
+bucket index. Follow the [Recreate procedure](#schema-upgrades-and-replicas)
+when upgrading from an earlier schema. Back up metadata first. The migration
+leaves existing sandboxes, schedules and storage bindings untouched. Activity
+starts at rollout. Earlier events cannot be reconstructed from these counters.
+See [Activity and traffic](./scaling.md#activity-and-traffic) for retention and visibility.
 
 Before deploying a release that introduces `0015_scheduled_updates`, use the
 `Recreate` migration procedure below. Existing rows start with no approval.
