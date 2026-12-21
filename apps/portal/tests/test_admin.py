@@ -51,8 +51,7 @@ class AdminKubernetes(CleanupKubernetes):
         )
 
 
-@pytest.fixture
-def admin_setup():
+def admin_store():
     settings = replace(
         SETTINGS,
         admin_emails=json.dumps([OWNER.upper()]),
@@ -60,7 +59,7 @@ def admin_setup():
             {**json.loads(SETTINGS.namespace_policy), "deleteWhenEmpty": True}
         ),
     )
-    kube, upstream = AdminKubernetes(), Omnigent()
+    kube = AdminKubernetes()
     store = Store(
         settings,
         custom=kube,
@@ -68,7 +67,13 @@ def admin_setup():
         namespaces=UserNamespaces(settings, kube, kube, kube),
         metadata=kube.metadata,
     )
-    with TestClient(create_app(settings, store, upstream)) as browser:
+    return store, kube
+
+
+@pytest.fixture
+def admin_setup():
+    store, kube = admin_store()
+    with TestClient(create_app(store.settings, store, Omnigent())) as browser:
         yield browser, store, kube
 
 
@@ -410,6 +415,11 @@ def test_two_portals_report_attached_user_and_admin_terminals(monkeypatch):
                 assert ws.receive_json(mode="binary") == {"type": "ready"}
             expect_counts(2, 1)
         expect_counts(0, 0)
+        for browser in clients:
+            browser.portal.call(browser.app.state.activity.flush)
+        for sandbox, count in [(first, 2), (second, 1)]:
+            data = clients[0].get(BASE + f"/sandboxes/{sandbox.record.id}/activity", headers=HEADERS).json()
+            assert data["opens"] == count and data["last"]["actor"] == OWNER
 
 
 def test_admin_workspace_inspects_other_owner_without_granting_write_access(admin_setup):

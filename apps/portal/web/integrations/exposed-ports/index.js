@@ -8,7 +8,7 @@ export function portBadges(ports = [], attributes = "") {
   return ports.filter(({port, mode}) => Number.isInteger(port) && Object.hasOwn(accessLabels, mode)).map(({port, mode}) => {
     const label = `Port ${port} · ${mode === "private" ? "Owner only" : accessLabels[mode]}`;
     const content = `:${port}${mode === "private" ? "" : icon("people")}`;
-    const badge = `class="machine-feature-badge preview-port-badge" title="${label}" aria-label="${label}"`;
+    const badge = `class="machine-feature-badge preview-port-badge" data-sharing="${mode}" title="${label}" aria-label="${label}"`;
     if (!attributes) return `<span ${badge}>${content}</span>`;
     return `<button type="button" ${badge} aria-haspopup="dialog" data-action="integration-panel" data-panel="exposedPorts" ${attributes}>${content}</button>`;
   }).join("");

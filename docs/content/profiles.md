@@ -215,9 +215,11 @@ both open the review to reschedule or cancel. In the last hour before a restart,
 an orange countdown appears above any blue admin message. Select the admin
 message to read it in full.
 
-Cancel or close the review to leave the sandbox unchanged. Compatible settings use the
-existing profile sync and require a suspended sandbox. Image updates follow the
-[OpenShell procedure below](#update-an-openshell-image).
+Cancel or close the review to leave the sandbox unchanged. When the rendered
+workload stays identical, **Update now** and **Schedule** can apply the new
+profile while the sandbox runs. Terminals and apps keep running. A suspended
+sandbox stays suspended. Editing individual profile options still requires
+suspension. Image updates follow the [OpenShell procedure below](#update-an-openshell-image).
 
 | If the latest profile changes… | What the owner sees and keeps |
 | --- | --- |
@@ -238,13 +240,14 @@ Choose **Schedule** in the update review, select a day and local time, and
 check the UTC offset, impact and latest start. Approve the update and choose
 **Confirm schedule**. Closing the dialog leaves the existing schedule unchanged.
 Use the orange schedule on the card or in configuration to reschedule or cancel
-before work starts. A running sandbox shows a reminder during the last hour
-on the card and in open portal terminals. Save work before the chosen time.
+before work starts. If the update will restart a running sandbox, the card
+and open portal terminals show a reminder during the last hour. Save work
+before that restart. A profile-only update has no restart countdown.
 
 ![Choose a day and local time and review the latest start](../../.github/screenshots/scheduled-update-light.png)
 
 The controller checks for due work on its reconciliation interval. A missed
-window, changed target or changed workspace requires another review. The
+window, changed target, changed power mode or changed workspace requires another review. The
 deadline limits when work may start. An active update can finish afterward.
 The owner can also [schedule through MCP](mcp.md#sandbox-updates).
 

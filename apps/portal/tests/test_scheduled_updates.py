@@ -129,8 +129,12 @@ def test_reschedule_conflict_and_cancellation(ready):
     assert not store.metadata.get_sandbox(vm.record.id).operation
 
 
-def test_mcp_schedule_and_portal_cancel(ready):
+@pytest.mark.parametrize("profile_only", [False, True])
+def test_mcp_schedule_and_portal_cancel(ready, resize, profile_only):
     store, vm, clock = ready
+    if profile_only:
+        store.mode(vm.name, OWNER, "Running")
+        vm = profile_change(store, vm, resize[2])
     record = store.get(vm.name, OWNER).record
     store.metadata.save_mcp(record.id, {"enabled": True}, expected_revision=record.revision)
     policy = {"enabled": True, "resource_url": URL, "issuer": ISSUER, "jwks_url": "http://localhost/jwks"}
@@ -154,9 +158,15 @@ def test_mcp_schedule_and_portal_cancel(ready):
             assert data["metadata"]["notices"][0]["tool"] == "get_sandbox_update"
             assert json.loads(result.content[0].text) == data
             assert ("review" in data) == (name == hints.READ)
+        if profile_only:
+            assert data["can_schedule"] and "keeps running" in data["impact"]
+            assert data["review"]["target_image"] is None
         args = {**target, "review": data["review"], "scheduled_for": (clock[0]+timedelta(hours=1)).isoformat()}
         saved = await client.call_tool("schedule_sandbox_update", args)
         assert not saved.is_error, saved.structured_content
+        if profile_only:
+            assert not saved.structured_content["restart"]
+            assert saved.structured_content["metadata"]["notices"][0]["kind"] == "update"
         duplicate = await client.call_tool("schedule_sandbox_update", args)
         assert duplicate.is_error and duplicate.structured_content["metadata"] == {"notices": []}
         assert saved.structured_content["status"] == "scheduled"
@@ -194,29 +204,110 @@ def test_mcp_schedule_and_portal_cancel(ready):
     assert not store.metadata.get_sandbox(record.id).scheduled_update
 
 
-def test_agent_sandbox_scheduled_profile_sync_preserves_allocation(monkeypatch):
+def profile_change(store, vm, kube):
     from portal.profiles import Profiles
-    from test_portal import suspended
-    from test_profiles import store_for
 
-    store, kube = store_for()
-    vm = store.create(OWNER)
-    store.mode(vm.name, OWNER, "Suspended")
-    suspended(kube, vm.reference)
+    if vm.record.provider == "agentSandbox":
+        cr = kube.items[vm.scope, vm.name]
+        cr["status"] = {"conditions": [
+            {"type": "Ready", "status": "True", "observedGeneration": cr["metadata"]["generation"]}
+        ]}
     store.settings = replace(store.settings, reconcile_interval_seconds=30)
     raw = json.loads(store.settings.profiles)
     next(p for p in raw if p["id"] == vm.profile_snapshot["id"])["title"] = "New profile title"
     store.profiles = Profiles(replace(store.settings, profiles=json.dumps(raw)))
-    due = datetime.now(UTC) + timedelta(hours=2)
+    current = store.get(vm.name, OWNER)
+    assert store.status_view(current)["state"] == "Running"
+    return current
+
+
+@pytest.mark.parametrize("provider", ["agentSandbox", "openShell"])
+def test_running_profile_update_keeps_native_workload(provider):
+    from copy import deepcopy
+
+    from test_openshell_volumes import storage_store
+    from test_profiles import store_for
+
+    if provider == "openShell":
+        _, store, kube, _ = storage_store()
+    else:
+        store, kube = store_for()
+    vm = profile_change(store, store.create(OWNER), kube)
+    before = deepcopy(kube.items)
+    changes = store.configuration(vm)["profile_changes"]
+    body = {"uid": vm.uid, "revision": vm.record.revision, "profile_revision": changes["latest_revision"]}
+    path = f"{BASE}/sandboxes/{vm.record.id}/profile-sync"
+    with TestClient(create_app(store.settings, store, Omnigent())) as browser:
+        assert browser.post(path, headers=HEADERS, json={**body, "uid":"stale"}).status_code == 409
+        result = browser.post(path, headers=HEADERS, json=body)
+        assert result.status_code == 200, result.text
+        assert browser.post(path, headers=HEADERS, json=body).status_code == 409
+    final = store.get(vm.name, OWNER)
+    assert store.status_view(final)["state"] == "Running"
+    assert final.profile_snapshot["revision"] == body["profile_revision"]
+    assert final.record.manifest == vm.record.manifest and final.uid == vm.uid
+    assert kube.items == before
+
+
+@pytest.mark.parametrize("running", [False, True])
+def test_agent_sandbox_scheduled_profile_sync_preserves_allocation(monkeypatch, running):
+    from test_portal import suspended
+    from test_profiles import store_for
+
+    store, kube = store_for()
+    vm = profile_change(store, store.create(OWNER), kube)
+    if not running:
+        store.mode(vm.name, OWNER, "Suspended")
+        suspended(kube, vm.reference)
+    due = datetime.now(UTC) + timedelta(minutes=15)
     approved = request(store, vm, due)
-    updates.schedule(store, vm.record.id, OWNER, approved)
+    saved = updates.schedule(store, vm.record.id, OWNER, approved)
+    assert saved["restart"] is False
+    current = store.get(vm.name, OWNER)
+    review = updates.review(store, current, owner=True)
+    assert ("keeps running" if running else "stays suspended") in review["impact"]
+    assert hints.notice(store, current.record)["kind"] == "update"
     monkeypatch.setattr(updates, "time", SimpleNamespace(time=lambda: due.timestamp()))
+    assert "Save work" not in hints.notice(store, current.record)["message"]
     assert not store.reconcile_resources()
     final = store.get(vm.name, OWNER)
     assert final.profile_snapshot["revision"] == approved.profile_revision
     assert final.record.scheduled_update is None and final.uid == vm.uid
+    assert final.state == current.state and final.record.manifest == current.record.manifest
     assert final.allocation == vm.allocation
     assert hints.notice(store, final.record) is None
+
+
+def test_running_profile_update_requires_stable_state_and_renewed_approval():
+    from test_profiles import store_for
+
+    store, kube = store_for()
+    vm = profile_change(store, store.create(OWNER), kube)
+    due = datetime.now(UTC) + timedelta(hours=1)
+    approved = request(store, vm, due)
+    for unstable in (replace(vm, state="Provisioning"), replace(vm, configuration_drift=True),
+                     replace(vm, deleting=True), replace(vm, reference=None)):
+        assert not updates.review(store, unstable, owner=True)["can_schedule"]
+        with pytest.raises(HTTPException, match="stable"):
+            store.save_profile(unstable, approved, sync=True, scheduled=True)
+    updates.schedule(store, vm.record.id, OWNER, approved)
+    store.mode(vm.name, OWNER, "Suspended")
+    record = store.metadata.get_sandbox(vm.record.id)
+    assert updates.status(store, record)["status"] == "review_required"
+
+
+def test_running_profile_sync_cannot_bypass_image_replacement(ready):
+    from portal.app import ProfileChange
+
+    store, vm, _ = ready
+    store.mode(vm.name, OWNER, "Running")
+    current = store.get(vm.name, OWNER)
+    changes = store.configuration(current)["profile_changes"]
+    assert changes["image_update"]
+    body = ProfileChange(uid=current.uid, revision=current.record.revision, profile_revision=changes["latest_revision"])
+    with pytest.raises(HTTPException, match="runtime replacement"):
+        store.save_profile(current, body, sync=True)
+    assert store.metadata.get_sandbox(vm.record.id) == current.record
 
 
 def test_running_update_reconciles_on_second_replica(ready, resize):

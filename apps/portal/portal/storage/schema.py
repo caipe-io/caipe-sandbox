@@ -147,3 +147,18 @@ terminal_activity = sa.Table(
     sa.Column("observed", sa.BigInteger, nullable=False),
     sa.Column("counts", sa.JSON, nullable=False),
 )
+
+usage = sa.Table(
+    "sandbox_activity",
+    metadata,
+    sa.Column("sandbox_id", sa.String(36), sa.ForeignKey("sandboxes.id"), primary_key=True),
+    sa.Column("channel", sa.String(12), primary_key=True),
+    sa.Column("exposure", sa.String(36), primary_key=True),
+    sa.Column("bucket", sa.BigInteger, primary_key=True),
+    sa.Column("writer", sa.String(36), primary_key=True),
+    sa.Column("observed", sa.BigInteger, nullable=False),
+    sa.Column("actor", sa.String(254)),
+    sa.Column("total", sa.BigInteger, nullable=False),
+    sa.Column("errors", sa.BigInteger, nullable=False),
+)
+sa.Index("ix_activity_bucket", usage.c.bucket)

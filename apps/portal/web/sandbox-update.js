@@ -36,11 +36,10 @@ export function updateBlocker(data, row) {
   if (row?.disabled) return "Sandbox access is disabled.";
   if (data.configuration_drift || data.observation_error || !changes.latest)
     return "Check the sandbox configuration and refresh before updating.";
-  if (changes.image_update) {
-    if (!row?.portal_id || !changes.workspace_home || !["Running", "Suspended"].includes(row.state)
-        || data.requested_mode !== row.state.toLowerCase() || row.uid !== data.uid)
-      return "Refresh the sandbox and wait for a stable power state.";
-  } else if (row?.state !== "Suspended") return "Please turn off microVM to sync";
+  if (!row?.portal_id || !["Running", "Suspended"].includes(row.state)
+      || data.requested_mode !== row.state.toLowerCase() || !row.uid || row.uid !== data.uid
+      || (changes.image_update && !changes.workspace_home))
+    return "Refresh the sandbox and wait for a stable power state.";
   return "";
 }
 
@@ -77,11 +76,11 @@ export function timeSlots(now, hours) {
   return slots;
 }
 
-function schedulePicker(el, limits, running) {
+function schedulePicker(el, limits, restart) {
   const days = timeSlots(Date.now(), limits.max_hours_in_advance);
   const date = el("day"), slot = el("time");
   el("window").textContent = "Choose a start within the next " + limits.max_hours_in_advance + " hours.";
-  el("confirmation").textContent = running
+  el("confirmation").textContent = restart
     ? "I approve this scheduled restart."
     : "I approve this scheduled update.";
   date.replaceChildren(...Array.from(days.keys(), d => new Option(d,d)));
@@ -113,12 +112,19 @@ export function reviewUpdate(dialog, data, row, apply) {
     li.textContent = text;
     return li;
   }));
-  el("impact").hidden = !image;
+  const running = data.requested_mode === "running";
+  el("impact").hidden = !changes.updated || !!blocker;
+  el("impact").classList.toggle("update-impact", !!image);
+  el("workspace").hidden = !image;
+  el("home").textContent = changes.workspace_home || "";
   if (image) {
-    el("power").textContent = data.requested_mode === "running"
+    el("power").textContent = running
       ? "Your sandbox will restart. Terminals disconnect, startup tasks can run twice and exposed apps may need a manual restart."
       : "Your sandbox will stay suspended after the update. Startup tasks may run briefly and repeat when you resume.";
-    el("home").textContent = changes.workspace_home;
+  } else {
+    el("power").textContent = running
+      ? "Your sandbox will remain running. No restart is required."
+      : "Your sandbox will remain suspended after the update.";
   }
   el("details").open = false;
   el("details").hidden = !changes.latest;
@@ -149,7 +155,7 @@ export function reviewUpdate(dialog, data, row, apply) {
     submit.hidden = !picking && !!saved;
     submit.disabled = !!blocker;
     submit.textContent = picking ? "Confirm schedule" : "Update now";
-    if (picking) schedulePicker(el, data.schedule_limits, data.requested_mode === "running");
+    if (picking) schedulePicker(el, data.schedule_limits, image && running);
     dialog.scrollTop = 0;
   }
   show(false);

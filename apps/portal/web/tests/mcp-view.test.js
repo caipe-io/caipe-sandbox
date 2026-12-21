@@ -33,7 +33,8 @@ test("confirmation identifies capabilities, immutable sandbox ID and authenticat
 test("enabled badge opens details only when both the service and sandbox are enabled", () => {
   assert.equal(mcpEnabledBadge(row,configuration),"");
   const enabled = {...row,mcp:{enabled:true}};
-  assert.match(mcpEnabledBadge(enabled,configuration),/MCP Enabled/);
+  assert.match(mcpEnabledBadge(enabled,configuration),/>MCP Enabled<\/button>/);
+  assert.match(mcpEnabledBadge(enabled,configuration,"",true),/aria-label="MCP Enabled">MCP<\/button>/);
   assert.match(mcpEnabledBadge(enabled,configuration),/data-action="mcp"/);
   assert.match(mcpEnabledBadge(enabled,configuration),/aria-haspopup="dialog"/);
   assert.doesNotMatch(mcpEnabledBadge(enabled,configuration),/<svg|<img/);

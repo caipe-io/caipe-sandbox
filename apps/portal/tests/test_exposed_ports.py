@@ -245,6 +245,10 @@ def test_owner_exposes_opens_and_removes(setup, monkeypatch):
         headers={"Authorization": "Bearer private", "X-Caipe-Identity": "private"},
     )
     assert result.status_code == 200 and result.text == "hello"
+    browser.portal.call(browser.app.state.activity.flush)
+    activity = browser.get(f"{API}/sandboxes/{sandbox.record.id}/activity", headers=headers()).json()
+    assert activity["requests"] == 1
+    assert activity["ports"] == [{"port": 8080, "mode": "private", "requests": 1, "errors": 0}]
     assert "set-cookie" not in result.headers
     assert (
         b"/hello?q=1" in received[0]

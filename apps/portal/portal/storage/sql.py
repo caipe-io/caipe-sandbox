@@ -33,6 +33,8 @@ from . import (
     SchemaUpgradeRequired,
     StorageError,
 )
+from .activity import activity_summaries, save_activity
+from .inventory import page_ids
 from .database import DatabaseSettings
 from .executions import ExecutionRecords
 from .schema import (
@@ -79,6 +81,25 @@ class SQLMetadataStore:
         )
         value = connection.execute(sa.select(clock)).scalar_one()
         return value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
+
+    def save_activity(self, rows):
+        with self._transaction(write=True) as conn:
+            save_activity(conn, rows)
+
+    def activity_summaries(self, ids, now):
+        with self._transaction() as conn:
+            return activity_summaries(conn, ids, now)
+
+    def admin_records(self, *, ids=None, **options):
+        with self._transaction() as conn:
+            summary = {}
+            if ids is None:
+                ids, summary = page_ids(conn, **options)
+            query = sa.select(sandboxes).where(
+                sandboxes.c.id.in_(ids), sandboxes.c.deleted_at.is_(None)
+            )
+            records = {str(r.id): r for r in self._records(conn, query)}
+            return [records[i] for i in ids if i in records], summary
 
     def publish_terminal_counts(self, replica, counts, ttl):
         with self._transaction(write=True) as conn:

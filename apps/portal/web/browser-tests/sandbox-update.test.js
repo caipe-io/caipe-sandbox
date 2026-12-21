@@ -1,33 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { build } from "esbuild";
-import { chromium } from "playwright-core";
-
-async function portalPage(t, sandboxes, handleRequest) {
-  const bundle = await build({entryPoints:["web/main.js"], outdir:"out", bundle:true, write:false,
-    format:"esm", external:["./terminal-runtime.js"], loader:{".css":"css"}});
-  const html = readFileSync("portal/static/index.html", "utf8").replaceAll("__PORTAL_BASE_PATH__", "");
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const page = await browser.newPage({colorScheme:"light"});
-  page.setDefaultTimeout(5000);
-  await page.route("https://portal.test/**", route => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/") return route.fulfill({contentType:"text/html", body:html});
-    for (const [suffix, contentType] of [["js","application/javascript"],["css","text/css"]]) {
-      if (path === "/assets/portal." + suffix) return route.fulfill({contentType,
-        body:bundle.outputFiles.find(file => file.path.endsWith("." + suffix)).text});
-    }
-    if (path === "/auth/config") return route.fulfill({json:{mode:"hosted"}});
-    if (path === "/api/sandboxes") return route.fulfill({json:{sandboxes,mcp:{enabled:true},user_id:"alice",role:"user",can_manage:true,resource_policy:policy}});
-    return handleRequest(route, path);
-  });
-  return page;
-}
-
-const allocation = {cpu_limit_millicores:1000, cpu_request_millicores:500, memory_limit_mib:2048, memory_request_mib:1024, workspace_gib:5};
-const policy = {defaults:allocation, cpu_millicores:{min:100,max:4000}, memory_mib:{min:256,max:8192}, workspace_gib:{min:5,max:100}};
+import { portalPage, allocation, policy } from "./portal-page.js";
 
 test("the card and configuration review the same update before a single owner request", async t => {
   const sandbox = {id:"native",portal_id:"canary",uid:"vm-uid",title:"Research workspace",owner:"alice",
@@ -60,8 +33,8 @@ test("the card and configuration review the same update before a single owner re
   await dialog.getByRole("button",{name:"Cancel"}).click();
   assert.equal(requests.length,0);
   assert.equal(await page.locator("dialog[open]").count(),0);
-  await card.locator("summary[aria-label='Sandbox actions']").click();
-  await card.getByRole("button",{name:"View/Edit configuration"}).click();
+  await card.locator("button[aria-label='Sandbox actions']").click();
+  await page.locator("#admin-row-actions").getByRole("button",{name:"View/Edit configuration"}).click();
   await page.getByRole("button",{name:"Sandbox update available"}).click();
   assert.equal(await dialog.innerText(),summary);
   await dialog.getByText("View compact diff").click();
@@ -82,6 +55,40 @@ test("the card and configuration review the same update before a single owner re
     target_image:image("2"),profile_revision:"reviewed",confirm:true}]]);
   assert.ok(await card.getByRole("button",{name:"Updating — Please wait"}).isDisabled());
   assert.equal(await card.getByText("Retry operation").count(),0);
+});
+
+test("a running sandbox can schedule or apply compatible settings without restart warnings", async t => {
+  const sandbox = {id:"native",portal_id:"canary",uid:"vm-uid",title:"Research workspace",owner:"alice",
+    namespace:"demo",state:"Running",allocation,can_manage:true,profile_update:true,helpers:[],integrations:[]};
+  const data = {revision:7,uid:"vm-uid",requested_mode:"running",can_edit_profile:true,
+    schedule_limits:{max_hours_in_advance:48,max_delay_hours:48},
+    profile_changes:{updated:true,latest_revision:"reviewed",current:{title:"Old"},latest:{title:"New"}}};
+  const writes = [];
+  const page = await portalPage(t,[sandbox],(route,path) => {
+    if (path.endsWith("/configuration")) return route.fulfill({json:data});
+    if (route.request().method() !== "GET") writes.push([path,route.request().postDataJSON()]);
+    return route.fulfill({json:{}});
+  });
+  const dialog = page.locator("#update-dialog");
+  const button = name => dialog.getByRole("button",{name,exact:true});
+  await page.goto("https://portal.test/");
+  for (const action of ["Schedule","Update now"]) {
+    await page.getByRole("button",{name:"Update available",exact:true}).click();
+    await dialog.getByText(/Your sandbox will remain running/).waitFor();
+    assert.doesNotMatch(await dialog.innerText(),/turn off|save your work|will restart/i);
+    assert.ok(await button("Update now").isEnabled() && await button("Schedule").isEnabled());
+    if (process.env.UPDATE_SCREENSHOTS && action === "Schedule")
+      await dialog.screenshot({path:process.env.UPDATE_SCREENSHOTS + "/profile-running.png"});
+    await button(action).click();
+    if (action === "Schedule") {
+      await dialog.getByLabel("I approve this scheduled update.").check();
+      await button("Confirm schedule").click();
+    }
+    await dialog.waitFor({state:"hidden"});
+  }
+  assert.deepEqual(writes.map(([path])=>path),["/api/sandboxes/canary/scheduled-update","/api/sandboxes/canary/profile-sync"]);
+  assert.ok(!("target_image" in writes[0][1]));
+  assert.deepEqual(writes[1][1],{uid:"vm-uid",revision:7,profile_revision:"reviewed"});
 });
 
 test("card controls reflect update permissions and keep signed-out helpers neutral", async t => {
@@ -228,10 +235,12 @@ test("schedule, reschedule and cancel use the same review and the latest version
     await page.emulateMedia({colorScheme});
     const banners = await card.locator(".card-banner").evaluateAll(nodes => nodes.map(node => ({
       action:node.dataset.action, rgb:getComputedStyle(node).color.match(/\d+/g).map(Number),
+      stripe:getComputedStyle(node).borderLeftWidth,
       left:node.querySelector(".card-banner-icon").getBoundingClientRect().left,
     })));
     assert.deepEqual(banners.map(b => b.action), ["profile-update","notice"]);
     const [restart, admin] = banners;
+    assert.ok(banners.every(b => b.stripe === "0px"));
     assert.equal(restart.left, admin.left);
     assert.ok(restart.rgb[0] > restart.rgb[2] && admin.rgb[2] > admin.rgb[0]);
     assert.equal(await card.getByText("Plan ahead.").count(),0);

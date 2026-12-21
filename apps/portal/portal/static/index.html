@@ -36,10 +36,38 @@
 <button id="global-announcement" class="board-message" type="button" aria-haspopup="dialog" hidden><span class="board-icon" data-icon="message"></span><span class="board-copy"><span class="board-label">Message from admin</span><strong id="announcement-title"></strong><span id="announcement-preview" class="board-preview"></span></span><span class="board-expand">Read message <span data-icon="chevron"></span></span></button><p id="creation-restriction" class="access-restriction" role="status" hidden></p>
 <div id="admin-policy-summary" class="admin-policy-badges admin-policy-summary" aria-label="Active administrator restrictions" hidden></div>
 <section class="fleet-strip" aria-label="Sandbox inventory"><div><span class="stat-label">TOTAL</span><strong id="stat-total">—</strong><span class="stat-description">sandboxes</span></div><div><span class="stat-label"><i class="led running"></i>RUNNING</span><strong id="stat-running">—</strong><span class="stat-description">powered on</span></div><div><span class="stat-label"><i class="led suspended"></i>SUSPENDED</span><strong id="stat-suspended">—</strong><span class="stat-description">files retained</span></div><div><span class="stat-label"><i class="led provisioning"></i>STARTING</span><strong id="stat-starting">—</strong><span class="stat-description">provisioning</span></div><div><span class="stat-label"><i class="led error"></i>ERRORS</span><strong id="stat-errors">—</strong><span class="stat-description">need attention</span></div></section>
-<p class="hint" id="admin-terminal-summary" hidden></p>
-<div id="admin-toolbar" class="admin-toolbar" hidden><div class="admin-filters"><label for="admin-filter">Search<input id="admin-filter" type="search" maxlength="256" placeholder="Owner, namespace, sandbox or revision"></label><label class="admin-link-filter" title="Show sandboxes with apps that open without signing in to CAIPE"><input id="admin-link-filter" type="checkbox">No sign-in required<span id="admin-link-count"></span></label></div><div class="admin-selection-actions"><div class="bulk-actions"><button type="button" id="suspend-selected" class="secondary action-suspend" disabled>Suspend selected</button><button type="button" id="disable-selected" class="secondary danger" disabled>Disable selected</button><button type="button" id="enable-selected" class="secondary" disabled>Re-enable selected</button></div><span id="selection-count">0 selected</span></div></div>
+<div class="fleet-summary"><span id="fleet-count"></span><span id="admin-terminal-summary" hidden></span></div>
 <div class="inventory-bar"><span class="inventory-title">SANDBOX INVENTORY</span><span id="configured-capacity">Configured capacity —</span></div>
+<div class="inventory-panel">
+<div id="admin-toolbar" hidden>
+  <div class="fleet-filters">
+    <label class="fleet-search"><span data-icon="search"></span><input id="admin-filter" aria-label="Search" type="search" maxlength="256" placeholder="Search name, owner, namespace or ID…"></label>
+    <span class="select-field"><select id="fleet-profile" aria-label="Profile"></select></span>
+    <label class="fleet-access">Apps exposed<span class="select-field"><select id="fleet-ports"></select></span></label>
+    <button class="secondary" id="fleet-columns" popovertarget="column-options"><span data-icon="columns"></span>Columns<span data-icon="chevron"></span></button>
+    <div popover="auto" id="column-options"></div>
+  </div>
+  <div class="fleet-tools">
+    <label class="check-label"><input type="checkbox" id="fleet-scheduled">Update scheduled</label>
+    <label class="check-label"><input type="checkbox" id="fleet-available">Update available</label>
+    <button class="secondary" id="fleet-reset">Reset</button>
+    <div class="fleet-sort">
+      <label>Sort by<span class="select-field"><select id="fleet-sort"></select></span></label>
+      <button class="secondary" id="fleet-direction"></button>
+    </div>
+  </div>
+  <div class="fleet-actions">
+    <strong id="selection-count"></strong><button id="review-selected" class="secondary">Review</button>
+    <button class="secondary" id="clear-selected">Clear selection</button>
+    <div class="bulk-actions">
+      <button id="suspend-selected" class="secondary attention">Suspend</button>
+      <button id="disable-selected" class="secondary attention">Disable</button>
+      <button id="enable-selected" class="secondary">Re-enable</button>
+    </div>
+  </div>
+</div>
 <p id="error" role="alert" hidden></p><section id="sandboxes" aria-labelledby="page-title"></section>
+</div>
 <div class="inventory-footer"><div><a id="own-sandboxes" href="__PORTAL_BASE_PATH__/" hidden>My sandboxes</a><span class="namespace-label">NAMESPACE</span> <code id="namespace">—</code></div><span id="refresh-state" role="status"></span></div>
 </div>
 <dialog id="create-dialog" aria-labelledby="create-title">
@@ -92,6 +120,16 @@
     </div>
   </form>
 </dialog>
+<dialog id="activity-dialog" aria-labelledby="activity-title">
+  <div class="dialog-top"><div><h2 id="activity-title">Activity &amp; traffic</h2><span class="hint"></span></div>
+    <button type="button" class="icon-button close-button" data-close-dialog="activity-dialog" aria-label="Close activity"><span data-icon="close"></span></button></div>
+  <section aria-live="polite"></section>
+</dialog>
+<dialog id="selection-dialog" aria-labelledby="selection-title">
+  <div class="dialog-top"><h2 id="selection-title">Review selection</h2>
+    <button type="button" class="icon-button close-button" data-close-dialog="selection-dialog" aria-label="Close review"><span data-icon="close"></span></button></div>
+  <section aria-live="polite"></section>
+</dialog>
 <div id="admin-row-actions" popover="auto" aria-label="Sandbox actions"></div>
 <dialog id="integration-dialog" class="integration-dialog" aria-labelledby="integration-title"><div class="dialog-top"><span class="integration-heading-logo" data-integration-logo aria-hidden="true"></span><h2 id="integration-title" data-integration-title>Integration</h2><button type="button" class="icon-button close-button" data-integration-close aria-label="Close integration"><span data-icon="close"></span></button></div><label class="panel-selector" data-panel-nav hidden>Section<span class="select-field"><select data-panel-select></select></span></label><div data-integration-content></div></dialog>
 <dialog id="mcp-dialog" aria-label="MCP access"></dialog>
@@ -102,7 +140,7 @@
   <section class="update-summary" data-update-summary-panel><h3>Update contains</h3><ul data-update-summary></ul></section>
   <div class="update-impact" data-update-impact>
     <strong data-update-power></strong>
-    <p>Save your work in <code data-update-home></code>. Files outside this workspace may be lost.</p>
+    <p data-update-workspace>Save your work in <code data-update-home></code>. Files outside this workspace may be lost.</p>
   </div>
   <details data-update-details><summary>View compact diff</summary><div data-update-diff></div></details>
   <section data-update-picker hidden>

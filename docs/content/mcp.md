@@ -61,6 +61,9 @@ An idle client receives no push.
    approval, call `schedule_sandbox_update` with `sandbox_id`, the exact
    `review` object and `scheduled_for` as a timestamp with UTC offset.
    Rescheduling uses a new review containing the current schedule version.
+   Use the returned `impact` and `scheduled_update.restart` to explain downtime.
+   Compatible profile updates keep a running sandbox online. Image updates
+   restart a running sandbox. A suspended sandbox stays suspended after either update.
 3. To cancel before work begins, call `cancel_sandbox_update` with the
    sandbox ID and `schedule_version` from `scheduled_update`. If a response is
    lost, inspect the schedule before retrying. Renew approval for changes.

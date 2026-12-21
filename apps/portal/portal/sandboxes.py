@@ -290,6 +290,14 @@ class Store:
     def admin_list(self):
         return self._observed(self._pages())
 
+    def admin_page(self, page, mcp, ids=None):
+        records, summary = self.metadata.admin_records(
+            page=page, ids=ids, mcp=mcp,
+            revisions={k: v.revision for k, v in self.profiles.items.items()},
+            max_delay=self.settings.scheduled_updates_max_delay_hours,
+        )
+        return self._observed(records), summary
+
     def admin_get(self, name, namespace):
         sandbox = self._observe(self._record(name, scope=namespace))
         if sandbox.state == "Deleted":
@@ -355,6 +363,12 @@ class Store:
                 pass
             row.update(state=sandbox.state, message=sandbox.message)
             return self.integrations.status(sandbox, row)
+        row = self._provider_status(sandbox, row)
+        if sandbox.record.operation or sandbox.configuration_drift:
+            row["message"] = sandbox.message
+        return self.integrations.status(sandbox, row)
+
+    def _provider_status(self, sandbox, row):
         try:
             row = self._backend(sandbox.record).status(sandbox.reference, row)
         except (HTTPException, OSError):
@@ -362,9 +376,7 @@ class Store:
                 state="Unknown",
                 message="Provider status unavailable; execution is blocked",
             )
-        if sandbox.record.operation or sandbox.configuration_drift:
-            row["message"] = sandbox.message
-        return self.integrations.status(sandbox, row)
+        return row
 
     def status_views(self, sandboxes):
         return list(self.observers.map(self.status_view, sandboxes))
@@ -537,25 +549,38 @@ class Store:
             return self._observe(record)
         return self._perform(record)
 
-    def save_profile(self, sandbox, request, *, sync=False, scheduled=False):
-        if sandbox.record.scheduled_update and not scheduled and sync:
-            raise HTTPException(409, "Cancel the scheduled update before syncing this profile")
-        self.check_access(sandbox)
-        record = sandbox.record
+    def profile_update_blocker(self, sandbox):
         if (
-            record.requested_mode != "suspended"
-            or record.operation
-            or not sandbox.reference
+            sandbox.record.operation or sandbox.deleting or sandbox.configuration_drift
+            or not sandbox.reference or not sandbox.uid
+            or self._provider_status(sandbox, view(sandbox))["state"].lower() != sandbox.record.requested_mode
         ):
-            raise HTTPException(409, "Please turn off microVM to edit or sync")
-        if request.uid != sandbox.uid or request.revision != record.revision:
-            raise HTTPException(409, "Sandbox changed; refresh the configuration")
-        verify = getattr(self._backend(record), "require_stopped", None)
+            return "Refresh the configuration and wait for a stable power state."
+        return None
+
+    def require_stopped(self, sandbox):
+        verify = getattr(self._backend(sandbox.record), "require_stopped", None)
         if not verify:
             raise HTTPException(
                 409, "The provider cannot confirm that this sandbox is stopped"
             )
         verify(sandbox.reference)
+
+    def save_profile(self, sandbox, request, *, sync=False, scheduled=False):
+        if sandbox.record.scheduled_update and not scheduled and sync:
+            raise HTTPException(409, "Cancel the scheduled update before updating this profile")
+        self.check_access(sandbox)
+        record = sandbox.record
+        if request.uid != sandbox.uid or request.revision != record.revision:
+            raise HTTPException(409, "Sandbox changed; refresh the configuration")
+        if sync:
+            # The sync plan below rejects any change to the rendered workload.
+            if reason := self.profile_update_blocker(sandbox):
+                raise HTTPException(409, reason)
+        elif record.requested_mode != "suspended" or record.operation or not sandbox.reference:
+            raise HTTPException(409, "Please turn off the microVM to edit profile options")
+        if record.requested_mode == "suspended":
+            self.require_stopped(sandbox)
         snapshot = deepcopy(applied(sandbox))
         if not snapshot:
             raise HTTPException(409, "This sandbox has no applied profile")
@@ -1328,9 +1353,9 @@ class Store:
             raise HTTPException(409, "Sandbox changed; refresh and retry")
         return self._delete(sandbox)
 
-    def admin_delete(self, name, namespace, uid):
+    def admin_delete(self, name, namespace, uid, revision=None):
         sandbox = self.admin_get(name, namespace)
-        if sandbox.uid != uid:
+        if sandbox.uid != uid or (revision is not None and sandbox.resource_version != revision):
             raise HTTPException(409, "Sandbox changed; refresh and retry")
         return self._delete(sandbox)
 

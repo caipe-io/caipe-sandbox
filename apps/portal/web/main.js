@@ -1,11 +1,13 @@
+import { esc } from "./escape.js";
 import { reviewUpdate, scheduleLabel, restartReminder } from "./sandbox-update.js";
 import { terminalCount, terminalSummary } from "./terminal-activity.js";
 import { recipientDirectory } from "./integrations/recipient-directories.js";
-import { namespaceSharingBadge, namespaceSharingLabel, openNamespaceSharing } from "./sharing-dialog.js";
+import { namespaceSharingBadge, openNamespaceSharing } from "./sharing-dialog.js";
 import { portBadges } from "./integrations/exposed-ports/index.js";
 import { terminalLoader } from "./terminal-loader.js";
 import "@xterm/xterm/css/xterm.css";
 import "./style.css";
+import "./inventory.css";
 import { icon } from "./icons.js";
 import { TerminalConnection } from "./terminal-connection.js";
 import { TerminalSessions } from "./terminal-sessions.js";
@@ -15,7 +17,9 @@ import { restartWarning } from "./restart-warning.js";
 import { terminalText, terminalFilename } from "./terminal-output.js";
 import { helperButton, cardHelperGroups } from "./helper-view.js";
 import { paintConfiguration, sandboxConfiguration, profileDetails } from "./configuration-view.js";
-import { filterSandboxes, linkPortCount } from "./inventory-filter.js";
+import { inventory } from "./admin-inventory.js";
+import { showActivity } from "./activity-view.js";
+import { actionsMenu, actionTrigger } from "./sandbox-actions.js";
 import { resourceInputs } from "./resource-controls.js";
 import { integrationBadges, integrationTooltips } from "./integration-badges.js";
 import { openWorkspace } from "./workspace-view.js";
@@ -30,7 +34,7 @@ import { sandboxMetadata } from "./timestamps.js";
 import { createInventoryQueryNavigation } from "./query-navigation.js";
 import { adminIntegrations } from "./admin-integrations.js";
 import { renderGlobalPolicySummary, sandboxPolicyBadges } from "./admin-policy-view.js";
-import {mcpAction, mcpEnabledBadge, openMCP} from "./mcp-view.js";
+import {mcpEnabledBadge, openMCP} from "./mcp-view.js";
 let mcpConfiguration = {enabled:false};
 
 for (const element of document.querySelectorAll("[data-icon]")) element.innerHTML = icon(element.dataset.icon);
@@ -38,10 +42,10 @@ for (const element of document.querySelectorAll("[data-icon]")) element.innerHTM
 const base = location.pathname.replace(/\/$/, "");
 const sharedOwner = new URLSearchParams(location.search).get("owner");
 const adminView = new URLSearchParams(location.search).get("view") === "admin";
+document.body.classList.toggle("admin-view",adminView);
 const scope = sharedOwner && !adminView ? "?owner=" + encodeURIComponent(sharedOwner) : "";
 const byId = (id) => document.getElementById(id);
 for (const button of document.querySelectorAll("[data-close-dialog]")) button.onclick = () => byId(button.dataset.closeDialog).close();
-const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const badgeTooltips = integrationTooltips();
 const sandboxLayout = cardLayout(byId("sandboxes"));
 let activeSession = null, refreshBusy = false;
@@ -78,7 +82,7 @@ let namespaceDefault, namespaceChoices = [];
 let availableNamespaces = [], currentUser, currentRole;
 let resourcePolicy, editingId, canManage = false;
 let terminalCoverage, adminControls, editingControls, editingSandbox, editingUser, globalAnnouncement;
-const selectedSandboxes = new Set();
+
 let loginUrl = base + "/auth/login";
 let authConfig = {};
 let searchPeople = null;
@@ -89,16 +93,11 @@ const terminalNavigationGuard = new TerminalNavigationGuard(state => {
   hostedNavigationGuard.update(authConfig, state);
 });
 let signedIn = false;
-let editingInventorySearch = false;
+let fleet, refreshQueued = false;
 const inventoryNavigation = createInventoryQueryNavigation({
   basePath: base,
   bridge: createCAIPEQueryBridge(),
-  onRestore({query, linkPorts}) {
-    editingInventorySearch = false;
-    byId("admin-filter").value = query;
-    byId("admin-link-filter").checked = linkPorts;
-    filterInventory();
-  },
+  onRestore() { fleet?.restore(signedIn); },
   beforeScopeChange() {
     if (!terminalNavigationState.active) return true;
     if (!confirm(`${terminalNavigationState.title}\n\n${terminalNavigationState.message}`)) return false;
@@ -108,17 +107,26 @@ const inventoryNavigation = createInventoryQueryNavigation({
   },
   onScopeChange: () => location.reload(),
 });
+if (adminView) fleet = inventory({byId,api,refresh,error,navigation:inventoryNavigation,details:inventoryDetails});
+const actions = actionsMenu(byId("admin-row-actions"),{
+  rows:sandboxRows,
+  options:s => ({admin:adminView, mcp:mcpConfiguration, integrations:integrationActions, busy:busy.has(s.id),
+    canMcp:currentRole === "admin" || (s.owner === currentUser && currentRole === "user")}),
+});
 function showSignin(message = "") {
   message ||= authConfig.login_message || "";
   badgeTooltips.hide();
   sandboxLayout.clear();
   signedIn = false;
+  fleet?.clear();
   canManage = false;
   closeAllTerminals();
   sandboxRows.clear();
   toolStatuses.clear();
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
   byId("admin-row-actions").hidePopover();
+  byId("admin-row-actions").replaceChildren();
+  byId("activity-dialog").querySelector("section").replaceChildren();
   byId("sandboxes").replaceChildren();
   byId("app-main").hidden = true;
   byId("signin-screen").hidden = false;
@@ -480,7 +488,7 @@ function sandboxCard(s) {
   const [primary, secondary] = disabledHint ? [powerState, disabledHint] : [powerText, powerState];
   const powerContent = `<span class="power-label"><strong>${esc(primary)}</strong><small>${esc(secondary)}</small></span>`;
   const stateButton = button(powerAction,`${primary} — ${secondary}`,powerIcon,!!disabledHint,"power-button",powerContent);
-  const overflow = `<details class="card-menu"><summary aria-label="Sandbox actions" title="Sandbox actions">Actions${icon("chevron")}</summary><div class="overflow-actions">${s.operation && s.can_manage && !cancel && (!updating || retry) ? button("retry",updating ? "Retry update" : "Retry operation","refresh") : ""}${button("configuration","View/Edit configuration","file")}${s.profile_options ? button("profile-options","Edit other options","settings") : ""}${mcpAction(s,mcpConfiguration,currentRole === "admin" || (s.owner === currentUser && currentRole === "user"))}${integrationActions(s,`data-id="${esc(s.id)}"`)}${s.can_shell ? button("workspace","Startup & services","code",s.state!=="Running") : ""}${s.can_share ? button("sharing",namespaceSharingLabel,"share") : ""}${s.can_manage ? `${button("resources","Edit CPU / memory","settings",!a || s.state!=="Suspended" || !!s.operation || s.capabilities?.resize === false)}${button("delete",failedCreation(s) ? "Cancel creation" : "Delete sandbox","trash",s.state==="Deleting","secondary danger")}<small>${s.capabilities?.resize === false ? "Resources are set at creation" : "Suspend to edit resources"}</small>` : ""}</div></details>`;
+  const overflow = actionTrigger(s,false);
 
   const cpuUnit = millicores => millicores === 1000 ? "core" : "cores";
   const scheduled = scheduleLabel(s.scheduled_update);
@@ -519,47 +527,16 @@ function sandboxCard(s) {
   </article>`;
 }
 
-function updateSelection() {
-  byId("selection-count").textContent = `${selectedSandboxes.size} selected`;
-  for (const id of ["suspend-selected", "disable-selected", "enable-selected"]) byId(id).disabled = !selectedSandboxes.size;
+function inventoryDetails(s) {
+  const key = `${s.namespace}/${s.id}`;
+  return {
+    name: `<strong class="fleet-text" title="${esc(s.title)}">${esc(s.title)}</strong>${sandboxRestartWarning(key)}<small class="fleet-text" title="${esc(s.native_id || s.id)}">${esc(s.native_id || s.id)}</small>${sandboxPolicyBadges(s, adminControls)}${s.admin_control?.notice ? `<small class="admin-message-marker">${icon("message")}${esc(s.admin_control.notice.title)}</small>` : ""}`,
+    owner: `<span class="fleet-text" title="${esc(s.owner || "Unassigned")}">${esc(s.owner || "Unassigned")}</span><small><span class="fleet-text" title="${esc(s.namespace)}">${esc(s.namespace)}</span>${namespaceLockBadge(s.namespace_locked,s.id)}</small>`,
+    status: `<span class="admin-status ${esc(s.state.toLowerCase())}"><i class="led ${s.state === "Running" ? "running" : s.state === "Error" ? "error" : "provisioning"}"></i>${esc(s.state)}</span><small class="fleet-terminals">${terminalCount(s.active_terminals, terminalCoverage)}</small>${integrationBadges(s.integrations,{key:`admin-${key}/${s.uid || ""}`,assetBase:base + "/assets/integrations",limit:1})}${s.disabled ? `<small class="access-lock-label">${icon("shield")}Access disabled</small>` : ""}<small>${esc(s.disabled ? s.disabled_reason : s.state === "Error" ? "Needs attention" : s.reason || "")}</small>${runtimeError(s)}`,
+    ports: `<div class="admin-feature-badges">${mcpEnabledBadge(s,mcpConfiguration,`data-namespace="${esc(s.namespace)}"`,true)}${sandboxPortBadges(s,`data-id="${esc(s.id)}" data-namespace="${esc(s.namespace)}"`)}</div>`,
+    actions: actionTrigger(s,true),
+  };
 }
-function adminInventory(rows) {
-  const filtered = filterSandboxes(rows, byId("admin-filter").value, byId("admin-link-filter").checked);
-  return `<div class="admin-inventory"><table><thead><tr><th>Select</th><th>Sandbox</th><th>Owner</th><th>Namespace</th><th>Status</th><th>CPU / RAM / disk</th><th>Actions</th></tr></thead><tbody>${filtered.map(s => {
-    const key = s.namespace + "/" + s.id;
-    const canStart = s.state === "Suspended" || s.capabilities?.start;
-    const action = (name, label, glyph, disabled = false, className = "") => `<button class="secondary ${className}" type="button" data-action="admin-${name}" data-id="${esc(s.id)}" data-namespace="${esc(s.namespace)}" ${disabled ? "disabled" : ""}>${icon(glyph)}${label}</button>`;
-    return `<tr data-sandbox="${esc(key)}"><td><input type="checkbox" data-select-sandbox="${esc(key)}" aria-label="Select ${esc(s.title)}" ${selectedSandboxes.has(key) ? "checked" : ""}></td><td><strong>${esc(s.title)}</strong>${sandboxRestartWarning(key)}<small>${esc(s.native_id || s.id)}</small>${sandboxPolicyBadges(s, adminControls)}${s.admin_control?.notice ? `<small class="admin-message-marker">${icon("message")}${esc(s.admin_control.notice.title)}</small>` : ""}</td><td>${esc(s.owner || "Unassigned")}${s.owner ? action("user", "User restrictions", "shield") : ""}</td><td><span class="admin-namespace"><code>${esc(s.namespace)}</code>${namespaceLockBadge(s.namespace_locked,s.id)}</span></td><td><span class="admin-status ${esc(s.state.toLowerCase())}"><i class="led ${s.state === "Running" ? "running" : s.state === "Error" ? "error" : "provisioning"}"></i>${esc(s.state)}</span><small>${terminalCount(s.active_terminals, terminalCoverage)}</small>${integrationBadges(s.integrations,{key:`admin-${key}/${s.uid || ""}`,assetBase:base + "/assets/integrations",limit:1})}<div class="admin-feature-badges">${mcpEnabledBadge(s,mcpConfiguration,`data-namespace="${esc(s.namespace)}"`)}${sandboxPortBadges(s,`data-id="${esc(s.id)}" data-namespace="${esc(s.namespace)}"`)}</div>${s.disabled ? `<small class="access-lock-label">${icon("shield")}Access disabled</small>` : ""}<small>${esc(s.disabled ? s.disabled_reason : s.state === "Error" ? "Needs attention" : s.reason || "")}</small>${runtimeError(s)}</td><td>${s.allocation ? `${esc(s.allocation.cpu_limit_millicores/1000)} cores · ${esc(s.allocation.memory_limit_mib/1024)} GiB · ${esc(s.allocation.workspace_gib)} GiB` : "—"}</td><td><div class="admin-actions"><div class="admin-tools-actions" role="group" aria-label="Sandbox tools">${action("terminal", "Terminal", "terminal", s.state !== "Running")}<button class="secondary admin-more" type="button" data-action="admin-menu" data-id="${esc(s.id)}" data-namespace="${esc(s.namespace)}" aria-label="More actions for ${esc(s.title)}" aria-haspopup="true" aria-controls="admin-row-actions" title="Sandbox actions">Actions${icon("chevron")}</button></div><div class="admin-lifecycle-actions" role="group" aria-label="Sandbox lifecycle">${action(canStart ? "resume" : "suspend", s.capabilities?.start ? "Start" : canStart ? "Resume" : "Suspend", "power", !!s.operation || s.state === "Deleting" || s.state === "Suspending" || (!canStart && s.capabilities?.suspend === false) || (s.disabled && canStart), canStart ? "action-resume" : "action-suspend")}${action("delete", failedCreation(s) ? "Cancel creation" : "Delete", "trash", s.state === "Deleting", "action-delete")}</div></div></td></tr>`;
-  }).join("") || `<tr><td colspan="7">No matching sandboxes.</td></tr>`}</tbody></table></div>`;
-}
-function renderAdminInventory(rows) {
-  const openErrors = new Set([...byId("sandboxes").querySelectorAll(".runtime-error[open]")].map(e => e.dataset.errorKey));
-  const left = byId("sandboxes").querySelector(".admin-inventory")?.scrollLeft || 0;
-  byId("sandboxes").innerHTML = adminInventory(rows);
-  byId("sandboxes").querySelector(".admin-inventory").scrollLeft = left;
-  for (const detail of byId("sandboxes").querySelectorAll(".runtime-error")) detail.open = openErrors.has(detail.dataset.errorKey);
-}
-function filterInventory() {
-  if (!adminView) return;
-  selectedSandboxes.clear();
-  renderAdminInventory([...sandboxRows.values()]);
-  updateSelection();
-}
-byId("admin-filter").oninput = () => {
-  const mode = editingInventorySearch ? "replace" : "push";
-  inventoryNavigation.filters(byId("admin-filter").value, byId("admin-link-filter").checked, mode);
-  editingInventorySearch = true;
-};
-byId("admin-filter").onblur = () => { editingInventorySearch = false; };
-byId("admin-link-filter").onchange = () => inventoryNavigation.filters(
-  byId("admin-filter").value, byId("admin-link-filter").checked
-);
-byId("sandboxes").addEventListener("change", event => {
-  const key = event.target.dataset.selectSandbox;
-  if (!key) return;
-  if (event.target.checked) selectedSandboxes.add(key); else selectedSandboxes.delete(key);
-  updateSelection();
-});
 function showMessage(note) {
   if (!note) return;
   byId("message-title").textContent = note.title;
@@ -634,27 +611,18 @@ byId("admin-user-form").onsubmit = event => saveAdminForm(event, "user", async (
   }
 });
 for (const name of ["controls", "sandbox", "user"]) byId("cancel-admin-" + name).onclick = () => byId("admin-" + name + "-dialog").close();
-async function bulkControl(update, verb) {
-  const rows = [...selectedSandboxes].map(key=>sandboxRows.get(key)).filter(Boolean);
-  if (!confirm(`${verb} ${rows.length} selected sandbox(s)? Disabling stops processes and blocks startup. Re-enabling leaves sandboxes suspended.`)) return;
-  for (const id of ["suspend-selected", "disable-selected", "enable-selected"]) byId(id).disabled = true;
-  const failed = [];
-  for (const row of rows) {
-    try { await api(`/admin/sandboxes/${encodeURIComponent(row.id)}/control?namespace=${encodeURIComponent(row.namespace)}&uid=${encodeURIComponent(row.uid)}`, "PUT", {resource_version:row.resource_version,...update}); }
-    catch(err) { if (err.loginRequired) return; failed.push(`${row.title}: ${err.message}`); }
-  }
-  selectedSandboxes.clear(); await refresh(); updateSelection();
-  if (failed.length) error(new Error("Some actions failed: " + failed.join("; ")));
-}
-byId("suspend-selected").onclick = () => bulkControl({operating_mode:"Suspended"}, "Suspend");
-byId("disable-selected").onclick = () => bulkControl({disabled:true,reason:"Access disabled by an administrator"}, "Disable");
-byId("enable-selected").onclick = () => bulkControl({disabled:false,reason:""}, "Re-enable");
-
 async function refresh() {
-  if (refreshBusy) return;
+  if (refreshBusy) { refreshQueued = true; return; }
   refreshBusy = true;
+  const path = fleet?.query() || "/sandboxes";
   try {
-    const data = await api(adminView ? "/admin/sandboxes" : "/sandboxes");
+    const data = await api(path);
+    if (adminView && path !== fleet.query()) { refreshQueued = true; return; }
+    if (adminView && data.role !== "admin") { showSignin("Administrator access required."); return; }
+    if (signedIn && (data.user_id !== currentUser || data.role !== currentRole)) {
+      showSignin("Your account changed. Reload the portal.");
+      return;
+    }
     for (const row of data.sandboxes) { row.native_id = row.id; row.id = row.portal_id || row.id; }
     currentUser = data.user_id;
     currentRole = data.role;
@@ -672,10 +640,6 @@ async function refresh() {
     profiles = data.profiles || [];
     namespaceDefault = data.namespace_strategy;
     namespaceChoices = data.namespace_choices || [];
-    if (adminView) {
-      const count = linkPortCount(data.sandboxes);
-      byId("admin-link-count").textContent = count ? `(${count})` : "";
-    }
     byId("profile-catalog").hidden = data.role !== "admin";
     if (!byId("create-dialog").open) {
       const selected = byId("sandbox-profile").value || data.default_profile;
@@ -705,7 +669,8 @@ async function refresh() {
     byId("avatar").textContent = data.user_id.slice(0,2).toUpperCase();
     if (adminView) {
       byId("page-title").textContent = "All sandboxes";
-      byId("page-description").textContent = "Cluster inventory. Inspect terminals and remove sandboxes across all users and namespaces.";
+      byId("stat-total").previousElementSibling.textContent = "ON PAGE";
+      byId("page-description").textContent = "Review activity and manage sandboxes across all users and namespaces.";
       byId("scope-label").textContent = "ADMINISTRATOR";
     } else if (sharedOwner && sharedOwner !== data.user_id) {
       byId("page-title").textContent = "Shared sandboxes";
@@ -724,7 +689,13 @@ async function refresh() {
       fillResources("create", resourcePolicy.defaults);
       byId("create").disabled = !canManage || !!data.creation_disabled_reason;
     }
+    const sessions = new Map();
+    if (adminView) for (const session of terminalSessions.values()) {
+      const row = sandboxRows.get(session.sandboxKey);
+      if (row) sessions.set(session.sandboxKey,row);
+    }
     sandboxRows.clear();
+    for (const [key,row] of sessions) sandboxRows.set(key,row);
     for (const row of data.sandboxes) sandboxRows.set(adminView ? `${row.namespace}/${row.id}` : row.id,row);
     for (const [key, session] of terminalSessions) {
       const row = sandboxRows.get(session.sandboxKey);
@@ -734,8 +705,6 @@ async function refresh() {
         if (session.key === activeSession) updateTerminal(session);
       }
     }
-    for (const key of selectedSandboxes) if (!sandboxRows.has(key)) selectedSandboxes.delete(key);
-    updateSelection();
     renderSessions();
     const count = state => data.sandboxes.filter(s=>s.state === state).length;
     byId("stat-total").textContent = data.sandboxes.length;
@@ -745,21 +714,18 @@ async function refresh() {
     byId("stat-errors").textContent = count("Error") + count("Unknown");
     const total = data.sandboxes.filter(s=>s.allocation).reduce((v,s)=>({cpu:v.cpu+s.allocation.cpu_limit_millicores/1000,memory:v.memory+s.allocation.memory_limit_mib/1024,disk:v.disk+s.allocation.workspace_gib}),{cpu:0,memory:0,disk:0});
     const format = value => Number(value.toFixed(3)).toLocaleString();
-    byId("configured-capacity").textContent = `${adminView ? "Reported: " : ""}${format(total.cpu)} cores · ${format(total.memory)} GiB memory · ${format(total.disk)} GiB disk configured`;
-    const openMenus = new Set([...document.querySelectorAll(".card-menu[open]")].map(e => e.closest(".sandbox-card").dataset.sandbox));
+    byId("configured-capacity").textContent = `${adminView ? "On this page · " : ""}${format(total.cpu)} cores · ${format(total.memory)} GiB memory · ${format(total.disk)} GiB disk configured`;
     const openHelperMenus = new Set([...document.querySelectorAll(".card-helper-menu[open]")].map(e => e.closest(".sandbox-card").dataset.sandbox));
     const expandedStatuses = new Set([...document.querySelectorAll('[data-action="toggle-status"][aria-expanded="true"]')]
       .map(button => button.closest(".sandbox-card").dataset.sandbox));
     const expandedErrors = new Set([...document.querySelectorAll(".sandbox-card .runtime-error[open]")].map(e => e.dataset.errorKey));
     const focused = document.activeElement;
     const focusedCard = focused?.closest(".sandbox-card");
-    const focusKey = focusedCard ? {id:focusedCard.dataset.sandbox,action:focused.dataset.action,helper:focused.dataset.helper,warning:focused.classList.contains("restart-warning"),summary:focused.tagName === "SUMMARY" ? (focused.closest(".card-menu") ? ".card-menu" : focused.closest(".card-helper-menu") ? ".card-helper-menu" : focused.closest(".runtime-error") ? ".runtime-error" : null) : null} : null;
+    const focusKey = focusedCard ? {id:focusedCard.dataset.sandbox,action:focused.dataset.action,helper:focused.dataset.helper,warning:focused.classList.contains("restart-warning"),summary:focused.tagName === "SUMMARY" ? (focused.closest(".card-helper-menu") ? ".card-helper-menu" : focused.closest(".runtime-error") ? ".runtime-error" : null) : null} : null;
     badgeTooltips.beforeRender();
-    if (adminView) renderAdminInventory(data.sandboxes);
+    if (adminView) fleet.render(data);
     else byId("sandboxes").innerHTML = data.sandboxes.length ? data.sandboxes.map(sandboxCard).join("") : `<div class="empty">${icon("server")}<h2>${sharedOwner ? "No shared sandboxes" : "No sandboxes yet"}</h2><p>${sharedOwner ? "This owner has not shared a sandbox with your account." : "Create your first environment to get started."}</p></div>`;
     for (const card of document.querySelectorAll(".sandbox-card")) {
-      const menu = card.querySelector(".card-menu");
-      if (menu && openMenus.has(card.dataset.sandbox)) menu.open = true;
       if (openHelperMenus.has(card.dataset.sandbox) && card.querySelector(".card-helper-menu")) card.querySelector(".card-helper-menu").open = true;
       const toggle = card.querySelector('[data-action="toggle-status"]');
       if (toggle && expandedStatuses.has(card.dataset.sandbox)) {
@@ -773,6 +739,7 @@ async function refresh() {
         if (target && !target.disabled) target.focus({preventScroll:true});
       }
     }
+    actions.sync();
     byId("refresh-state").textContent = "Refreshed " + new Date().toLocaleTimeString();
     signedIn = true;
     byId("startup").hidden = true;
@@ -783,7 +750,16 @@ async function refresh() {
     sandboxLayout.update();
     badgeTooltips.afterRender();
     if (!adminView) for (const row of data.sandboxes) void checkTools(row);
-  } catch (err) { error(err); } finally { refreshBusy = false; }
+  } catch (err) {
+    if (adminView && err.status === 422 && path === fleet.query() && new URLSearchParams(location.search).has("after")) {
+      fleet.firstPage();
+      refreshQueued = true;
+    } else if (adminView && err.status === 403) showSignin(err.message);
+    else error(err);
+  } finally {
+    refreshBusy = false;
+    if (refreshQueued) { refreshQueued = false; if (signedIn || fleet?.query() !== path) void refresh(); }
+  }
 }
 function updateProfileDescription() {
   const profile = profiles.find(p => p.id === byId("sandbox-profile").value);
@@ -878,7 +854,7 @@ byId("configuration-content").onclick = async (event) => {
   const affected = event.target.closest("[data-find-sandbox]");
   if (affected && adminView) {
     byId("configuration-dialog").close();
-    inventoryNavigation.filters(affected.dataset.findSandbox, "");
+    inventoryNavigation.inventory(new URLSearchParams({q:affected.dataset.findSandbox}));
     byId("admin-filter").focus();
     return;
   }
@@ -1248,19 +1224,16 @@ async function handleAction(event) {
   }
   if (action === "copy-error") { await copyRuntimeError(button); return; }
   const menu = byId("admin-row-actions");
-  if (action === "admin-menu") {
-    const namespace = button.dataset.namespace;
-    const row = sandboxRows.get(`${namespace}/${id}`);
-    const pending = row?.operation?.update_id ? row.operation.state === "needs_attention" : row?.operation;
-    menu.innerHTML = `${pending ? `<button class="secondary" type="button" data-action="admin-retry" data-id="${esc(id)}" data-namespace="${esc(namespace)}">${icon("refresh")}Retry operation</button>` : ""}<button class="secondary" type="button" data-action="admin-configuration" data-id="${esc(id)}" data-namespace="${esc(namespace)}">${icon("file")}View/Edit configuration</button><button class="secondary" type="button" data-action="admin-workspace" data-id="${esc(id)}" data-namespace="${esc(namespace)}" ${row?.state === "Running" ? "" : 'disabled title="Resume the sandbox to inspect its workspace"'}>${icon("settings")}Startup &amp; services</button>${mcpAction(row,mcpConfiguration,true,`data-namespace="${esc(namespace)}"`)}${integrationActions(row,`data-id="${esc(id)}" data-namespace="${esc(namespace)}"`)}<button class="secondary" type="button" data-action="admin-control" data-id="${esc(id)}" data-namespace="${esc(namespace)}">${icon("settings")}Controls & message</button><button class="secondary" type="button" data-action="admin-namespace-lock" data-id="${esc(id)}" data-namespace="${esc(namespace)}" title="${row?.namespace_locked ? "Allow namespace reuse" : "Prevent anyone creating new sandboxes here; existing micro VMs keep running"}">${icon(row?.namespace_locked ? "unlock" : "lock")}${row?.namespace_locked ? "Unlock namespace" : "Lock namespace"}</button>`;
-    menu.showPopover();
-    const rect = button.getBoundingClientRect();
-    menu.style.left = Math.max(8, Math.min(rect.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8)) + "px";
-    menu.style.top = (rect.bottom + 6 + menu.offsetHeight <= innerHeight ? rect.bottom + 6 : Math.max(8, rect.top - menu.offsetHeight - 6)) + "px";
-    menu.querySelector("button").focus();
-    return;
+  if (action === "sandbox-menu") {
+    event.preventDefault();
+    return actions.open(button);
   }
   if (button.closest("[popover]")) menu.hidePopover();
+  if (action === "activity") {
+    const row = sandboxRows.get(adminView ? `${button.dataset.namespace}/${id}` : id);
+    if (row?.can_view_activity) await showActivity(byId("activity-dialog"),row,api);
+    return;
+  }
   if (["integration-panel","network-security","resources","profile-options"].includes(action)) {
     try { await openConfigurationPanels(id,button.dataset.namespace,button.dataset.panel || action); }
     catch (err) { error(err); }
@@ -1318,13 +1291,13 @@ async function handleAction(event) {
       try { await api(`/admin/sandboxes/${encodeURIComponent(id)}/retry?namespace=${encodeURIComponent(namespace)}&uid=${encodeURIComponent(row.uid)}${row.operation?.update_id ? "&operation_id=" + encodeURIComponent(row.operation.update_id) : ""}`, "POST"); }
       catch (err) { error(err); } finally { await refresh(); } return;
     }
-    if (action === "admin-control") {
+    if (action === "admin-control" || action === "admin-restriction") {
       editingSandbox = structuredClone(row);
       byId("admin-sandbox-title").textContent = row.title;
       byId("admin-sandbox-owner").textContent = `${row.owner || "Unassigned"} · ${row.namespace}`;
       byId("sandbox-scope-restriction").hidden = !row.disabled || row.admin_control.disabled;
       byId("sandbox-scope-restriction").textContent = "A global or user restriction also blocks access: " + row.disabled_reason + ". Clear all applicable restrictions before resuming.";
-      byId("sandbox-disabled").checked = row.admin_control.disabled;
+      byId("sandbox-disabled").checked = action === "admin-restriction" ? !row.admin_control.disabled : row.admin_control.disabled;
       byId("sandbox-control-reason").value = row.admin_control.reason;
       fillNotice("sandbox", row.admin_control.notice);
       byId("admin-sandbox-error").hidden = true; byId("admin-sandbox-dialog").showModal(); return;
@@ -1338,13 +1311,13 @@ async function handleAction(event) {
     if (!confirm(failedCreation(row) ? deletionConfirmation(row) : `Delete ${row.title} in ${namespace}, owned by ${row.owner || "an unassigned owner"}? This stops its processes and deletes its persistent disk claim. Retained disks follow the storage policy; external controllers may recreate managed sandboxes.`)) return;
     button.disabled = true;
     try {
-      const result = await api(`/admin/sandboxes/${encodeURIComponent(id)}?namespace=${encodeURIComponent(namespace)}&uid=${encodeURIComponent(row.uid)}`, "DELETE");
+      const params = new URLSearchParams({namespace,uid:row.uid,revision:row.resource_version});
+      const result = await api(`/admin/sandboxes/${encodeURIComponent(id)}?${params}`, "DELETE");
       if (result.namespace_cleanup === "failed") error(new Error("Sandbox deletion started, but namespace cleanup failed. Check platform logs."));
       closeSandboxTerminals(key);
     } catch (err) { error(err); } finally { button.disabled = false; await refresh(); }
     return;
   }
-  button.closest(".card-menu")?.removeAttribute("open");
   if (action === "sharing") {
     const sandbox = sandboxRows.get(id);
     const siblings = [...sandboxRows.values()].filter(row => row.namespace_key === sandbox.namespace_key);
@@ -1383,12 +1356,6 @@ async function handleAction(event) {
 }
 byId("sandboxes").onclick = handleAction;
 byId("admin-row-actions").onclick = handleAction;
-document.addEventListener("click", event => {
-  for (const menu of document.querySelectorAll(".card-menu[open]")) if (!menu.contains(event.target)) menu.open = false;
-});
-document.addEventListener("keydown", event => {
-  if (event.key === "Escape") for (const menu of document.querySelectorAll(".card-menu[open]")) { menu.open = false; menu.querySelector("summary").focus(); }
-});
 byId("confirm-power").onclick = handleAction;
 byId("cancel-power").onclick = () => byId("power-dialog").close();
 byId("cancel-resources").onclick = () => byId("integration-dialog").querySelector("[data-integration-close]").click();
@@ -1427,7 +1394,7 @@ setInterval(async () => {
   if (!signedIn) return;
   await refresh();
 }, 4000);
-window.addEventListener("pagehide", closeAllTerminals);
+window.addEventListener("pagehide", () => { closeAllTerminals(); fleet?.clear(); });
 async function start() {
   inventoryNavigation.initialize();
   byId("startup-message").textContent = "Loading your sandboxes…";

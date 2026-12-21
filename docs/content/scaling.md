@@ -136,3 +136,34 @@ The Helm chart supplies the pod UID, release-specific selector, and permission t
 list pods in the portal namespace. Upgrade to metadata revision
 `0013_terminal_activity` with the schema-change procedure above. Snapshots contain
 only the pod UID, timestamp, sandbox IDs, and counts.
+
+## Activity and traffic
+
+Open **Actions → Activity & traffic** on your own sandbox or in the administrator
+inventory. Administrators can also click an activity value in the table.
+Sharing a namespace, a terminal or a port does not grant access to these metrics.
+
+- **Last interaction** shows the most recent successful browser terminal connection
+  or sandbox-specific MCP tool call and its authenticated principal. A call to list
+  sandboxes, an access denial and a visit to an app do not count as interactions.
+- **Last 24 hours** counts terminal opens, successful MCP calls and completed
+  HTTP responses from current app exposures. A page load can request several
+  assets. App 5xx counts responses from the app. WebSocket traffic, edge
+  failures and proxy errors are excluded. Changing a port's attachment revision
+  (including editing its sharing) starts a separate traffic count.
+- **Active terminals** uses the live reports described above. An open terminal
+  can outlast the 24-hour window. Check coverage before a maintenance action.
+
+Each portal process batches counts in memory for five seconds and publishes
+absolute totals per replica and five-minute interval. Replaying a write does
+not add duplicate counts. The rolling totals exclude buckets older than 24 hours.
+A later publish removes expired buckets and activity for deleted sandboxes.
+The latest terminal and MCP actor and time are retained separately while a
+sandbox exists. There is no request body, raw URL, token, client address,
+command or terminal output in the activity table.
+
+Treat the totals as estimates. Counts can lag, miss a partial interval or lose
+unflushed events when a replica exits abruptly. A replica reports incomplete
+coverage after a local publish failure or buffer limit. Other replicas cannot
+detect all gaps. Use audit events for investigations. Avoid using inactivity
+alone to decide whether to restart a sandbox.

@@ -52,6 +52,36 @@ Announcements are displayed separately. A namespace network-policy badge means
 the administrator configuration is saved; use **Network & security** to verify
 its applied status.
 
+## Review sandboxes across pages
+
+Open **All sandboxes** as an administrator. The table shows 25 rows by default.
+Sort or filter the entire matching inventory before paging. The counts above
+the table describe the current page. Total sandboxes, link ports and the active
+terminal summary cover the fleet. **Columns** saves your layout in this browser
+for this portal and administrator. Click an activity value or open **Actions →
+Activity & traffic** for [details](./scaling.md#activity-and-traffic).
+
+1. Select individual rows or the current page. Select up to 50 sandboxes across
+   pages. Filtering and polling preserve the exact selection. Leaving the view
+   clears it. Row actions always target only that row.
+2. Open **Review** to check owners, status, active terminals, exposed ports and
+   owner schedules in your local time. Deselecting a row leaves the VM intact.
+   A missing, changed or unverifiable target blocks confirmation. Remove that
+   target and check the new inventory before selecting it again.
+3. Choose **Suspend**, **Disable** or **Re-enable**. Review the eligible count
+   and skipped rows, then confirm. Disabling blocks startup and stops processes.
+   Re-enabling clears a sandbox restriction and leaves a suspended VM suspended.
+   Existing restrictions at other levels still apply. The browser sends the
+   reviewed actions sequentially and stops on a failure. Check the current
+   state before retrying. Completed actions are removed from the selection.
+
+The paged API uses `GET /api/admin/sandboxes?limit=25` (maximum 50). Pass
+`page.next_after` as `after` with the same filters and order for the next page.
+A request without parameters retains the legacy full inventory. The read-only
+`POST /api/admin/sandboxes/selection` takes a JSON object with an `ids` array
+of unique portal UUIDs. Both routes require admin access. Only the page or
+explicit selection needs live provider observations.
+
 ## Inventory bookmarks
 
 The inventory view and its filters can be bookmarked in the portal URL. These
@@ -63,7 +93,10 @@ metadata database.
 | `view=admin` | Administrator inventory; the server still checks the signed-in user's role. |
 | `owner=test-user@example.test` | Shared inventory for that owner, subject to existing sharing permissions. |
 | `q=release` | Inventory text search, up to 256 characters. |
-| `profile=example` | Exact profile ID; an unavailable profile is shown explicitly. |
+| `profile=example` | Exact profile ID. |
+| `ports=link` | Match at least one saved port with the selected access mode. Options are `link`, `private` and `people`. |
+| `update=scheduled` | Scheduled or pending. Use `update=available` for outstanding updates without a valid schedule. Repeat the parameter to include both. |
+| `sort=owner&direction=asc` | Order the filtered inventory. The default is newest creation first. |
 
 For example, `?view=admin&q=release&profile=example` restores the administrator
 inventory filters. Back and Forward restore prior filters. Search edits keep a
