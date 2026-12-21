@@ -90,6 +90,14 @@ export function createInventoryQueryNavigation({ env = window, basePath, onResto
       }
       apply(url, mode);
     },
+    inventory(params, mode = "push") {
+      const url = new URL(env.location.href);
+      for (const key of ["q","profile","ports","sort","direction","limit","update","after"]) {
+        url.searchParams.delete(key);
+        for (const value of params.getAll(key)) url.searchParams.append(key,value);
+      }
+      apply(url, mode);
+    },
     dispose,
   };
 }

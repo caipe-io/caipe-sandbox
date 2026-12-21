@@ -1,6 +1,7 @@
 import { brandIcons } from "./brand-icons.js";
 
 const paths = {
+  activity: '<path d="M2 12h5l3-9 4 18 3-9h5"/>',
   "external-link": '<path d="M15 3h6v6m0-6L10 14M10 3H3v18h18v-7"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>',

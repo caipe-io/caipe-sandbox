@@ -40,10 +40,10 @@ test("accepted resize returns to the card from either editor; rejection keeps th
       await card.getByRole("button",{name:"Update available",exact:true}).click();
       await page.getByLabel("Edit configuration",{exact:true}).filter({visible:true}).selectOption({label:"Edit Resources"});
     } else {
-      await card.locator("summary[aria-label='Sandbox actions']").click();
-      assert.equal(await card.locator(".card-menu").getByText("Update available").count(),0);
-      assert.ok(await card.getByRole("button",{name:"View/Edit configuration"}).isVisible());
-      await card.getByRole("button",{name:"Edit CPU / memory"}).click();
+      await card.locator("button[aria-label='Sandbox actions']").click();
+      assert.equal(await page.locator("#admin-row-actions").getByText("Update available").count(),0);
+      assert.ok(await page.locator("#admin-row-actions").getByRole("button",{name:"View/Edit configuration"}).isVisible());
+      await page.locator("#admin-row-actions").getByRole("button",{name:"Edit CPU / memory"}).click();
     }
     const editor = page.locator("#integration-dialog");
     const save = editor.getByRole("button",{name:"Save resources"});

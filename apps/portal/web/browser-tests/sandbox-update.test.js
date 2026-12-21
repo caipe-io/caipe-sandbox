@@ -1,33 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { build } from "esbuild";
-import { chromium } from "playwright-core";
-
-async function portalPage(t, sandboxes, handleRequest) {
-  const bundle = await build({entryPoints:["web/main.js"], outdir:"out", bundle:true, write:false,
-    format:"esm", external:["./terminal-runtime.js"], loader:{".css":"css"}});
-  const html = readFileSync("portal/static/index.html", "utf8").replaceAll("__PORTAL_BASE_PATH__", "");
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const page = await browser.newPage({colorScheme:"light"});
-  page.setDefaultTimeout(5000);
-  await page.route("https://portal.test/**", route => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/") return route.fulfill({contentType:"text/html", body:html});
-    for (const [suffix, contentType] of [["js","application/javascript"],["css","text/css"]]) {
-      if (path === "/assets/portal." + suffix) return route.fulfill({contentType,
-        body:bundle.outputFiles.find(file => file.path.endsWith("." + suffix)).text});
-    }
-    if (path === "/auth/config") return route.fulfill({json:{mode:"hosted"}});
-    if (path === "/api/sandboxes") return route.fulfill({json:{sandboxes,mcp:{enabled:true},user_id:"alice",role:"user",can_manage:true,resource_policy:policy}});
-    return handleRequest(route, path);
-  });
-  return page;
-}
-
-const allocation = {cpu_limit_millicores:1000, cpu_request_millicores:500, memory_limit_mib:2048, memory_request_mib:1024, workspace_gib:5};
-const policy = {defaults:allocation, cpu_millicores:{min:100,max:4000}, memory_mib:{min:256,max:8192}, workspace_gib:{min:5,max:100}};
+import { portalPage, allocation, policy } from "./portal-page.js";
 
 test("the card and configuration review the same update before a single owner request", async t => {
   const sandbox = {id:"native",portal_id:"canary",uid:"vm-uid",title:"Research workspace",owner:"alice",
@@ -60,8 +33,8 @@ test("the card and configuration review the same update before a single owner re
   await dialog.getByRole("button",{name:"Cancel"}).click();
   assert.equal(requests.length,0);
   assert.equal(await page.locator("dialog[open]").count(),0);
-  await card.locator("summary[aria-label='Sandbox actions']").click();
-  await card.getByRole("button",{name:"View/Edit configuration"}).click();
+  await card.locator("button[aria-label='Sandbox actions']").click();
+  await page.locator("#admin-row-actions").getByRole("button",{name:"View/Edit configuration"}).click();
   await page.getByRole("button",{name:"Sandbox update available"}).click();
   assert.equal(await dialog.innerText(),summary);
   await dialog.getByText("View compact diff").click();
