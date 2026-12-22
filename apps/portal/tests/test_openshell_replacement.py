@@ -97,7 +97,7 @@ def update_image(resize, **overrides):
         "profile_revision": store.profiles.get().revision,
         "target_image": TARGET,
     }
-    return store.replace_profile_image(vm.record.id, OWNER, **{**request, **overrides})
+    return store.replace_profile_workload(vm.record.id, OWNER, **{**request, **overrides})
 
 
 def queue(resize, kind):
@@ -108,7 +108,7 @@ def queue(resize, kind):
         store, "settings", replace(store.settings, reconcile_interval_seconds=30)
     ):
         result = update_image(resize)
-    assert result.state == "Updating" and result.message == "Image update requested"
+    assert result.state == "Updating" and result.message == "Sandbox update requested"
 
 
 @pytest.mark.parametrize(

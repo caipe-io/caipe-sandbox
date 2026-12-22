@@ -127,10 +127,13 @@ workspace before stopping, starting and reporting success. An unverifiable
 workspace blocks the operation. A plain restart never deletes a sandbox or a claim.
 
 For **Update & Restart**, the journal binds each approval to the reviewed
-profile revision, target image, original power state and workspace identity.
+profile revision, replacement decision, original power state and workspace identity.
 At execution the controller checks the update again. Compatible settings use
-the existing profile sync planner. An OpenShell image change transfers the
-reservation to the provider replacement operation in the same transaction.
+the existing profile sync planner. For live OpenShell network changes the controller
+saves the reviewed policy and expected version in the pending operation. It
+checks activation before adopting the profile and starting a requested restart.
+When the profile requires replacement, the controller transfers the reservation
+to OpenShell’s replacement operation in the same transaction.
 The journal retains the matching owner schedule ID and waits for the provider
 to finish before checking the new binding and the original workspace. There
 is no second restart.
@@ -138,7 +141,7 @@ is no second restart.
 With automatic reconciliation enabled, each replica checks for pending restarts
 at most every five seconds. The existing per-sandbox lease fences checkpoints.
 A batch accepts new starts for up to one hour after review. A power transition
-has 15 minutes to recover automatically before manual review. Image replacement
+has 15 minutes to recover automatically before manual review. Replacement
 uses the provider's recovery policy. Successful and
 cancelled batches are eligible for cleanup after seven days on a subsequent
 request. Leave reconciliation enabled until all approved work has finished.
@@ -155,7 +158,7 @@ sandboxes.
 | Periodic configuration sync | Default interval is 30 seconds; `settings.reconcileIntervalSeconds: 0` disables it. Replicas coordinate through shared leases.                                                   |
 | Direct Agent Sandbox        | Checks the bound, existing Sandbox CR and conditionally patches supported saved spec/metadata. Its controller manages the underlying Pods/claims.                                |
 | OpenShell                   | Exposes native drift, identity checks and policy operations. It currently has no general `reconcile` method, so periodic/manual configuration sync is not universally available. |
-| Profile revision update | **Update available → Update now** adopts compatible settings on a stopped VM. A [reviewed OpenShell image update](./profiles.md#update-an-openshell-image) records the remaining boot check alongside the new binding when the sandbox was running. |
+| Profile revision update | **Update available → Update now** can apply compatible changes while running. A [reviewed OpenShell replacement](./profiles.md#apply-an-openshell-update) records the remaining boot check alongside the new binding when the sandbox was running. |
 | Scheduled update | Schema `0015_scheduled_updates` adds one nullable JSON column. The approved target, source fingerprint and start window are separate from active operations. A revision-checked write consumes the schedule when work starts. |
 | Manual drift repair | **Reapply saved configuration** restores the saved native intent where the provider supports reconciliation. Native UID, saved revision and pending-operation checks protect the write. |
 | Administrative maintenance  | A separate loop retries supported access enforcement and eligible namespace cleanup, with a ten-second delay, when configured.                                                   |

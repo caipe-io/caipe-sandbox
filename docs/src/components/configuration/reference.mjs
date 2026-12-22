@@ -779,7 +779,7 @@ const stateNotes = {
   "record.scheduled_update.scheduled_for": "Chosen start as UTC epoch seconds.",
   "record.scheduled_update.latest_start": "Last approved start boundary as UTC epoch seconds. A shorter platform window takes precedence.",
   "record.scheduled_update.profile_revision": "Exact approved target profile revision.",
-  "record.scheduled_update.target_image": "Approved image pinned by digest for an image replacement.",
+  "record.scheduled_update.target_image": "Pinned boot image for a reviewed replacement, even when the image stays the same.",
   "record.scheduled_update.source": "Fingerprint of the reviewed source workload, binding and applicable volume identity.",
   "record.scheduled_update.running": "Whether approval includes restarting a running sandbox.",
   "record.scheduled_update.via_mcp": "Whether the owner scheduled through MCP. Revoking MCP access pauses this approval.",
@@ -908,8 +908,10 @@ function profileSync(path) {
     return "Changes to helper definitions appear in the comparison. Confirming sync adopts the updated helper for this sandbox.";
   if (path.includes(".exposedPorts."))
     return "Confirming sync adopts the profile’s new port policy. Deployment limits still apply. Owners manage individual exposures and sharing separately.";
+  if (path === "integrations.openShell.spec")
+    return "Network rules can update while running. Startup, environment, file access and image changes use one reviewed replacement with the same managed workspace. The portal preserves unrelated owner edits and checks conflicts before applying changes.";
   if (path === "integrations" || path.endsWith(".spec"))
-    return "Sync evaluates the workload with the existing allocation and retained editable values. Changing provider or requiring a different native workload blocks adoption.";
+    return "Sync evaluates the workload with the existing allocation and retained editable values. A provider change or an unsupported workload change blocks adoption.";
   if (path === "id")
     return "The portal looks up the latest revision by this ID. Renaming or removing the catalog entry leaves the saved sandbox on its applied profile.";
   if (path === "envoyEgress")

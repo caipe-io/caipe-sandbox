@@ -17,7 +17,7 @@ from alembic.util.exc import CommandError
 from pydantic import ValidationError
 
 from . import (
-    OPENSHELL_IMAGES,
+    OPENSHELL_PROFILE_UPDATES,
     OPENSHELL_UPDATE,
     OPENSHELL_REPLACEMENTS,
     Conflict,
@@ -974,7 +974,7 @@ class SQLMetadataStore:
             parameters.pop("_error", None)
             if target_id is not None:
                 if (
-                    parameters["method"] not in OPENSHELL_IMAGES
+                    parameters["method"] not in OPENSHELL_PROFILE_UPDATES
                     or parameters.get("target_id", target_id) != target_id
                     or not target_id
                 ):
@@ -1017,7 +1017,7 @@ class SQLMetadataStore:
             updates = {}
             params = current.operation.parameters
             pending = None
-            if params["method"] in OPENSHELL_IMAGES:
+            if params["method"] in OPENSHELL_PROFILE_UPDATES:
                 target = params["target_profile"]
                 if binding.reference["sandbox_id"] != params.get("target_id"):
                     raise Conflict("Unverified replacement target")
@@ -1229,7 +1229,8 @@ class SQLMetadataStore:
                 resource_usage=resource_usage,
                 operation=operation.model_dump(mode="json"),
                 **({"scheduled_update": None} if operation.kind == "delete"
-                   or operation.parameters.get("method") in OPENSHELL_IMAGES else {}),
+                   or operation.live_profile_update
+                   or operation.parameters.get("method") in OPENSHELL_PROFILE_UPDATES else {}),
             )
             return self._record(connection, sandbox_id)
 
@@ -1272,6 +1273,8 @@ class SQLMetadataStore:
                     restored["manifest"] = self._with_saved_integrations(
                         connection, sandbox_id, expected_revision, restore_manifest
                     )
+                elif current.operation.live_profile_update:
+                    restored["profile_snapshot"] = current.operation.parameters["target_profile"]
                 self._revise(
                     connection,
                     sandbox_id,

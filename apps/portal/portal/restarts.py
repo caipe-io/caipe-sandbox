@@ -21,6 +21,7 @@ RECOVERY_TIMEOUT = 900
 LABELS = {"restart": "Restart", "update": "Update", "suspend": "Suspend", "resume": "Resume"}
 MESSAGES = {
     "queued": "Restart queued",
+    "applying": "Applying settings before restart",
     "stopping": "Stopping the sandbox and preserving the workspace",
     "starting": "Starting with the saved configuration",
     "verifying": "Checking readiness and the original workspace",
@@ -89,16 +90,16 @@ def update_plan(store, sandbox):
     if not details["can_schedule"]:
         raise UpdateUnavailable(409, details.get("blocked") or "No update available")
     request = scheduled_updates.Review(**details["review"])
-    image, source = scheduled_updates.plan(store, sandbox, request)
+    parameters, source = scheduled_updates.plan(store, sandbox, request)
     schedule = sandbox.record.scheduled_update
     if schedule and (schedule.owner != sandbox.owner or schedule.source != source
                      or schedule.profile_revision != request.profile_revision
-                     or schedule.target_image != request.target_image):
+                     or schedule.requires_replacement != request.requires_replacement):
         raise HTTPException(409, "Resolve the conflicting owner schedule before updating")
     return {
-        "profile_revision": request.profile_revision, "image": request.target_image,
+        "profile_revision": request.profile_revision, "replacement": request.requires_replacement,
         "source": source, "summary": details["summary"],
-    }, image, request
+    }, parameters, request
 
 
 def stable(store, sandbox, action):
@@ -131,8 +132,8 @@ def inspect_target(store, target, actor, admin, action, details):
         item["update"], _, _ = update_plan(store, sandbox)
     item["proof"] = hashlib.sha256(json.dumps(item, sort_keys=True).encode()).hexdigest()
     if action == "update" and details:
-        changes, _ = store._profile_sync_plan(sandbox)
-        item["changes"] = {key: changes.get(key) for key in ("current", "latest", "defaults_changed", "policy_changed")}
+        changes, _, _ = store._profile_sync_plan(sandbox)
+        item["changes"] = {key: changes.get(key) for key in ("current", "latest", "defaults_changed", "policy_changed", "workload_changes", "image_update")}
     return item
 
 
@@ -229,7 +230,7 @@ def reconcile(store, *, admins, stopping=lambda: False):
             audit(batch, "checkpoint_conflict", target["id"])
 
 
-def image_result(store, record, target):
+def replacement_result(store, record, target):
     op = record.operation
     if op:
         if str(op.request_id) == target["handoff"] and op.state != "needs_attention":
@@ -258,10 +259,10 @@ def step(store, batch, target, guard, admins):
     phase = target["phase"]
     action = target["action"]
     if phase == "updating":
-        result = image_result(store, record, target) if record else "failed"
+        result = replacement_result(store, record, target) if record else "failed"
         if result:
             guard.check()
-            store.metadata.restarts.finish_image(batch["id"], target["id"], record, result)
+            store.metadata.restarts.finish_replacement(batch["id"], target["id"], record, result)
             audit(batch, result, target["id"])
         return
     if (not op or op.kind != "restart" or op.parameters["batch"] != batch["id"]
@@ -302,10 +303,13 @@ def step(store, batch, target, guard, admins):
                 if plan != target["update"]:
                     raise HTTPException(409, "Update changed since review")
                 if parameters:
-                    advance("updating", image=parameters, quota=store._quota(record.owner))
+                    advance("updating", replacement=parameters, quota=store._quota(record.owner))
                 else:
-                    snapshot = store.plan_profile_snapshot(sandbox, request, sync=True, scheduled=True)
-                    advance("stopping" if state == "Running" else "completed", snapshot=snapshot)
+                    snapshot, live = store.plan_profile_snapshot(sandbox, request, sync=True, scheduled=True)
+                    if live:
+                        advance("applying", live={**live, "target_profile": snapshot})
+                    else:
+                        advance("stopping" if state == "Running" else "completed", snapshot=snapshot)
             elif action in {"suspend", "resume"}:
                 intent = "Suspended" if action == "suspend" else "Running"
                 power = backend.plan_mode(record.provider_manifest, intent), intent
@@ -320,6 +324,15 @@ def step(store, batch, target, guard, admins):
             key = uuid5(op.request_id, value)
             getattr(backend, "restart_mode", backend.mode)(ref, value, request_id=key)
 
+        if phase == "applying":
+            live = op.parameters["live"]
+            if batch["admin"] and batch["actor"].lower() not in admins:
+                raise HTTPException(403, "Administrator access changed")
+            _, controller = store._panel_backend(sandbox, live["integration"])
+            check()
+            if controller.apply(backend, ref, live["manifest"], live["configuration"], op.request_id):
+                advance("stopping", snapshot=live["target_profile"], power=(live["manifest"], "Running"))
+            return
         if phase == "stopping":
             if state == "Running":
                 if ((action != "suspend" and backend.drift(record.provider_manifest, ref)) or
@@ -359,6 +372,9 @@ def step(store, batch, target, guard, admins):
         advance("failed")
     except HTTPException as exc:
         if exc.status_code >= 500 and phase != "queued":
+            return
+        if phase == "applying":
+            advance("failed")
             return
         # Never resume a restricted VM. Release its reservation so controls can suspend it.
         advance("failed", error=LABELS[action] + " interrupted. Check the workspace and retry recovery.",

@@ -227,7 +227,7 @@ test("owner, admin row and bulk restarts review the exact affected IDs before su
     }});
     if (path === "/api/restarts/review") return route.fulfill({json:{
       updates:req.postDataJSON().action==="update" ? req.postDataJSON().targets.map(()=>({
-        summary:["Container image update"],image:true,changes:{
+        summary:["Container image update"],replacement:true,changes:{workload_changes:["Container image update"],
           current:{integrations:{openShell:{image:"sandbox:1.0"}}},
           latest:{integrations:{openShell:{image:"sandbox:1.1"}}},
         },

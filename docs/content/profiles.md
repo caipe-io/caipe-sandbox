@@ -247,10 +247,13 @@ Cancel or close the review to leave the sandbox unchanged. When the rendered
 workload stays identical, **Update now** and **Schedule** can apply the new
 profile while the sandbox runs. Terminals and apps keep running. A suspended
 sandbox stays suspended. Editing individual profile options still requires
-suspension. Image updates follow the [OpenShell procedure below](#update-an-openshell-image).
+suspension. For [OpenShell updates](#apply-an-openshell-update), the review
+shows the impact of all changes together.
 
 | If the latest profile changes… | What the owner sees and keeps |
 | --- | --- |
+| OpenShell network access rules alone | Apply while running with no interruption. A suspended sandbox with a managed workspace can finish suspended. |
+| OpenShell startup command, environment, file access or base image | Review the changes together. A running sandbox restarts once and keeps its workspace. |
 | A helper title | Both comparison modes show the text change. Update now adopts the new helper title. |
 | The default CPU limit from 2 cores to 1 | A sandbox using 2 cores keeps 2. CPU, memory and disk allocations are omitted from both comparison modes. |
 | A terminal command declared editable under `admin.custom_editable_fields` | The current command is omitted from the diff and retained, even if the owner originally accepted the default. If it differs from the new default, **Edit other options** shows it as overridden. |
@@ -270,7 +273,7 @@ check the UTC offset, impact and latest start. Approve the update and choose
 Use the orange schedule on the card or in configuration to reschedule or cancel
 before work starts. If the update will restart a running sandbox, the card
 and open portal terminals show a reminder during the last hour. Save work
-before that restart. A profile-only update has no restart countdown.
+before that restart. An update that keeps the sandbox running has no restart countdown.
 
 ![Choose a day and local time and review the latest start](../../.github/screenshots/scheduled-update-light.png)
 
@@ -337,21 +340,51 @@ The **Edit configuration** dropdown includes **Edit Resources**, **Edit Network 
 CPU, memory, disk, and editable options retain their current values, including options
 that inherited an earlier default. If a retained option differs from its new default,
 it appears as an override in the editor. Incompatible bounds, a newly locked field
-with a conflicting value, or a change requiring a different workload blocks adoption. **Reapply saved configuration** repairs provider drift separately.
+with a conflicting value, or a change the provider cannot apply safely blocks adoption. **Reapply saved configuration** repairs provider drift separately.
 
-### Update an OpenShell image
+### Update OpenShell network access
 
-Publish a new immutable digest in the profile. Rebuilding an unchanged tag leaves
-the profile revision unchanged. Both images must be pinned by SHA-256. Only an
-image-only workload change on a portal-managed OpenShell workspace is eligible.
-Keep automatic reconciliation enabled. Finish upgrading all portal replicas
-before publishing the new profile. Finish active updates before downgrading.
+If only network rules change, choose **Update now** or **Schedule** to keep a
+running sandbox online. Existing apps and terminals stay open, although requests
+to destinations that lose access may fail. **Update & Restart** explicitly
+requests a restart after OpenShell activates the policy.
 
-The configuration response includes `profile_changes.image_update` with
-`source` and `target` references. Only the owner can submit
-`POST /api/sandboxes/{portal_id}/update` with the reviewed `uid`, `revision`,
-`profile_revision`, `target_image` and `confirm: true`. Acceptance queues the
-operation. The card reports progress while the controller performs these steps.
+A suspended sandbox with a managed workspace can apply the change through the
+replacement process below and finish suspended. With gateway-managed storage,
+resume the sandbox first so OpenShell can apply the rules live.
+
+![Reviewing a network update without restarting](../../.github/screenshots/network-update.png)
+
+The portal compares the applied profile, the new profile and the saved policy.
+For example, adding a new destination keeps your edits to unrelated hosts.
+If you and the profile changed the same host differently, review the rule in
+**Network & Security**. The portal also checks for conflicts between wildcard
+rules and TLS passthrough. It records the new profile only after OpenShell
+confirms the policy is active.
+
+### Apply an OpenShell update
+
+The review covers one profile revision. A new startup command, environment,
+filesystem or Landlock policy, or base image can require a restart. For example,
+publish a new startup command and a network destination together. With the
+same image or a new one, the controller applies the reviewed settings in one
+replacement using the original workspace. It never applies the network portion
+separately before replacing the workload.
+
+![Startup and network changes with the same image](../../.github/screenshots/startup-change.png)
+
+Replacement requires a portal-managed workspace, automatic reconciliation
+and images pinned by SHA-256 digest. Rebuilding an unchanged tag leaves the
+profile revision unchanged. Finish upgrading portal replicas before publishing
+the profile. Finish active updates before downgrading. A change of sandbox
+user, a workspace move or loss of write access requires administrator review
+before the sandbox can be updated safely.
+
+The owner submits `POST /api/sandboxes/{portal_id}/update` with the reviewed
+`uid`, `revision`, `profile_revision`, `requires_replacement` and `confirm: true`.
+The controller checks the plan again. The optional `profile_changes.image_update`
+describes an image difference for display. It does not determine the update method.
+The card reports progress during a replacement.
 
 1. Recheck access, the reviewed profile and workspace ownership. On a running
    sandbox request an orderly stop of managed services. This is best effort.

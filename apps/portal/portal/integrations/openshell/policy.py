@@ -1,6 +1,7 @@
 """Sandbox policy editing through the native revision and admission contract."""
 
 import json
+import time
 from copy import deepcopy
 
 from fastapi import HTTPException
@@ -76,15 +77,19 @@ def prepare_creation(manifest, configuration):
             raise HTTPException(
                 422, "Process identity must be sandbox or a non-root numeric UID/GID"
             )
-    for path in (*value.filesystem.read_only, *value.filesystem.read_write):
+    validate_filesystem(value.filesystem)
+    candidate["spec"]["policy"] = data(value)
+    return candidate
+
+
+def validate_filesystem(filesystem):
+    for path in (*filesystem.read_only, *filesystem.read_write):
         if not path.startswith("/") or ".." in path.split("/"):
             raise HTTPException(
                 422, "Filesystem paths must be absolute and cannot contain .."
             )
-    if any(not path.strip("/") for path in value.filesystem.read_write):
+    if any(not path.strip("/") for path in filesystem.read_write):
         raise HTTPException(422, "Writable filesystem paths cannot include /")
-    candidate["spec"]["policy"] = data(value)
-    return candidate
 
 
 def parsed(value):
@@ -201,6 +206,17 @@ def read(integration, cr, record):
     }
 
 
+def plan_profile(integration, cr, record, configuration):
+    current = read(integration, cr, record)
+    if current["state"] != "applied":
+        raise HTTPException(409, current["reason"] or "Check Network & Security before updating.")
+    # Keep filesystem defaults that the supervisor added at startup.
+    requested = {**current["base_policy"], **{key: configuration["policy"].get(key, {}) for key in LIVE}}
+    manifest, parameters = _plan(record, current, requested)
+    parameters["activation_deadline"] = time.time() + 900
+    return manifest, parameters
+
+
 def plan(integration, cr, record, configuration, native_revision):
     current = read(integration, cr, record)
     if not current["editable"]:
@@ -209,8 +225,12 @@ def plan(integration, cr, record, configuration, native_revision):
         raise HTTPException(409, "OpenShell policy changed; refresh and review again")
     if set(configuration) != {"policy"}:
         raise HTTPException(422, "Provide only the sandbox policy")
-    candidate = data(parsed(configuration["policy"]))
+    return _plan(record, current, configuration["policy"])
+
+
+def _plan(record, current, requested):
     base = current["base_policy"]
+    candidate = data(parsed(requested))
     if {k: v for k, v in candidate.items() if k not in LIVE} != {
         k: v for k, v in base.items() if k not in LIVE
     }:
@@ -257,3 +277,12 @@ def apply(integration, cr, manifest, parameters, request_id):
             409,
             "Another OpenShell policy replaced this change; refresh and review again",
         )
+    if deadline := parameters.get("activation_deadline"):
+        if (status.revision.status == pb.POLICY_STATUS_FAILED or
+                sandbox.status.configuration_admission.state == pb.CONFIGURATION_ADMISSION_STATE_REJECTED):
+            raise HTTPException(409, "OpenShell could not activate the profile. Check Network & Security.")
+        if active(integration, sandbox, config, status):
+            return True
+        if time.time() >= deadline or not integration.settings.reconcile_interval_seconds:
+            raise HTTPException(409, "Still waiting for the network changes. Use Retry to check again.")
+        return False

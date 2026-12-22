@@ -30,8 +30,8 @@ export function acknowledgement() {
 }
 
 function updateImpact(update, running) {
-  const {changes,image} = update;
-  const items = updateSummary({...changes,image_update:image});
+  const {changes,replacement} = update;
+  const items = updateSummary(changes);
   return `<ul>${items.map(item=>"<li>"+esc(item)+"</li>").join("")}</ul>
     <details class="restart-diff"><summary>Compact diff</summary>${jsonDiffBlock(changes.current, changes.latest, {
       beforeLabel:"Current sandbox", afterLabel:"Latest profile", compact:true,
@@ -39,7 +39,7 @@ function updateImpact(update, running) {
     })}</details>
     <p>${running ? "The sandbox will restart. Terminals disconnect and apps may need restarting." :
     "The sandbox will stay suspended."}</p>
-    ${image ? '<p class="attention">Save work in the workspace. Other files may be lost and startup tasks may repeat.</p>' : ""}`;
+    ${replacement ? '<p class="attention">Save work in the workspace. Other files may be lost and startup tasks may repeat.</p>' : ""}`;
 }
 
 export async function restartDialog(dialog, row, admin, api, refresh, action="restart") {

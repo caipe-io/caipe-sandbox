@@ -82,7 +82,7 @@ class RestartRecords:
             ))
 
     def advance(self, record, lease, phase, *, error=None, retain=False,
-                snapshot=None, image=None, power=None, quota=None):
+                snapshot=None, replacement=None, power=None, quota=None, live=None):
         op = record.operation
         with self.store._transaction(write=True) as db:
             batch = self._lock(db, op.parameters["batch"])
@@ -109,10 +109,10 @@ class RestartRecords:
                 values.update(profile_snapshot=snapshot, scheduled_update=None)
             if op.parameters["phase"] in ("queued", "failed") and phase not in DONE:
                 target["started"] = now
-            if image:
+            if replacement:
                 target["handoff"] = str(op.request_id)
                 values.update(scheduled_update=None, operation=PendingOperation(
-                    kind="configure", actor=op.actor, request_id=op.request_id, parameters=image,
+                    kind="configure", actor=op.actor, request_id=op.request_id, parameters=replacement,
                 ).model_dump(mode="json"))
             elif phase in DONE and not retain:
                 values["operation"] = None
@@ -122,6 +122,8 @@ class RestartRecords:
                     values["scheduled_update"] = {**schedule.model_dump(mode="json"), "review_required": True}
             else:
                 params = {"batch": batch["id"], "phase": phase, "action": target["action"]}
+                if live:
+                    params["live"] = live
                 if error:
                     params["_error"] = error
                 values["operation"] = {
@@ -131,13 +133,13 @@ class RestartRecords:
             self.store._revise(db, record.id, revision, **values)
             self._progress(db, batch, phase, recovering=op.parameters["phase"] == "failed")
 
-    def finish_image(self, batch_id, sandbox_id, record, phase):
+    def finish_replacement(self, batch_id, sandbox_id, record, phase):
         # The provider owns the sandbox through cutover. This writes only the batch result.
         with self.store._transaction(write=True) as db:
             batch = self._lock(db, batch_id)
             target = next(t for t in batch["targets"] if t["id"] == sandbox_id)
             if target["phase"] != "updating" or self.store._record(db, sandbox_id) != record:
-                raise Conflict("Image operation changed")
+                raise Conflict("Profile update changed")
             target["phase"] = phase
             self._progress(db, batch, phase)
 

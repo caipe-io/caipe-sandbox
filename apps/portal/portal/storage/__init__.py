@@ -76,10 +76,11 @@ class SandboxIntent(ManifestUpdate):
 
 
 OPENSHELL_WORKSPACE_REPLACEMENT = "openshell-workspace-v1"
-OPENSHELL_IMAGE_REPLACEMENT = "openshell-image-v1"
+# Keep operation identifiers stable for updates already in progress.
+OPENSHELL_STOPPED_UPDATE = "openshell-image-v1"
 OPENSHELL_UPDATE = "openshell-image-v2"
-OPENSHELL_IMAGES = frozenset({OPENSHELL_IMAGE_REPLACEMENT, OPENSHELL_UPDATE})
-OPENSHELL_REPLACEMENTS = OPENSHELL_IMAGES | {OPENSHELL_WORKSPACE_REPLACEMENT}
+OPENSHELL_PROFILE_UPDATES = frozenset({OPENSHELL_STOPPED_UPDATE, OPENSHELL_UPDATE})
+OPENSHELL_REPLACEMENTS = OPENSHELL_PROFILE_UPDATES | {OPENSHELL_WORKSPACE_REPLACEMENT}
 
 
 class PendingOperation(BaseModel):
@@ -90,6 +91,10 @@ class PendingOperation(BaseModel):
     actor: str
     state: Literal["pending", "needs_attention"] = "pending"
     parameters: dict[str, JsonValue] = Field(default_factory=dict)
+
+    @property
+    def live_profile_update(self) -> bool:
+        return self.kind == "integration" and "target_profile" in self.parameters
 
     @property
     def error(self) -> str | None:
@@ -116,6 +121,11 @@ class ScheduledUpdate(BaseModel):
     running: bool
     via_mcp: bool = False
     review_required: bool = False
+
+    @property
+    def requires_replacement(self):
+        # Persist the pinned boot image for every replacement in the existing schedule format.
+        return self.target_image is not None
 
 
 class SandboxRecord(SandboxIntent):

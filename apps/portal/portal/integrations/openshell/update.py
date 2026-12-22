@@ -1,4 +1,4 @@
-"""Owner-approved image updates. Reconcile one durable phase under the sandbox lease."""
+"""Owner-approved profile replacements. Reconcile one durable phase under the sandbox lease."""
 
 import re
 import time
@@ -82,6 +82,7 @@ def stop_services(backend, cr, check):
 
 
 def source_stopped(backend, record, check, save):
+    replacement.verify_review(record)
     params = record.operation.parameters
     source = params["source"]
     cr = backend.bound_resource(record.binding)

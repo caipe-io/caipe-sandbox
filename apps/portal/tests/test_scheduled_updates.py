@@ -129,9 +129,13 @@ def test_reschedule_conflict_and_cancellation(ready):
     assert not store.metadata.get_sandbox(vm.record.id).operation
 
 
-@pytest.mark.parametrize("profile_only", [False, True])
-def test_mcp_schedule_and_portal_cancel(ready, resize, profile_only):
+@pytest.mark.parametrize("change", ["image", "profile", "command"])
+def test_mcp_schedule_and_portal_cancel(ready, resize, change):
     store, vm, clock = ready
+    profile_only = change == "profile"
+    if change == "command":
+        store.mode(vm.name, OWNER, "Running")
+        catalog(store, vm.record.provider_manifest["spec"]["template"]["image"], extra=True)
     if profile_only:
         store.mode(vm.name, OWNER, "Running")
         vm = profile_change(store, vm, resize[2])
@@ -160,10 +164,17 @@ def test_mcp_schedule_and_portal_cancel(ready, resize, profile_only):
             assert ("review" in data) == (name == hints.READ)
         if profile_only:
             assert data["can_schedule"] and "keeps running" in data["impact"]
-            assert data["review"]["target_image"] is None
+            assert not data["review"]["requires_replacement"]
+        if change == "command":
+            assert data["review"]["requires_replacement"]
+            assert data["summary"] == ["Startup command changed"]
+            assert "Restarts" in data["impact"]
         args = {**target, "review": data["review"], "scheduled_for": (clock[0]+timedelta(hours=1)).isoformat()}
         saved = await client.call_tool("schedule_sandbox_update", args)
         assert not saved.is_error, saved.structured_content
+        if change == "command":
+            assert saved.structured_content["restart"]
+            assert saved.structured_content["metadata"]["notices"][0]["kind"] == "restart"
         if profile_only:
             assert not saved.structured_content["restart"]
             assert saved.structured_content["metadata"]["notices"][0]["kind"] == "update"
@@ -305,7 +316,7 @@ def test_running_profile_sync_cannot_bypass_image_replacement(ready):
     changes = store.configuration(current)["profile_changes"]
     assert changes["image_update"]
     body = ProfileChange(uid=current.uid, revision=current.record.revision, profile_revision=changes["latest_revision"])
-    with pytest.raises(HTTPException, match="runtime replacement"):
+    with pytest.raises(HTTPException, match="it will restart"):
         store.save_profile(current, body, sync=True)
     assert store.metadata.get_sandbox(vm.record.id) == current.record
 

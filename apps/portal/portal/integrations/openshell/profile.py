@@ -124,24 +124,92 @@ def render(profile, allocation, settings):
     return spec
 
 
-def image_update(current, target, manifest, settings):
-    """Describe an image-only change. Disk and gateway checks still require live state."""
-    before = current["template"]["image"]
-    after = target["template"]["image"]
-    if before == after:
-        return None
-    candidate = deepcopy(current)
-    candidate["template"]["image"] = after
-    if candidate != target:
-        return None
+def _changed(old, new):
+    return {key for key in old.keys() | new.keys() if old.get(key) != new.get(key)}
+
+
+def _merge_keys(old, new, saved, keys):
+    result = deepcopy(saved)
+    for key in keys:
+        if result.get(key) not in (old.get(key), new.get(key)):
+            raise ValueError("Your settings and the profile both changed. Review the differences before updating.")
+        if key in new:
+            result[key] = new[key]
+        else:
+            result.pop(key, None)
+    return result
+
+
+def plan_update(current, target, manifest, settings, *, running):
+    """Build the reviewed spec from the saved workload, preserving workspace and owner edits."""
+    from . import policy as network, profile_policy
+    from .network import validate_tls
+
+    saved = manifest["spec"]
+    fields = _changed(current, target)
+    template = _changed(current["template"], target["template"])
+    policies = _changed(current["policy"], target["policy"])
+    live = bool(policies.intersection(network.LIVE))
+    if "process" in policies:
+        raise ValueError("Your administrator needs to check file ownership before changing the sandbox user.")
+    if (fields - {"command", "environment", "template", "policy", "log_level", "tty", "restart_policy"}
+            or template - {"image", "environment"}
+            or policies - {*network.LIVE, "filesystem", "landlock"}):
+        raise ValueError(
+            "This update changes how your sandbox is set up. You can keep working here. "
+            "Ask your administrator to review the new settings before switching."
+        )
+
+    summary = []
+    if "image" in template:
+        summary.append("Container image update")
+    if "command" in fields:
+        summary.append("Startup command changed")
+    if "environment" in fields or "environment" in template:
+        summary.append("Environment variables changed")
+    if fields.intersection({"log_level", "tty", "restart_policy"}):
+        summary.append("Startup settings changed")
+    if policies.intersection({"filesystem", "landlock"}):
+        summary.append("File access rules changed")
+    needs_restart = bool(fields - {"policy"} or policies - set(network.LIVE))
+    if live:
+        summary.append("Network access rules changed")
+    effective = profile_policy.merge(current["policy"], target["policy"], saved["policy"]) if policies else saved["policy"]
+    if live:
+        validate_tls(effective, saved["policy"])
+    if not needs_restart and running:
+        return {"summary": summary, "panel": network.descriptor["id"], "configuration": {"policy": effective}}
+
     if not enabled(settings) or not managed(manifest):
-        raise ValueError("An OpenShell image change requires a portal-managed workspace")
-    if manifest["spec"]["template"]["image"] != before:
-        raise ValueError("The saved workload image differs from the applied profile")
+        if not needs_restart:
+            raise ValueError("Resume your sandbox to apply the new network rules. No further restart is needed.")
+        raise ValueError(
+            "This update needs a portal-managed workspace to keep your files. "
+            "Ask your administrator to help move your workspace."
+        )
+    before, after = current["template"]["image"], target["template"]["image"]
+    if saved["template"]["image"] != before:
+        raise ValueError("The sandbox image changed. Refresh and review the update again.")
     for image in (before, after):
         if not re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", image):
-            raise ValueError("Both OpenShell images must be pinned by SHA-256 digest")
-    return {"source": before, "target": after}
+            raise ValueError("Ask your administrator to pin both sandbox images by SHA-256 digest.")
+
+    spec = _merge_keys(current, target, saved, fields - {"environment", "template", "policy"})
+    spec["template"]["image"] = after
+    for old, new, dest in ((current, target, spec), (current["template"], target["template"], spec["template"])):
+        previous, latest = old.get("environment", {}), new.get("environment", {})
+        if previous != latest:
+            dest["environment"] = _merge_keys(previous, latest, dest.get("environment", {}), _changed(previous, latest))
+    spec["policy"] = effective
+    home = home_path(saved)
+    if home_path(spec) != home:
+        raise ValueError("This update moves your workspace. Ask your administrator to move your files first.")
+    profile_policy.verify_access(saved["policy"], effective, home)
+    validate_spec({**spec, "template": {k: v for k, v in spec["template"].items() if k != "driver_config"}})
+    plan = {"summary": summary, "spec": spec, "requires_replacement": True, "workspace_home": home}
+    if before != after:
+        plan["image_update"] = {"source": before, "target": after}
+    return plan
 
 
 def supervisor_resources(settings):

@@ -130,10 +130,10 @@ export function selection({api, refresh, byId, error, redraw}) {
           <td class="${reason ? "attention" : ""}">${esc(reason || (included ? effect : skip ? "Skip · "+skip : "Skip"))}</td>
           <td><button class="secondary" data-remove="${esc(id)}" aria-label="Deselect ${esc(original.title)}">×</button></td></tr>`;
       });
-      const images = restart?.updates.filter(u=>u.image).length;
+      const replacements = restart?.updates.filter(u=>u.replacement).length;
       body.innerHTML = `<p>${action?.detail || "Removing a row here only clears its selection."}</p>
         <p>${targets.length} eligible · ${partial ? "at least " : ""}${active} with active terminals · ${exposed} with exposed ports · ${scheduled} owner scheduled</p>
-        ${images ? `<p class="attention">${images} image update${images===1?"":"s"}. Files outside the workspace may be lost and startup tasks may repeat.</p>` : ""}
+        ${replacements ? `<p class="attention">${replacements} workspace${replacements===1?"":"s"} will be retained. Files outside the workspace may be lost and startup tasks may repeat.</p>` : ""}
         ${restart?.updates.length ? `<details><summary>Review changes</summary>${restart.updates.map((u,i)=>`<p><b>${esc(targets[i].title)}</b> · ${esc(u.summary.join(" · "))}</p>`).join("")}</details>` : ""}
         ${partial ? '<p class="attention">Terminal counts may be incomplete.</p>' : ""}
         ${action ? "<p>Consider posting a global maintenance message before proceeding.</p>" : ""}

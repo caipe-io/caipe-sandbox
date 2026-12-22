@@ -134,7 +134,7 @@ action always applies only to that row. Administrators can also select up to
 summary and expand **Compact diff** for a single sandbox. Compatible settings
 still restart a running sandbox when you choose this action. Use **Update now**
 or schedule the update to apply compatible settings while it stays running.
-For supported OpenShell image changes, the replacement reuses the workspace.
+If a profile requires OpenShell to replace the workload, it reuses the workspace.
 Save work there first. Other files may be lost and startup tasks may repeat.
 
 Review active terminals, exposed ports and owner schedules before confirming.

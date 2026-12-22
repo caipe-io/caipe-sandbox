@@ -795,18 +795,17 @@ function showConfiguration(title, markup, target = null) {
 function openUpdateReview(data, row, fromConfig = false) {
   const {uid, revision, profile_changes: changes} = data;
   reviewUpdate(byId("update-dialog"), data, row, async (action, scheduledFor) => {
-    const body = {uid, revision, profile_revision: changes.latest_revision};
+    const body = {uid, revision, profile_revision: changes.latest_revision,
+      requires_replacement: !!changes.requires_replacement};
     const path = "/sandboxes/" + encodeURIComponent(row.portal_id || row.id);
     const schedule_version = data.scheduled_update?.schedule_version;
     if (action === "cancel") {
       await api(path + "/scheduled-update", "DELETE", {schedule_version});
     } else if (action === "schedule") {
-      await api(path + "/scheduled-update", "PUT", {...body, target_image:changes.image_update?.target,
+      await api(path + "/scheduled-update", "PUT", {...body,
         max_delay_hours:data.schedule_limits.max_delay_hours, schedule_version, scheduled_for:scheduledFor});
-    } else if (changes.image_update) {
-      await api(path + "/update", "POST", {...body, target_image:changes.image_update.target, confirm:true});
     } else {
-      await api(path + "/profile-sync", "POST", body);
+      await api(path + "/update", "POST", {...body, confirm:true});
     }
     if (fromConfig) byId("close-configuration").click();
     void refresh();

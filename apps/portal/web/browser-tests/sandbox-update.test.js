@@ -8,7 +8,7 @@ test("the card and configuration review the same update before a single owner re
   const image = digit => "registry.example.org/engineering@sha256:" + digit.repeat(64);
   const profile = digit => ({title:"Engineering",integrations:{openShell:{spec:{template:{image:image(digit)}}}},description:"Environment " + digit});
   const changes = {updated:true,latest_revision:"reviewed",current:profile("1"),latest:profile("2"),
-    defaults_changed:true,image_update:{source:image("1"),target:image("2")},workspace_home:"/sandbox/home"};
+    defaults_changed:true,requires_replacement:true,workload_changes:["Container image update"],image_update:{source:image("1"),target:image("2")},workspace_home:"/sandbox/home"};
   const data = {desired:{},revision:7,uid:"vm-uid",requested_mode:"running",profile:{title:"Previous name"},
     can_edit_profile:true,profile_changes:changes};
   const requests = [];
@@ -30,6 +30,8 @@ test("the card and configuration review the same update before a single owner re
   assert.equal(await dialog.locator("details").getAttribute("open"),null);
   assert.match(await dialog.innerText(),/1 other field changed/);
   const summary = await dialog.innerText();
+  assert.match(summary, /Your sandbox will restart to apply these changes/);
+  assert.match(summary, /Save your work in .*sandbox\/home/);
   await dialog.getByRole("button",{name:"Cancel"}).click();
   assert.equal(requests.length,0);
   assert.equal(await page.locator("dialog[open]").count(),0);
@@ -52,7 +54,7 @@ test("the card and configuration review the same update before a single owner re
   await card.getByText("Applying the new base image").waitFor();
   assert.equal(await page.locator("dialog[open]").count(),0);
   assert.deepEqual(requests,[["/api/sandboxes/canary/update",{uid:"vm-uid",revision:7,
-    target_image:image("2"),profile_revision:"reviewed",confirm:true}]]);
+    requires_replacement:true,profile_revision:"reviewed",confirm:true}]]);
   assert.ok(await card.getByRole("button",{name:"Updating — Please wait"}).isDisabled());
   assert.equal(await card.getByText("Retry operation").count(),0);
 });
@@ -74,7 +76,7 @@ test("a running sandbox can schedule or apply compatible settings without restar
   await page.goto("https://portal.test/");
   for (const action of ["Schedule","Update now"]) {
     await page.getByRole("button",{name:"Update available",exact:true}).click();
-    await dialog.getByText(/Your sandbox will remain running/).waitFor();
+    await dialog.getByText(/Your sandbox will keep running/).waitFor();
     assert.doesNotMatch(await dialog.innerText(),/turn off|save your work|will restart/i);
     assert.ok(await button("Update now").isEnabled() && await button("Schedule").isEnabled());
     if (process.env.UPDATE_SCREENSHOTS && action === "Schedule")
@@ -86,9 +88,9 @@ test("a running sandbox can schedule or apply compatible settings without restar
     }
     await dialog.waitFor({state:"hidden"});
   }
-  assert.deepEqual(writes.map(([path])=>path),["/api/sandboxes/canary/scheduled-update","/api/sandboxes/canary/profile-sync"]);
+  assert.deepEqual(writes.map(([path])=>path),["/api/sandboxes/canary/scheduled-update","/api/sandboxes/canary/update"]);
   assert.ok(!("target_image" in writes[0][1]));
-  assert.deepEqual(writes[1][1],{uid:"vm-uid",revision:7,profile_revision:"reviewed"});
+  assert.deepEqual(writes[1][1],{uid:"vm-uid",revision:7,profile_revision:"reviewed",requires_replacement:false,confirm:true});
 });
 
 test("card controls reflect update permissions and keep signed-out helpers neutral", async t => {
@@ -203,7 +205,7 @@ test("schedule, reschedule and cancel use the same review and the latest version
   const data = {desired:{},revision:7,uid:"vm-uid",requested_mode:"running",profile:{title:"Research"},
     schedule_limits:{max_hours_in_advance:48,max_delay_hours:48},can_edit_profile:true,
     profile_changes:{updated:true,latest_revision:"target",current:{},latest:{},
-      image_update:{target:"reviewed-image"},workspace_home:"/sandbox/home"}};
+      requires_replacement:true,workload_changes:["Startup command changed"],workspace_home:"/sandbox/home"}};
   const requests = [];
   const page = await portalPage(t,[sandbox],(route, path) => {
     if (path.endsWith("/configuration")) return route.fulfill({json:data});
@@ -246,7 +248,7 @@ test("schedule, reschedule and cancel use the same review and the latest version
   const timeRow = page.getByRole("button",{name:/^Scheduled restart for/});
   await timeRow.waitFor();
   await badge.waitFor();
-  assert.equal(requests[0].target_image,"reviewed-image");
+  assert.equal(requests[0].requires_replacement,true);
   assert.equal(requests[0].revision,7);
   assert.match(requests[0].scheduled_for,/Z$/);
   await page.getByText(/Your VM will restart in/).waitFor();
@@ -330,4 +332,47 @@ test("status stays compact and reveals long or multiple messages across refreshe
   assert.ok(await boxes.nth(1).getByRole("button",{name:"Less"}).isVisible());
   await boxes.nth(1).getByRole("button",{name:"Less"}).click();
   await more.waitFor();
+});
+
+test("network changes apply live and combined settings use one reviewed restart", async t => {
+  const sandbox = {id:"native",portal_id:"canary",uid:"vm-uid",title:"Research workspace",owner:"alice",
+    namespace:"demo",state:"Running",allocation,can_manage:true,profile_update:true,helpers:[],integrations:[]};
+  const profile = endpoints => ({integrations:{openShell:{spec:{policy:{network_policies:{example:{endpoints}}}}}}});
+  const changes = {updated:true,requires_replacement:false,workload_changes:["Network access rules changed"],current:profile([]),
+    latest:profile([{host:"example.org",ports:[80,443]}])};
+  const data = {revision:7,uid:"vm-uid",requested_mode:"running",can_edit_profile:true,
+    schedule_limits:{max_hours_in_advance:48,max_delay_hours:48},profile_changes:changes};
+  const page = await portalPage(t,[sandbox],(route,path) => path.endsWith("/configuration")
+    ? route.fulfill({json:data}) : route.fulfill({json:{}}));
+  await page.goto("https://portal.test/");
+  const dialog = page.locator("#update-dialog");
+  const open = () => page.getByRole("button",{name:"Update available",exact:true}).click();
+  await open();
+  await dialog.getByText("Network access rules changed").waitFor();
+  assert.match(await dialog.innerText(), /No restart is required/);
+  assert.doesNotMatch(await dialog.innerText(), /other field|native workload/);
+  assert.ok(await dialog.getByRole("button",{name:"Update now"}).isEnabled());
+  if (process.env.UPDATE_SCREENSHOTS)
+    await dialog.screenshot({path:process.env.UPDATE_SCREENSHOTS + "/network-update.png"});
+  await dialog.getByRole("button",{name:"Cancel"}).click();
+  changes.requires_replacement = true;
+  changes.workspace_home = "/sandbox/home";
+  changes.workload_changes.unshift("Startup command changed");
+  changes.latest.integrations.openShell.spec.command = ["new-command"];
+  await open();
+  await dialog.getByText("Startup command changed").waitFor();
+  assert.match(await dialog.innerText(), /will restart to apply these changes/);
+  assert.doesNotMatch(await dialog.innerText(), /image update/i);
+  assert.ok(await dialog.getByRole("button",{name:"Update now"}).isEnabled());
+  if (process.env.UPDATE_SCREENSHOTS)
+    await dialog.screenshot({path:process.env.UPDATE_SCREENSHOTS + "/startup-change.png"});
+  await dialog.getByRole("button",{name:"Cancel"}).click();
+  changes.workload_changes.unshift("Container image update");
+  changes.latest.integrations.openShell.spec.template = {image:"example.org/agent@sha256:" + "2".repeat(64)};
+  await open();
+  await dialog.getByText("Container image update").waitFor();
+  assert.equal(await dialog.locator("li").count(),3);
+  assert.equal(await dialog.getByRole("button",{name:"Update now"}).count(),1);
+  if (process.env.UPDATE_SCREENSHOTS)
+    await dialog.screenshot({path:process.env.UPDATE_SCREENSHOTS + "/combined-update.png"});
 });

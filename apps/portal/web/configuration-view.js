@@ -17,7 +17,7 @@ export function sandboxConfiguration(data, sandbox) {
     `<div><dt>${label}</dt><dd${abbreviated ? ` title="${esc(value ?? "—")}"` : ""}>${esc(value ?? "—")}</dd></div>`;
   const count = Object.keys(changes.overrides || {}).length + (changes.resource_override_count || 0);
   const status = scheduleLabel(data.scheduled_update) || (changes.updated ? "Sandbox update available" : changes.latest_revision ? "Profile up to date" : "Latest profile unavailable");
-  const syncReason = changes.image_update ? changes.update_blocked : changes.blocked;
+  const syncReason = changes.requires_replacement ? changes.update_blocked : changes.blocked;
   const identifiers = sandbox ? Object.entries({
     Name: sandbox.title, ID: sandbox.id, Owner: sandbox.owner, Namespace: sandbox.namespace,
   }) : [];
@@ -40,7 +40,7 @@ export function sandboxConfiguration(data, sandbox) {
       ${changes.updated && syncReason ? `<p class="config-sync-reason">${esc(syncReason)}</p>` : ""}
       ${changes.updated && changes.policy_changed ? '<p class="hint">The latest profile changes administrator limits or editable fields.</p>' : ""}
     </section>
-    ${data.image_verification ? `<p class="hint">Updated image · ${esc(data.image_verification === "pending" && data.requested_mode === "suspended" ? "Verification pending until resume" : data.image_verification)}</p>` : ""}
+    ${data.image_verification ? `<p class="hint">Image check · ${esc(data.image_verification === "pending" && data.requested_mode === "suspended" ? "Verification pending until resume" : data.image_verification)}</p>` : ""}
     <p class="hint" data-configuration-result role="status" hidden></p>
     <div class="configuration-heading"><h3>Current sandbox configuration</h3>
       <div class="configuration-actions"><label><input type="checkbox" data-compare-profile ${changes.latest ? "" : "disabled"}>Compare with profile</label><label><input type="checkbox" data-compact checked>Compact</label></div>

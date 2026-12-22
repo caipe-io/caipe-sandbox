@@ -8,7 +8,6 @@ from mcp.types import CallToolResult, ToolAnnotations
 from pydantic import AwareDatetime
 
 from .. import scheduled_updates as updates
-from ..storage import OPENSHELL_UPDATE
 
 READ = "get_sandbox_update"
 WRITE = {"schedule_sandbox_update": updates.schedule, "cancel_sandbox_update": updates.cancel}
@@ -34,8 +33,8 @@ def register(service):
         sandbox_id: str, review: updates.Review, scheduled_for: AwareDatetime
     ) -> CallToolResult:
         """Schedule or reschedule only with owner approval. Pass the exact review from get_sandbox_update
-        and an ISO 8601 start with UTC offset. Explain the reported impact. Compatible profile
-        updates keep the sandbox running. Image updates restart a running sandbox. After a
+        and an ISO 8601 start with UTC offset. Use the reported impact to explain whether the
+        sandbox will restart. Startup, file access or image changes can require a restart. After a
         conflict or uncertain result check get_sandbox_update before retrying. Renew approval for changes."""
         return await service.tool(
             "schedule_sandbox_update", sandbox_id=sandbox_id,
@@ -52,7 +51,7 @@ def register(service):
 
 
 def notice(store, record):
-    if record.operation and record.operation.parameters.get("method") == OPENSHELL_UPDATE:
+    if updates.in_progress(record):
         return None
     schedule = record.scheduled_update
     kind, priority = "update", "P4"

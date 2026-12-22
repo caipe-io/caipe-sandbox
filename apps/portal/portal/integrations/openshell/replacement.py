@@ -1,6 +1,7 @@
 """Stopped, same-volume replacement for the OpenShell Kubernetes driver."""
 
 import hashlib
+import json
 from copy import deepcopy
 from uuid import uuid5
 
@@ -11,7 +12,7 @@ from openshell._proto import openshell_pb2 as pb
 from openshell._proto import sandbox_pb2 as spb
 
 from ...storage import (
-    OPENSHELL_IMAGE_REPLACEMENT, OPENSHELL_IMAGES, OPENSHELL_UPDATE,
+    OPENSHELL_STOPPED_UPDATE, OPENSHELL_PROFILE_UPDATES, OPENSHELL_UPDATE,
     OPENSHELL_WORKSPACE_REPLACEMENT, Conflict,
 )
 from ..kubernetes.metadata import native_errors
@@ -28,34 +29,38 @@ class ReviewRequired(Conflict):
     """The catalog changed while the original VM still owns its workspace."""
 
 
+def review_digest(source, target):
+    return hashlib.sha256(json.dumps([source, target], sort_keys=True).encode()).hexdigest()
+
+
 @native_errors
-def plan(backend, record, *, target_profile=None, image=None, owner_update=False):
-    running = owner_update and image is not None and record.requested_mode == "running"
+def plan(backend, record, *, target_profile=None, target_spec=None, owner_update=False):
+    running = owner_update and target_spec is not None and record.requested_mode == "running"
     if record.operation or (not running and record.requested_mode != "suspended"):
         raise HTTPException(
             409, "Wait for suspension and other sandbox operations to finish"
         )
     source = inspect_bound_source(backend, record, running=running)
-    check_configuration(backend, record, record.provider_manifest)
+    check_configuration(backend, record, record.provider_manifest, target_spec)
     if target_profile is not None:
-        spec = deepcopy(record.provider_manifest["spec"])
-        template = spec["template"]
-        if template.get("driver_config") != volumes.workspace_driver_config(
-            source["workspace_claim"], source["home"]
-        ):
-            raise HTTPException(409, "Unexpected workspace driver configuration")
-        verify_image(backend.bound_resource(record.binding), image["source"])
-        template["image"] = image["target"]
-        target_profile["spec"] = spec
+        spec = record.provider_manifest["spec"]
+        driver = volumes.workspace_driver_config(source["workspace_claim"], source["home"])
+        for reviewed in (spec, target_spec):
+            if (reviewed["template"].get("driver_config") != driver
+                    or volumes.home_path(reviewed) != source["home"]):
+                raise HTTPException(409, "Unexpected workspace driver configuration")
+        verify_image(backend.bound_resource(record.binding), spec["template"]["image"])
+        target_profile["spec"] = target_spec
         target_profile["image_workspace"] = {
             k: source[k] for k in ("workspace_claim", "workspace_uid", "persistent_volume", "home")
         }
         return {
-            "method": OPENSHELL_UPDATE if owner_update else OPENSHELL_IMAGE_REPLACEMENT,
+            "method": OPENSHELL_UPDATE if owner_update else OPENSHELL_STOPPED_UPDATE,
             "phase": "stop" if running else "replace",
             "source": source,
             "source_revision": record.profile_snapshot["revision"],
             "target_profile": target_profile,
+            "review_digest": review_digest(spec, target_spec),
         }
     return {
         "method": OPENSHELL_WORKSPACE_REPLACEMENT,
@@ -64,10 +69,15 @@ def plan(backend, record, *, target_profile=None, image=None, owner_update=False
     }
 
 
-def check_configuration(backend, record, expected):
+def check_configuration(backend, record, expected, target_spec=None):
     cr = backend.bound_resource(record.binding)
     native = backend.native(cr)
     config = backend.config(native)
+    if target_spec is None and record.operation:
+        target_spec = record.operation.parameters.get("target_profile", {}).get("spec")
+    if (target_spec and config.policy_source == spb.POLICY_SOURCE_GLOBAL
+            and expected["spec"]["policy"] != target_spec["policy"]):
+        raise HTTPException(409, "Your administrator manages these rules through a global policy.")
     selectors = {
         "workspace_scope": scope(record.scope),
         "sandbox": record.name,
@@ -144,6 +154,21 @@ def verify_namespace(backend, record):
         raise HTTPException(409, "OpenShell gateway workspace ownership changed")
 
 
+def verify_review(record):
+    params = record.operation.parameters
+    source = record.provider_manifest["spec"]
+    target = params["target_profile"]["spec"]
+    if "review_digest" in params:
+        matches = review_digest(source, target) == params["review_digest"]
+    else:
+        # Older in-flight approvals cover an image change only.
+        expected = deepcopy(source)
+        expected["template"]["image"] = target["template"]["image"]
+        matches = expected == target
+    if not matches or record.profile_snapshot["revision"] != params["source_revision"]:
+        raise HTTPException(409, "The reviewed settings changed. Review the update again.")
+
+
 @native_errors
 def run(backend, record, check, remember_target):
     op = record.operation
@@ -161,16 +186,10 @@ def run(backend, record, check, remember_target):
     custom, core = backend.catalog.custom, backend.catalog.core
     verify_namespace(backend, record)
     original = deepcopy(record.provider_manifest)
-    updating = op.parameters["method"] in OPENSHELL_IMAGES
+    updating = op.parameters["method"] in OPENSHELL_PROFILE_UPDATES
     if updating:
         target = op.parameters["target_profile"]
-        expected = deepcopy(original["spec"])
-        expected["template"]["image"] = target["spec"]["template"]["image"]
-        if (
-            expected != target["spec"]
-            or record.profile_snapshot["revision"] != op.parameters["source_revision"]
-        ):
-            raise HTTPException(409, "Saved workload changed during image replacement")
+        verify_review(record)
     else:
         original["spec"]["template"]["resources"] = op.parameters["source_resources"]
     native = gateway_allocation(backend, record)
@@ -273,7 +292,7 @@ def retire_source(backend, record, original, handoff, check):
         raise HTTPException(
             409, "Source VM or workspace changed since replacement was requested"
         )
-    if record.operation.parameters["method"] in OPENSHELL_IMAGES:
+    if record.operation.parameters["method"] in OPENSHELL_PROFILE_UPDATES:
         target = record.operation.parameters["target_profile"]
         verify_image(cr, original["spec"]["template"]["image"])
         # After retention, finish the exact reviewed target even during a catalog rollout.
