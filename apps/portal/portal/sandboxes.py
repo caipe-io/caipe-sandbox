@@ -34,7 +34,7 @@ from .integrations import (
     scope_reconcilers,
 )
 from .integrations.errors import CreationRejected, IntegrationRejected
-from .integrations.openshell import is_workspace_replacement, update as image_update
+from .integrations.openshell import is_workspace_replacement, update as profile_update
 from .inventory import Sandbox
 from .namespace_access import NamespaceAccess
 from .namespaces import namespace_config
@@ -345,7 +345,7 @@ class Store:
         row["profile_update"] = bool(not updating and scheduled_updates.available(self, sandbox.record))
         if sandbox.record.scheduled_update:
             row["scheduled_update"] = scheduled_updates.status(self, sandbox.record)
-        if image_update.active(sandbox.record):
+        if profile_update.active(sandbox.record):
             op = sandbox.record.operation
             row["operation"].update(
                 update_id=str(op.request_id), retryable=bool(op.parameters.get("retryable"))
@@ -428,6 +428,7 @@ class Store:
             "latest_revision": latest.revision if latest else None,
             "updated": bool(latest and latest.revision != snapshot["revision"]),
             "blocked": None,
+            "requires_replacement": False,
         }
         if sandbox.allocation and base.admin and base.admin.resources:
             defaults = base.admin.resources.default.allocation().model_dump()
@@ -472,31 +473,31 @@ class Store:
             result["current"] = profile_fields.comparison_document(current, excluded)
             result["latest"] = profile_fields.comparison_document(after, excluded)
             if old_spec != new_spec:
-                describe = getattr(backend.profile, "image_update", None)
-                if describe:
-                    image = describe(
-                        old_spec, new_spec, sandbox.record.provider_manifest, self.settings
-                    )
-                    if image:
-                        result["image_update"] = image
-                        result["workspace_home"] = sandbox.record.provider_manifest["spec"]["environment"]["HOME"]
-                        if not self.settings.reconcile_interval_seconds:
-                            result["update_blocked"] = "Automatic reconciliation is required for image updates."
-                        result["blocked"] = (
-                            "Use Sandbox update to install the new image. "
-                            "If your sandbox is running, it will restart."
-                        )
-                        return result, retained, None
-                describe = getattr(backend.profile, "live_update", None)
+                describe = getattr(backend.profile, "plan_update", None)
                 if not describe:
                     raise ValueError(
-                        "This update changes how your sandbox is set up. Restarting won’t apply it. "
-                        "You can keep working here or ask your administrator about the new settings."
+                        "This update changes how your sandbox is set up. You can keep working here. "
+                        "Ask your administrator to review the new settings before switching."
                     )
-                panel, configuration = describe(old_spec, new_spec, sandbox.record.provider_manifest)
+                plan = describe(
+                    old_spec, new_spec, sandbox.record.provider_manifest, self.settings,
+                    running=sandbox.record.requested_mode == "running",
+                )
+                result["workload_changes"] = plan["summary"]
+                if plan.get("requires_replacement"):
+                    result["requires_replacement"] = True
+                    result["workspace_home"] = plan["workspace_home"]
+                    if "image_update" in plan:
+                        result["image_update"] = plan["image_update"]
+                    if not self.settings.reconcile_interval_seconds:
+                        result["update_blocked"] = "Ask your administrator to enable automatic updates."
+                    result["blocked"] = (
+                        "Use Sandbox update to apply these settings. "
+                        "If your sandbox is running, it will restart."
+                    )
+                    return result, retained, plan
+                panel, configuration = plan["panel"], plan["configuration"]
                 result["live_update"] = panel
-                if sandbox.record.requested_mode != "running":
-                    raise ValueError("Resume your sandbox to apply the new network rules. No further restart is needed.")
                 if not sandbox.reference or sandbox.record.operation:
                     raise ValueError("Wait for your sandbox to be ready, then review this update again.")
                 integration, controller = self._panel_backend(sandbox, panel)
@@ -518,22 +519,22 @@ class Store:
             definition=latest.snapshot_definition(), revision=latest.revision, overrides=retained
         )
 
-    def replace_profile_image(
-        self, sandbox_id, owner, *, uid, revision, profile_revision, target_image,
+    def replace_profile_workload(
+        self, sandbox_id, owner, *, uid, revision, profile_revision, target_image=None,
         owner_update=False,
     ):
         """Only explicit owner approval can interrupt a running sandbox."""
         sandbox = self.check_access(self.get(str(sandbox_id), owner))
         if sandbox.record.scheduled_update:
             raise HTTPException(409, "Cancel the scheduled update first")
-        parameters = self.plan_image_update(
+        parameters = self.plan_profile_replacement(
             sandbox, sandbox_id, owner, uid=uid, revision=revision, profile_revision=profile_revision,
             target_image=target_image, owner_update=owner_update,
         )
-        return self.start_image_update(sandbox, parameters)
+        return self.start_profile_replacement(sandbox, parameters)
 
-    def plan_image_update(
-        self, sandbox, sandbox_id, owner, *, uid, revision, profile_revision, target_image,
+    def plan_profile_replacement(
+        self, sandbox, sandbox_id, owner, *, uid, revision, profile_revision, target_image=None,
         owner_update=True,
     ):
         from .integrations.openshell import replacement
@@ -551,29 +552,28 @@ class Store:
             or sandbox.configuration_drift or sandbox.deleting
         ):
             raise HTTPException(409, "Review the sandbox again")
-        changes, retained, _ = self._profile_sync_plan(sandbox)
-        image = changes.get("image_update")
+        changes, retained, plan = self._profile_sync_plan(sandbox)
         if (
-            not image
-            or image["target"] != target_image
+            not changes.get("requires_replacement")
+            or (target_image and plan["spec"]["template"]["image"] != target_image)
             or changes["latest_revision"] != profile_revision
         ):
-            raise HTTPException(409, "Profile or image changed. Review the update again")
+            raise HTTPException(409, "The update changed. Review it again")
         if owner_update and changes.get("update_blocked"):
             raise HTTPException(409, changes["update_blocked"])
         target = deepcopy(applied(sandbox))
         self._adopt_profile(target, profile_revision, retained)
         parameters = replacement.plan(
-            self._backend(record), record, target_profile=target, image=image,
+            self._backend(record), record, target_profile=target, target_spec=plan["spec"],
             owner_update=owner_update,
         )
         if owner_update:
-            parameters["deadline"] = time.time() + image_update.WINDOW
+            parameters["deadline"] = time.time() + profile_update.WINDOW
         if len(encoded(target).encode()) > MAX_SNAPSHOT_BYTES:
             raise HTTPException(422, "Profile settings exceed the snapshot limit")
         return parameters
 
-    def start_image_update(self, sandbox, parameters):
+    def start_profile_replacement(self, sandbox, parameters):
         record = self._begin(
             sandbox, "configure", sandbox.record.provider_manifest, sandbox.requested_mode,
             sandbox.owner, parameters=parameters,
@@ -1049,8 +1049,8 @@ class Store:
                     owner.check()
                     self._check_operation_access(record)
 
-                if image_update.active(record):
-                    return self._observe(image_update.reconcile(self, backend, record, check, fence))
+                if profile_update.active(record):
+                    return self._observe(profile_update.reconcile(self, backend, record, check, fence))
 
                 def remember_target(target_id):
                     check()
@@ -1195,9 +1195,9 @@ class Store:
 
     def retry(self, name, owner, operation_id=None):
         sandbox = self._observe(self._record(name, owner=owner))
-        if image_update.active(sandbox.record) or operation_id:
+        if profile_update.active(sandbox.record) or operation_id:
             self.check_access(sandbox)
-            return self._observe(image_update.retry(self, sandbox.record, operation_id))
+            return self._observe(profile_update.retry(self, sandbox.record, operation_id))
         if sandbox.state == "Deleted":
             return sandbox
         self.check_access(sandbox)
@@ -1214,8 +1214,8 @@ class Store:
         if sandbox.state == "Deleted":
             return sandbox
         record = sandbox.record
-        if image_update.active(record) or operation_id:
-            return self._observe(image_update.retry(self, record, operation_id, admin=True))
+        if profile_update.active(record) or operation_id:
+            return self._observe(profile_update.retry(self, record, operation_id, admin=True))
         if record.operation and record.operation.kind not in {"delete", "mode"}:
             self.check_access(sandbox)
         if (

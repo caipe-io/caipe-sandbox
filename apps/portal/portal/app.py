@@ -43,7 +43,7 @@ from .controls import (
 from .drain import Drain, TrackRequests, duration_label
 from .execution import connect as connect_execution
 from .integrations import creation_ui, profile_backend, registered
-from .integrations.panels import IntegrationUpdate, SyncConfiguration
+from .integrations.panels import IntegrationUpdate, SyncConfiguration, UpdateReview
 from .namespaces import namespace_config
 from . import profile_fields
 from .profiles import Helper, Identifier, Profiles, applied
@@ -79,9 +79,7 @@ class ProfileChange(SyncConfiguration):
     overrides: dict[str, JsonValue] = Field(default_factory=dict, max_length=32)
 
 
-class ImageUpdate(SyncConfiguration):
-    profile_revision: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
-    target_image: str = Field(min_length=1, max_length=1024)
+class ConfirmProfileUpdate(UpdateReview):
     confirm: Literal[True]
 
 
@@ -860,7 +858,7 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
         return {
             **({"skipped": skipped} if skipped else {}),
             **({"updates": [{"summary": t["update"]["summary"], "changes": t.get("changes"),
-                             "image": bool(t["update"]["image"])} for t in targets]}
+                             "replacement": t["update"]["replacement"]} for t in targets]}
                if body.action == "update" else {}),
             "proofs": [t["proof"] for t in targets],
             "deadline": int(time.time()) + restarts.START_WINDOW,
@@ -1119,10 +1117,13 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
         return await change_profile(name, request, body, sync=True)
 
     @app.post(prefix + "/api/sandboxes/{sandbox_id}/update", status_code=202)
-    async def update_sandbox(sandbox_id: UUID, request: Request, body: ImageUpdate):
+    async def update_sandbox(sandbox_id: UUID, request: Request, body: ConfirmProfileUpdate):
+        if not body.requires_replacement:
+            change = ProfileChange(uid=body.uid, revision=body.revision, profile_revision=body.profile_revision)
+            return await change_profile(str(sandbox_id), request, change, sync=True)
         actor = await mutate(request)
         sandbox = await asyncio.to_thread(
-            app.state.store.replace_profile_image, sandbox_id, actor, uid=body.uid,
+            app.state.store.replace_profile_workload, sandbox_id, actor, uid=body.uid,
             revision=body.revision, profile_revision=body.profile_revision,
             target_image=body.target_image, owner_update=True,
         )

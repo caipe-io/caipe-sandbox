@@ -12,17 +12,14 @@ function changedFields(before, after, path = []) {
 
 export function updateSummary(changes) {
   const fields = changes.latest ? changedFields(changes.current, changes.latest) : [];
-  const items = [];
-  let image = !!changes.image_update;
+  const items = [...(changes.workload_changes || [])];
   let other = 0;
   for (const path of fields) {
-    if (path[0] === "integrations" && path.at(-1) === "image") image = true;
-    else if (changes.live_update === "openshell" && path[0] === "integrations"
-        && path[1] === "openShell" && path[3] === "policy") continue;
-    else other++;
+    if (path[0] === "integrations" && path[2] === "spec" && changes.workload_changes) continue;
+    if (changes.image_update && path[0] === "integrations" && path.at(-1) === "image") continue;
+    other++;
   }
-  if (image) items.push("Container image update");
-  if (changes.live_update === "openshell") items.push("Network access rules changed");
+  if (!changes.workload_changes && changes.image_update) items.push("Container image update");
   if (changes.defaults_changed) items.push("Default resources updated · Your current allocation stays the same");
   if (changes.policy_changed) items.push("Admin limits or editable fields changed");
   if (other) items.push(`${other} ${items.length ? "other " : ""}${other === 1 ? "field" : "fields"} changed`);
@@ -32,7 +29,7 @@ export function updateSummary(changes) {
 
 export function updateBlocker(data, row) {
   const changes = data.profile_changes;
-  const reason = changes.image_update ? changes.update_blocked : changes.blocked;
+  const reason = changes.requires_replacement ? changes.update_blocked : changes.blocked;
   if (reason) return reason;
   if (row?.operation) return "Wait for the current operation to finish.";
   if (!data.can_edit_profile) return "Only the sandbox owner can apply this update.";
@@ -41,7 +38,7 @@ export function updateBlocker(data, row) {
     return "Check the sandbox configuration and refresh before updating.";
   if (!row?.portal_id || !["Running", "Suspended"].includes(row.state)
       || data.requested_mode !== row.state.toLowerCase() || !row.uid || row.uid !== data.uid
-      || (changes.image_update && !changes.workspace_home))
+      || (changes.requires_replacement && !changes.workspace_home))
     return "Refresh the sandbox and wait for a stable power state.";
   return "";
 }
@@ -106,7 +103,7 @@ function schedulePicker(el, limits, restart) {
 export function reviewUpdate(dialog, data, row, apply) {
   for (const control of dialog.querySelectorAll("button, input, select")) control.disabled = false;
   const changes = data.profile_changes;
-  const image = changes.image_update;
+  const replacement = changes.requires_replacement;
   const blocker = updateBlocker(data, row);
   const el = key => dialog.querySelector(`[data-update-${key}]`);
   el("name").textContent = row.title;
@@ -117,12 +114,12 @@ export function reviewUpdate(dialog, data, row, apply) {
   }));
   const running = data.requested_mode === "running";
   el("impact").hidden = !changes.updated || !!blocker;
-  el("impact").classList.toggle("update-impact", !!image);
-  el("workspace").hidden = !image;
+  el("impact").classList.toggle("update-impact", !!replacement);
+  el("workspace").hidden = !replacement;
   el("home").textContent = changes.workspace_home || "";
-  if (image) {
+  if (replacement) {
     el("power").textContent = running
-      ? "Your sandbox will restart to use the new image. Terminals will disconnect. Startup tasks may run again, and you may need to restart your apps."
+      ? "Your sandbox will restart to apply these changes. Terminals will disconnect. Startup tasks may run again, and you may need to restart your apps."
       : "Your sandbox will stay suspended after the update. Startup tasks may run briefly and repeat when you resume.";
   } else {
     el("power").textContent = running
@@ -158,7 +155,7 @@ export function reviewUpdate(dialog, data, row, apply) {
     submit.hidden = !picking && !!saved;
     submit.disabled = !!blocker;
     submit.textContent = picking ? "Confirm schedule" : "Update now";
-    if (picking) schedulePicker(el, data.schedule_limits, image && running);
+    if (picking) schedulePicker(el, data.schedule_limits, replacement && running);
     dialog.scrollTop = 0;
   }
   show(false);

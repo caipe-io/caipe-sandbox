@@ -11,9 +11,9 @@ test("the summary separates defaults and admin changes even without an effective
   assert.deepEqual(updateSummary({...changes, image_update:{}, latest:{a:1,b:2,c:3}}).slice(-1), ["3 other fields changed"]);
 });
 
-test("only eligible image updates may interrupt a running VM", () => {
+test("only reviewed replacements may interrupt a running VM", () => {
   const data = {can_edit_profile:true, requested_mode:"running", uid:"old",
-    profile_changes:{latest:{}, image_update:{}, workspace_home:"/sandbox/home", blocked:"Sync cannot replace"}};
+    profile_changes:{latest:{}, requires_replacement:true, workspace_home:"/sandbox/home", blocked:"Sync cannot replace"}};
   const row = {state:"Running",uid:"old",portal_id:"logical"};
   assert.equal(updateBlocker(data, row), "");
   assert.match(updateBlocker({...data,can_edit_profile:false}, row), /owner/);

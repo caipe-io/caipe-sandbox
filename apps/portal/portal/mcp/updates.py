@@ -33,8 +33,8 @@ def register(service):
         sandbox_id: str, review: updates.Review, scheduled_for: AwareDatetime
     ) -> CallToolResult:
         """Schedule or reschedule only with owner approval. Pass the exact review from get_sandbox_update
-        and an ISO 8601 start with UTC offset. Explain the reported impact. Compatible profile
-        updates keep the sandbox running. Image updates restart a running sandbox. After a
+        and an ISO 8601 start with UTC offset. Use the reported impact to explain whether the
+        sandbox will restart. Startup, file access or image changes can require a restart. After a
         conflict or uncertain result check get_sandbox_update before retrying. Renew approval for changes."""
         return await service.tool(
             "schedule_sandbox_update", sandbox_id=sandbox_id,

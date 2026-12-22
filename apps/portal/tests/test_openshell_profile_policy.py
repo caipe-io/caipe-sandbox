@@ -84,7 +84,7 @@ def test_profile_blockers_leave_existing_settings_alone(reason):
     before = store.metadata.get_sandbox(vm.record.id)
     native.calls.clear()
     changes = store.configuration(vm)["profile_changes"]
-    expected = {"suspended": "Resume", "mixed": "startup command", "global": "global policy",
+    expected = {"suspended": "Resume", "mixed": "portal-managed workspace", "global": "global policy",
                 "overlap": "overlap", "tls": "TLS passthrough"}
     assert expected[reason] in changes["blocked"]
     with pytest.raises(HTTPException):

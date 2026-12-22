@@ -41,7 +41,8 @@ def test_image_diff_never_authorizes_sync(case):
     catalog(store, target, extra=case == "mixed")
     changes = store.configuration(stopped)["profile_changes"]
     assert changes["updated"] and changes["blocked"]
-    if case == "pinned":
+    if case in ("pinned", "mixed"):
+        assert changes["requires_replacement"]
         assert changes["image_update"] == {
             "source": stopped.record.provider_manifest["spec"]["template"]["image"],
             "target": TARGET,

@@ -77,15 +77,19 @@ def prepare_creation(manifest, configuration):
             raise HTTPException(
                 422, "Process identity must be sandbox or a non-root numeric UID/GID"
             )
-    for path in (*value.filesystem.read_only, *value.filesystem.read_write):
+    validate_filesystem(value.filesystem)
+    candidate["spec"]["policy"] = data(value)
+    return candidate
+
+
+def validate_filesystem(filesystem):
+    for path in (*filesystem.read_only, *filesystem.read_write):
         if not path.startswith("/") or ".." in path.split("/"):
             raise HTTPException(
                 422, "Filesystem paths must be absolute and cannot contain .."
             )
-    if any(not path.strip("/") for path in value.filesystem.read_write):
+    if any(not path.strip("/") for path in filesystem.read_write):
         raise HTTPException(422, "Writable filesystem paths cannot include /")
-    candidate["spec"]["policy"] = data(value)
-    return candidate
 
 
 def parsed(value):

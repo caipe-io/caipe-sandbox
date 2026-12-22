@@ -1,6 +1,6 @@
-"""Merge profile-managed network changes into the owner's saved OpenShell policy."""
+"""Merge profile-managed changes into the owner's saved OpenShell policy."""
 
-from copy import deepcopy
+from pathlib import PurePosixPath
 
 from . import policy
 
@@ -43,6 +43,23 @@ def _merge_rule(name, old, new, saved):
 
 def merge(current, target, saved):
     before, after, result = [policy.data(policy.parsed(p)) for p in (current, target, saved)]
+    for key in ("filesystem", "landlock"):
+        old, new = before.get(key), after.get(key)
+        if old == new:
+            continue
+        if key == "filesystem":
+            # A previous live network edit may have persisted supervisor-added paths.
+            if not policy.different(before, {**before, key: result.get(key, {})}):
+                result[key] = old
+        if result.get(key) not in (old, new):
+            raise ValueError(
+                "Your file access settings and the profile both changed. "
+                "Ask your administrator to review them before updating."
+            )
+        if new is None:
+            result.pop(key, None)
+        else:
+            result[key] = new
     for key in policy.LIVE:
         old, new = before.get(key, {}), after.get(key, {})
         if old == new:
@@ -64,29 +81,15 @@ def merge(current, target, saved):
     return result
 
 
-def describe(current, target, manifest):
-    candidate = deepcopy(current)
-    for key in policy.LIVE:
-        if key in target["policy"]:
-            candidate["policy"][key] = target["policy"][key]
-        else:
-            candidate["policy"].pop(key, None)
-    if candidate != target:
-        labels = {
-            "command": "startup command", "environment": "environment variables",
-            "template": "sandbox image or runtime", "policy": "security settings",
-        }
-        changed = [key for key in sorted(candidate.keys() | target.keys()) if candidate.get(key) != target.get(key)]
-        if candidate != current and changed == ["template"]:
-            raise ValueError(
-                "This update combines network and runtime changes. "
-                "Ask your administrator to publish them separately."
-            )
-        fields = ", ".join(dict.fromkeys(labels.get(k, "startup settings") for k in changed))
-        raise ValueError(
-            f"This update changes your sandbox’s {fields}. A restart alone won’t apply these changes. "
-            "You can keep working here. Ask your administrator how to get the new settings."
-        )
-    return policy.descriptor["id"], {
-        "policy": merge(current["policy"], target["policy"], manifest["spec"]["policy"])
-    }
+def verify_access(saved, proposed, home):
+    """Do not switch user or take away access to the retained workspace."""
+    if saved.get("process") != proposed.get("process"):
+        raise ValueError("Your administrator needs to check file ownership before changing the sandbox user.")
+    if saved.get("filesystem") == proposed.get("filesystem"):
+        return
+    policy.validate_filesystem(policy.parsed(proposed).filesystem)
+    filesystem = proposed.get("filesystem", {})
+    paths = {str(PurePosixPath(home)), *(str(p) for p in PurePosixPath(home).parents)}
+    if (not paths.intersection(filesystem.get("read_write", []))
+            or paths.intersection(filesystem.get("read_only", []))):
+        raise ValueError("The new file permissions could prevent saving work. Ask your administrator to check workspace access.")
