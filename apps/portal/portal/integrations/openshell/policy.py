@@ -10,6 +10,7 @@ from openshell._proto import sandbox_pb2 as spb
 
 from ...profile_layout import profile_spec
 from .client import data, scope
+from .network import validate_tls
 
 LIVE = ("network_policies", "network_middlewares")
 REQUEST = "sandbox.caipe.io/policy-request-id"
@@ -216,6 +217,7 @@ def plan(integration, cr, record, configuration, native_revision):
         raise HTTPException(
             422, "Filesystem, Landlock and process settings require sandbox recreation"
         )
+    validate_tls(candidate, base)
     manifest = deepcopy(record.provider_manifest)
     manifest["spec"]["policy"] = candidate
     return manifest, {

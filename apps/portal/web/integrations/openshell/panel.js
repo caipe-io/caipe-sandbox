@@ -43,11 +43,13 @@ export function policyPanel(state, {embedded=false}={}) {
   if (!data) return `<p role="status">${esc(message || "Loading OpenShell policy…")}</p>${state.failed ? `<button type="button" class="secondary" data-policy-action="refresh">${icon("refresh")}Refresh</button>` : ""}`;
   const editable = data.can_edit && data.editable;
   const disabled = busy ? "disabled" : "";
+  const draft = state.failed && state.dirty && data.state === "applied";
+  const [summary, ...details] = (message || data.detail || "").split("\n\n");
   const candidate = reviewing ? candidatePolicy(data, state.text) : null;
   return `<div class="policy-panel">
-    <div class="policy-status ${esc(data.state)}" role="status">${icon(data.state === "applied" ? "openshell" : "info")}<strong>${esc(labels[data.state] || labels.unknown)}</strong><span>Policy ${esc(data.policy_version)} · active ${esc(data.active_version)}</span><button class="secondary" type="button" data-policy-action="refresh" ${disabled}>${icon("refresh")}Refresh</button></div>
-    ${data.detail || message ? `<div class="ws-message ${data.state === "rejected" || state.failed ? "error" : ""}" role="alert">${icon("info")}<span>${esc(message || data.detail)}</span></div>` : ""}
-    ${data.detail || state.failed && message ? `<details><summary>Policy error details</summary>${jsonBlock({error:message || data.detail})}</details>` : ""}
+    <div class="policy-status ${esc(data.state)}" role="status">${icon(data.state === "applied" ? "openshell" : "info")}<strong>${draft ? "Current policy applied" : esc(labels[data.state] || labels.unknown)}</strong><span>Policy ${esc(data.policy_version)} · active ${esc(data.active_version)}</span><button class="secondary" type="button" data-policy-action="refresh" ${disabled}>${icon("refresh")}Refresh</button></div>
+    ${summary ? `<div class="ws-message ${data.state === "rejected" || state.failed ? "error" : ""}" role="alert">${icon("info")}<span>${draft ? "<strong>Draft retained. </strong>" : ""}${esc(summary)}</span></div>` : ""}
+    ${details.length ? `<details data-policy-details><summary>Policy error details</summary><pre>${esc(details.join("\n\n"))}</pre></details>` : ""}
     ${data.reason || !data.can_edit ? `<p class="policy-notice">${esc(data.reason || "Only the micro VM creator and platform admins can edit this policy.")}</p>` : ""}
     ${data.drift ? '<p class="policy-notice">OpenShell differs from the saved policy. Review both before applying. The editor starts from the current OpenShell base policy.</p>' : ""}
     ${data.pending && data.can_edit ? `<button type="button" class="secondary" data-policy-action="retry" ${disabled}>${icon("refresh")}Check application</button>` : ""}
@@ -108,7 +110,10 @@ export async function openPolicyPanel(dialog, request, row, slots=null) {
     state.busy = true; state.message = ""; state.failed = false; render();
     try { await action(); }
     catch (error) { state.message = error.message; state.failed = true; }
-    finally { state.busy = false; render(); scheduleRefresh(); }
+    finally {
+      state.busy = false; render(); scheduleRefresh();
+      if (state.failed && current()) content.querySelector('[role="alert"]')?.scrollIntoView({block:"nearest"});
+    }
   };
   if(!slots) {
     dialog.querySelector("[data-integration-close]").onclick = () => { if (discard()) dialog.close(); };
@@ -117,6 +122,11 @@ export async function openPolicyPanel(dialog, request, row, slots=null) {
   const dirty = () => {
     stopRefresh();
     state.dirty = true;
+    if (state.failed) {
+      state.failed = false; state.message = "";
+      content.querySelector('[role="alert"]')?.remove();
+      content.querySelector("[data-policy-details]")?.remove();
+    }
     const review = content.querySelector('[data-policy-action="review"]');
     if (review) review.disabled = false;
     const hint = content.querySelector(".policy-actions .hint");
@@ -130,13 +140,20 @@ export async function openPolicyPanel(dialog, request, row, slots=null) {
       dirty();
     } else if (field.matches("[data-network-field]")) {
       try {
-        state.text = JSON.stringify(editNetwork(readNetwork(state.text),field.dataset,field.value),null,2);
+        state.text = JSON.stringify(editNetwork(readNetwork(state.text),field.dataset,field.type === "checkbox" ? field.checked : field.value),null,2);
         dirty();
         if (field.dataset.networkField === "name") for (const title of content.querySelectorAll("[data-network-title]")) if (title.dataset.networkTitle === field.dataset.networkRule) title.textContent = title.title = field.value || field.dataset.networkRule;
-        if (field.dataset.networkField === "protocol") {
-          const {networkRule,endpoint} = field.dataset;
+        if (field.dataset.networkField === "host") {
+          const tls = field.closest(".network-endpoint").querySelector('[data-network-field="tls"]');
+          if (tls && !tls.checked) {
+            tls.disabled = field.value.includes("*");
+            tls.closest(".network-endpoint").querySelector("[data-tls-hint]").hidden = !tls.disabled;
+          }
+        }
+        if (["protocol","tls"].includes(field.dataset.networkField)) {
+          const {networkRule,endpoint,networkField} = field.dataset;
           render();
-          [...content.querySelectorAll('[data-network-field="protocol"]')].find(el=>el.dataset.networkRule===networkRule && el.dataset.endpoint===endpoint)?.focus();
+          [...content.querySelectorAll(`[data-network-field="${networkField}"]`)].find(el=>el.dataset.networkRule===networkRule && el.dataset.endpoint===endpoint)?.focus();
         }
       } catch (error) { state.message=error.message; state.failed=true; render(); }
     }
@@ -183,12 +200,18 @@ export async function openPolicyPanel(dialog, request, row, slots=null) {
       if (action === "review") { candidatePolicy(state.data, state.text); state.reviewing = true; }
       if (["apply", "retry"].includes(action)) {
         const draft = state.text;
+        const original = state.data;
+        const wasDirty = state.dirty;
         try {
           if (action === "retry") await request.retry();
           else await request.apply({uid:state.data.uid, revision:state.data.revision, native_revision:state.data.native_revision, configuration:{policy:candidatePolicy(state.data, state.text)}});
         } catch (error) {
           await refresh().catch(() => {});
-          if (action === "apply" && !state.data?.pending) {
+          if (action === "apply" || action === "retry" && wasDirty) {
+            // Keep the original revision fence if a different sandbox or policy took its place.
+            if (original.uid !== state.data.uid || original.native_revision !== state.data.native_revision) {
+              state.data = original;
+            }
             state.text = draft; state.dirty = true; state.reviewing = false;
           }
           throw error;

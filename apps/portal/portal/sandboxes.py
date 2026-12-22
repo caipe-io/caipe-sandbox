@@ -33,7 +33,7 @@ from .integrations import (
     sandbox_ui,
     scope_reconcilers,
 )
-from .integrations.errors import CreationRejected
+from .integrations.errors import CreationRejected, IntegrationRejected
 from .integrations.openshell import is_workspace_replacement, update as image_update
 from .inventory import Sandbox
 from .namespace_access import NamespaceAccess
@@ -1127,6 +1127,19 @@ class Store:
                     else record.resource_usage,
                 )
         except (HTTPException, OSError) as exc:
+            if (
+                isinstance(exc, IntegrationRejected)
+                and operation.kind == "integration"
+                and "previous_manifest" in operation.parameters
+            ):
+                self.metadata.finish_operation(
+                    record.id,
+                    expected_revision=record.revision,
+                    resource_usage=record.resource_usage,
+                    restore_manifest=operation.parameters["previous_manifest"],
+                    **fence,
+                )
+                raise
             error = (
                 exc.detail
                 if isinstance(exc, HTTPException) and isinstance(exc.detail, str)
@@ -1268,7 +1281,11 @@ class Store:
                 manifest,
                 sandbox.requested_mode,
                 actor,
-                parameters={"integration": panel, "configuration": parameters},
+                parameters={
+                    "integration": panel,
+                    "configuration": parameters,
+                    "previous_manifest": record.provider_manifest,
+                },
             )
         )
 

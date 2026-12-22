@@ -15,7 +15,7 @@ from openshell._proto import datamodel_pb2 as dm
 from openshell._proto import openshell_pb2 as pb
 from openshell._proto import openshell_pb2_grpc
 
-from ..errors import CreationRejected
+from ..errors import CreationRejected, IntegrationRejected
 
 MAX_BUFFER = 1024 * 1024
 
@@ -93,6 +93,38 @@ def failure(error, method=None):
             message + "\n\nOpenShell FAILED_PRECONDITION: RuntimeClass requires "
             "the approval label openshell.ai/sandbox-attachable=true.",
         )
+    if method == "UpdateConfig":
+        reason = None
+        if error.code() == grpc.StatusCode.INVALID_ARGUMENT:
+            if "middleware config " in detail and "tls: skip endpoint" in detail:
+                reason = (
+                    "An OpenShell middleware requires request inspection. "
+                    "Turn off TLS passthrough for destinations it covers."
+                )
+            else:
+                reason = (
+                    "OpenShell rejected the network policy. "
+                    "Check destinations, ports and request rules."
+                )
+        elif error.code() == grpc.StatusCode.FAILED_PRECONDITION:
+            if detail.startswith("network endpoint ambiguity validation failed:"):
+                settings = "TLS settings" if "tls=" in detail else "connection settings"
+                reason = (
+                    f"OpenShell found conflicting {settings} on overlapping destinations. "
+                    "Check wildcards and attached provider rules for the same port."
+                )
+            elif (
+                detail.startswith("credentialed endpoint ")
+                and "allow_uninspected_credentials" in detail
+            ):
+                reason = (
+                    "OpenShell requires inspection for this credentialed destination. "
+                    "Turn off TLS passthrough and use an inspected protocol."
+                )
+        if reason:
+            return IntegrationRejected(
+                status, reason + "\n\nOpenShell UpdateConfig: " + error.code().name
+            )
     message = {
         404: "OpenShell could not find this micro VM. Refresh status before retrying.",
         403: "OpenShell denied this action. Ask a platform administrator to check runtime permissions.",

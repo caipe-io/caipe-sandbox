@@ -6,6 +6,7 @@ from dataclasses import replace
 from unittest.mock import Mock
 from uuid import uuid4
 
+import grpc
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -14,6 +15,7 @@ from test_openshell import runtime_class, setup_store  # noqa: F401
 from test_portal import BASE, HEADERS, OTHER, OWNER, Omnigent
 
 from portal.app import IntegrationUpdate, create_app
+from portal.integrations.openshell.client import failure
 
 
 def test_creation_editor_uses_profile_defaults_and_persists_separate_overrides():
@@ -585,3 +587,159 @@ def test_baseline_enrichment_is_not_assumed_without_network_rules():
     current = deepcopy(saved)
     current["filesystem"]["read_only"].append("/var/log")
     assert policy.different(saved, current)
+
+
+def tls_policy(base, host="rpc.dev.example.com"):
+    policy = deepcopy(base)
+    policy["network_policies"]["rpc"] = {
+        "endpoints": [
+            {
+                "host": host,
+                "port": 443,
+                "protocol": "tcp",
+                "tls": "NETWORK_TLS_MODE_SKIP",
+            }
+        ],
+        "binaries": [{"path": "/usr/bin/client"}],
+    }
+    return policy
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "**.example.com",
+        "*.DEV.example.com",
+        "r*c.dev.example.com",
+        "rpc.dev.example.com",
+    ],
+)
+def test_tls_conflict_across_rules_does_not_save_or_call_gateway(pattern):
+    _, store, _, native = setup_store()
+    sandbox = store.create(OWNER)
+    current = panel(store, sandbox)
+    candidate = tls_policy(current["base_policy"])
+    candidate["network_policies"]["github"]["endpoints"] = [
+        {"host": pattern, "ports": [80, 443], "protocol": "tcp"}
+    ]
+    with pytest.raises(HTTPException) as error:
+        update(store, sandbox, candidate)
+    assert error.value.status_code == 422
+    assert error.value.detail == (
+        "TLS passthrough for rpc.dev.example.com:443 conflicts with "
+        f"{pattern.lower()} on port 443. "
+        "Turn off passthrough or narrow the overlapping rule. "
+        "An exact hostname cannot override another TLS setting."
+    )
+    assert panel(store, sandbox)["revision"] == current["revision"]
+    assert not any(name == "policy" for name, _ in native.calls)
+
+
+def test_tls_skip_round_trip_disjoint_hosts_and_ports():
+    _, store, _, native = setup_store()
+    sandbox = store.create(OWNER)
+    candidate = tls_policy(panel(store, sandbox)["base_policy"])
+    candidate["network_policies"]["github"]["endpoints"] = [
+        {"host": "*.example.com", "port": 443},
+        {"host": "**.example.com", "port": 443, "ports": [80]},
+    ]
+    update(store, sandbox, candidate)
+    current = panel(store, sandbox)
+    assert current["saved_policy"] == current["base_policy"] == candidate
+    assert (
+        native.policies[(sandbox.scope, sandbox.name)]
+        .policy.network_policies["rpc"]
+        .endpoints[0]
+        .tls
+        == 1
+    )
+    del candidate["network_policies"]["rpc"]["endpoints"][0]["tls"]
+    update(store, sandbox, candidate)
+    assert panel(store, sandbox)["base_policy"] == candidate
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"host": "**.example.com"},
+        {"host": ""},
+        {"host": "127.0.0.1"},
+        {"port": 0},
+        {"protocol": "rest"},
+        {"tls": "NETWORK_TLS_MODE_PASSTHROUGH"},
+        {"tls": 1, "protocol": "websocket"},
+    ],
+)
+def test_raw_policy_cannot_bypass_tls_guards(fields):
+    _, store, _, _ = setup_store()
+    sandbox = store.create(OWNER)
+    current = panel(store, sandbox)
+    candidate = tls_policy(current["base_policy"])
+    candidate["network_policies"]["rpc"]["endpoints"][0].update(fields)
+    with pytest.raises(HTTPException) as error:
+        update(store, sandbox, candidate)
+    assert error.value.status_code == 422
+    assert panel(store, sandbox)["saved_policy"] == current["saved_policy"]
+
+
+@pytest.mark.parametrize(
+    ("code", "detail", "hint"),
+    [
+        (
+            grpc.StatusCode.FAILED_PRECONDITION,
+            "network endpoint ambiguity validation failed:\ntls=0 vs 1",
+            "overlapping destinations",
+        ),
+        (
+            grpc.StatusCode.FAILED_PRECONDITION,
+            "credentialed endpoint 'example' uses tls: skip; configure L7 inspection or explicitly set allow_uninspected_credentials: true",
+            "credentialed destination",
+        ),
+        (
+            grpc.StatusCode.INVALID_ARGUMENT,
+            "policy contains unsafe content: middleware config 'A' selects network policy 'B' tls: skip endpoint 'C'",
+            "middleware requires",
+        ),
+        (grpc.StatusCode.INVALID_ARGUMENT, "invalid field", "Check destinations"),
+    ],
+)
+def test_gateway_policy_rejection_restores_intent_and_allows_correction(
+    code, detail, hint, monkeypatch
+):
+    _, store, _, native = setup_store()
+    sandbox = store.create(OWNER)
+    update(store, sandbox)
+    current = panel(store, sandbox)
+    candidate = tls_policy(current["base_policy"])
+    rpc = Mock()
+    rpc.code.return_value = code
+    rpc.details.return_value = detail + " private-gateway-detail"
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            native, "UpdateConfig", Mock(side_effect=failure(rpc, "UpdateConfig"))
+        )
+        with pytest.raises(HTTPException) as error:
+            update(store, sandbox, candidate)
+    assert hint in error.value.detail
+    assert "private-gateway-detail" not in error.value.detail
+    after = panel(store, sandbox)
+    assert not after["pending"] and after["editable"]
+    assert after["saved_policy"] == current["saved_policy"]
+    assert after["native_revision"] == current["native_revision"]
+    candidate["network_policies"]["rpc"]["endpoints"][0]["host"] = "fixed.example.org"
+    update(store, sandbox, candidate)
+    assert panel(store, sandbox)["saved_policy"] == candidate
+
+
+def test_existing_wildcard_skip_survives_but_conflicting_exact_host_is_rejected():
+    from portal.integrations.openshell.network import validate_tls
+
+    base = tls_policy({"network_policies": {}}, "**.example.org")
+    candidate = deepcopy(base)
+    candidate["network_policies"]["web"] = {
+        "endpoints": [{"host": "web.example.org", "port": 80}]
+    }
+    validate_tls(candidate, base)
+    candidate["network_policies"]["web"]["endpoints"][0]["port"] = 443
+    with pytest.raises(HTTPException, match="web.example.org"):
+        validate_tls(candidate, base)

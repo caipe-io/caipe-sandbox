@@ -116,6 +116,34 @@ The UI only offers capabilities supported by that backend. Selecting a profile
 does not grant arbitrary image, runtime, mount or security overrides through
 the API.
 
+### Outbound TLS passthrough in OpenShell
+
+For a client that needs end-to-end TLS negotiation, such as a gRPC client, open
+**Network & security → Internet & network connectivity**, expand the rule and
+choose a TCP destination with an exact DNS hostname. Select **TLS passthrough**,
+review the changes and apply the policy. The setting is off by default. It affects
+all ports on that destination. Split out a separate destination for a single port.
+
+OpenShell relays the TLS connection without inspecting requests or injecting
+credentials. Check which binaries the rule allows. The portal leaves credential
+permissions unchanged. The equivalent endpoint in the JSON editor is
+
+```json
+{
+  "host": "rpc.dev.example.com",
+  "port": 443,
+  "protocol": "tcp",
+  "tls": "NETWORK_TLS_MODE_SKIP"
+}
+```
+
+An exact name cannot override a wildcard with a different TLS mode on the same
+port. For example, `**.example.com` covers `rpc.dev.example.com`, while
+`*.example.com` covers one label only. Narrow the overlapping rule or leave
+passthrough off. Check attached provider rules if OpenShell still reports an
+overlap. The editor keeps a rejected draft open for correction. If the gateway
+times out, use **Check application** to verify the result before resubmitting.
+
 ## Resource defaults and bounds
 
 `admin.resources` uses Kubernetes quantities: for example `500m` CPU, `1Gi` memory

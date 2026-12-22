@@ -112,3 +112,19 @@ test("read-only references stay separate from an unapplied draft", () => {
   assert.match(reference,/api.github.com/);
   assert.match(reference,/saved micro VM policy with the profile/);
 });
+
+test("TLS passthrough is opt-in, reviewed and reversible without dropping other settings", () => {
+  assert.doesNotMatch(networkForm(document()), /data-network-field="tls"/);
+  const tcp = editNetwork(document(),target("protocol"),"tcp");
+  const endpoint = tcp.network_policies.github.endpoints[0];
+  endpoint.ports = [443,8443];
+  endpoint.allowed_ips = ["203.0.113.0/24"];
+  const enabled = editNetwork(tcp,target("tls"),true);
+  assert.equal(enabled.network_policies.github.endpoints[0].tls,"NETWORK_TLS_MODE_SKIP");
+  assert.match(networkReview(tcp,enabled),/TLS passthrough/);
+  assert.match(networkReview(enabled,tcp),/Automatic TLS/);
+  assert.match(networkForm(enabled,{editable:false}),/cannot inspect requests/);
+  assert.doesNotMatch(networkForm(enabled,{editable:false}),/<input/);
+  assert.deepEqual(editNetwork(enabled,target("tls"),false),tcp);
+  assert.throws(()=>editNetwork(enabled,target("protocol"),"rest"));
+});
