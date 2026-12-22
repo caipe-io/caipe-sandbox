@@ -9,7 +9,15 @@ SKIP = "NETWORK_TLS_MODE_SKIP"
 LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII)
 
 
-def exact_host(host):
+def dns_selector(host):
+    """Validate wildcard placement, then check a representative DNS name."""
+    if "*" in host:
+        first, *rest = host.split(".")
+        if len(rest) < 2 or ("**" in first and first != "**"):
+            return False
+        if any("*" in label and label != "*" for label in rest):
+            return False
+        host = host.replace("**", "x").replace("*", "x")
     try:
         ip_address(host)
     except ValueError:
@@ -59,15 +67,15 @@ def validate_tls(policy, base):
             )
         # Existing platform rules may use a broader selector than the editor permits.
         existing = base.get("network_policies", {}).get(name, {}).get("endpoints", [])
-        if not exact_host(host) or not all(1 <= port <= 65535 for port in ports):
+        if not dns_selector(host) or not all(1 <= port <= 65535 for port in ports):
             if endpoint in existing:
                 if "*" in host:
                     passthrough.append((host, ports))
                 continue
             raise HTTPException(
                 422,
-                "TLS passthrough requires an exact DNS hostname and port. "
-                "Wildcards and IP addresses are not supported.",
+                "TLS passthrough requires a DNS hostname or wildcard such as "
+                "*.example.com or **.example.com and a valid port. IP addresses are not supported.",
             )
         if endpoint.get("protocol") not in (None, "tcp") or any(
             endpoint.get(key)
@@ -83,16 +91,12 @@ def validate_tls(policy, base):
     for host, ports in passthrough:
         for port in ports:
             for pattern in normal.get(port, ()):
-                # OpenShell resolves overlaps between two native wildcard patterns.
-                if "*" in host:
-                    if "*" in pattern or not matches(host, pattern):
-                        continue
-                elif not matches(pattern, host):
+                # OpenShell also checks intersecting globs and attached provider rules.
+                if not (matches(pattern, host) or matches(host, pattern)):
                     continue
                 raise HTTPException(
                     422,
                     f"TLS passthrough for {host}:{port} conflicts with "
                     f"{pattern or 'a host-independent rule'} on port {port}. "
-                    "Turn off passthrough or narrow the overlapping rule. "
-                    "An exact hostname cannot override another TLS setting.",
+                    "Use the same TLS mode or narrow the overlapping rule.",
                 )

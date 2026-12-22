@@ -120,9 +120,10 @@ the API.
 
 For a client that needs end-to-end TLS negotiation, such as a gRPC client, open
 **Network & security → Internet & network connectivity**, expand the rule and
-choose a TCP destination with an exact DNS hostname. Select **TLS passthrough**,
+choose a TCP destination with a DNS hostname or wildcard. Select **TLS passthrough**,
 review the changes and apply the policy. The setting is off by default. It affects
-all ports on that destination. Split out a separate destination for a single port.
+every matching hostname on every listed port. Prefer an exact hostname when
+only one service needs passthrough.
 
 OpenShell relays the TLS connection without inspecting requests or injecting
 credentials. Check which binaries the rule allows. The portal leaves credential
@@ -139,9 +140,22 @@ permissions unchanged. The equivalent endpoint in the JSON editor is
 
 An exact name cannot override a wildcard with a different TLS mode on the same
 port. For example, `**.example.com` covers `rpc.dev.example.com`, while
-`*.example.com` covers one label only. Narrow the overlapping rule or leave
-passthrough off. Check attached provider rules if OpenShell still reports an
-overlap. The editor keeps a rejected draft open for correction. If the gateway
+`*.example.com` covers one label only. Narrow the overlapping rule or use the
+same TLS mode for the whole wildcard.
+
+To pass through HTTPS for every matching subdomain while keeping port 80
+unchanged, replace the combined destination in **Edit JSON** with two entries
+in the same rule's `endpoints` list.
+
+```json
+[
+  {"host": "**.example.com", "port": 80, "protocol": "tcp"},
+  {"host": "**.example.com", "port": 443, "protocol": "tcp", "tls": "NETWORK_TLS_MODE_SKIP"}
+]
+```
+
+Check attached provider rules if OpenShell still reports an overlap.
+The editor keeps a rejected draft open for correction. If the gateway
 times out, use **Check application** to verify the result before resubmitting.
 
 ## Resource defaults and bounds

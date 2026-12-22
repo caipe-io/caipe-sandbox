@@ -117,6 +117,7 @@ test("TLS passthrough is opt-in, reviewed and reversible without dropping other 
   assert.doesNotMatch(networkForm(document()), /data-network-field="tls"/);
   const tcp = editNetwork(document(),target("protocol"),"tcp");
   const endpoint = tcp.network_policies.github.endpoints[0];
+  delete endpoint.port;
   endpoint.ports = [443,8443];
   endpoint.allowed_ips = ["203.0.113.0/24"];
   const enabled = editNetwork(tcp,target("tls"),true);
@@ -127,4 +128,13 @@ test("TLS passthrough is opt-in, reviewed and reversible without dropping other 
   assert.doesNotMatch(networkForm(enabled,{editable:false}),/<input/);
   assert.deepEqual(editNetwork(enabled,target("tls"),false),tcp);
   assert.throws(()=>editNetwork(enabled,target("protocol"),"rest"));
+});
+
+test("wildcard passthrough applies to every port without changing the host or port list", () => {
+  const tcp = editNetwork(document(),target("protocol"),"tcp");
+  tcp.network_policies.github.endpoints = [{host:"**.example.org",ports:[443,8443],protocol:"tcp"}];
+  const enabled = editNetwork(tcp,target("tls"),true);
+  assert.match(networkReview(tcp,enabled),/\*\*\.example\.org:443,8443 .*TLS passthrough/);
+  assert.match(networkForm(enabled),/any matching host on the listed ports/);
+  assert.deepEqual(editNetwork(enabled,target("tls"),false),tcp);
 });

@@ -628,9 +628,45 @@ def test_tls_conflict_across_rules_does_not_save_or_call_gateway(pattern):
     assert error.value.detail == (
         "TLS passthrough for rpc.dev.example.com:443 conflicts with "
         f"{pattern.lower()} on port 443. "
-        "Turn off passthrough or narrow the overlapping rule. "
-        "An exact hostname cannot override another TLS setting."
+        "Use the same TLS mode or narrow the overlapping rule."
     )
+    assert panel(store, sandbox)["revision"] == current["revision"]
+    assert not any(name == "policy" for name, _ in native.calls)
+
+
+@pytest.mark.parametrize(
+    "host", ["*.example.org", "**.example.org", "rpc.*.example.org", "*-rpc.example.org"]
+)
+def test_wildcard_tls_skip_round_trip_preserves_other_ports_and_binaries(host):
+    _, store, _, native = setup_store()
+    sandbox = store.create(OWNER)
+    candidate = tls_policy(panel(store, sandbox)["base_policy"], host)
+    endpoints = candidate["network_policies"]["rpc"]["endpoints"]
+    endpoints.append({"host": host, "port": 80, "protocol": "tcp"})
+    update(store, sandbox, candidate)
+    saved = panel(store, sandbox)
+    assert saved["saved_policy"] == saved["base_policy"] == candidate
+    rpc = native.policies[(sandbox.scope, sandbox.name)].policy.network_policies["rpc"]
+    assert [(e.host, e.port, e.tls) for e in rpc.endpoints] == [
+        (host, 443, 1), (host, 80, 0)
+    ]
+    del endpoints[0]["tls"]
+    update(store, sandbox, candidate)
+    assert panel(store, sandbox)["base_policy"] == candidate
+
+
+@pytest.mark.parametrize("other", ["rpc.dev.example.org", "*.example.org", "**.example.org"])
+def test_new_wildcard_passthrough_rejects_mixed_tls_on_the_same_port(other):
+    _, store, _, native = setup_store()
+    sandbox = store.create(OWNER)
+    current = panel(store, sandbox)
+    candidate = tls_policy(current["base_policy"], "**.example.org")
+    candidate["network_policies"]["github"]["endpoints"] = [
+        {"host": other, "ports": [80, 443], "protocol": "tcp"}
+    ]
+    with pytest.raises(HTTPException, match="conflicts with") as error:
+        update(store, sandbox, candidate)
+    assert error.value.status_code == 422
     assert panel(store, sandbox)["revision"] == current["revision"]
     assert not any(name == "policy" for name, _ in native.calls)
 
@@ -661,7 +697,14 @@ def test_tls_skip_round_trip_disjoint_hosts_and_ports():
 @pytest.mark.parametrize(
     "fields",
     [
-        {"host": "**.example.com"},
+        {"host": "*"},
+        {"host": "**.com"},
+        {"host": "rpc.**.example.com"},
+        {"host": "rpc.d*v.example.com"},
+        {"host": "*.bad..example.com"},
+        {"host": "***.example.com"},
+        {"host": "*.example.com", "protocol": "rest"},
+        {"host": "**.example.com", "ports": [443, 65536]},
         {"host": ""},
         {"host": "127.0.0.1"},
         {"port": 0},

@@ -143,13 +143,6 @@ export async function openPolicyPanel(dialog, request, row, slots=null) {
         state.text = JSON.stringify(editNetwork(readNetwork(state.text),field.dataset,field.type === "checkbox" ? field.checked : field.value),null,2);
         dirty();
         if (field.dataset.networkField === "name") for (const title of content.querySelectorAll("[data-network-title]")) if (title.dataset.networkTitle === field.dataset.networkRule) title.textContent = title.title = field.value || field.dataset.networkRule;
-        if (field.dataset.networkField === "host") {
-          const tls = field.closest(".network-endpoint").querySelector('[data-network-field="tls"]');
-          if (tls && !tls.checked) {
-            tls.disabled = field.value.includes("*");
-            tls.closest(".network-endpoint").querySelector("[data-tls-hint]").hidden = !tls.disabled;
-          }
-        }
         if (["protocol","tls"].includes(field.dataset.networkField)) {
           const {networkRule,endpoint,networkField} = field.dataset;
           render();

@@ -90,24 +90,25 @@ test("OpenShell keeps the editable TLS draft after rejection and submits the cor
   await page.locator(".network-rule summary").click();
   const host = page.locator('[data-network-field="host"]');
   const tls = page.getByRole("switch", { name: "TLS passthrough" });
-  assert.ok(await tls.isDisabled());
-  await host.fill("rpc.example.org");
+  assert.ok(await tls.isEnabled());
+  await host.fill("**.example.org");
+  assert.ok(await tls.isEnabled());
   await tls.check();
   assert.match(
     await page.locator(".network-tls-warning").innerText(),
-    /inject credentials/,
+    /inject credentials for any matching host/,
   );
   await action("review");
   assert.match(
     await page.locator(".network-review").innerText(),
-    /TLS passthrough/,
+    /\*\*\.example\.org:443.*TLS passthrough/,
   );
   await action("apply");
   assert.match(
     await page.getByRole("alert").innerText(),
     /overlapping destinations/,
   );
-  assert.equal(await host.inputValue(), "rpc.example.org");
+  assert.equal(await host.inputValue(), "**.example.org");
   assert.ok(await tls.isChecked());
   assert.equal(
     await tls.evaluate(
@@ -131,7 +132,7 @@ test("OpenShell keeps the editable TLS draft after rejection and submits the cor
     Math.abs((await tls.boundingBox()).y - (await protocol.boundingBox()).y) <
       10,
   );
-  await host.fill("rpc.example.net");
+  await host.fill("*.example.net");
   assert.equal(await page.getByRole("alert").count(), 0);
   await action("review");
   await action("apply");
@@ -141,7 +142,7 @@ test("OpenShell keeps the editable TLS draft after rejection and submits the cor
   assert.deepEqual(
     submissions[1].configuration.policy.network_policies.rpc.endpoints[0],
     {
-      host: "rpc.example.net",
+      host: "*.example.net",
       port: 443,
       protocol: "tcp",
       tls: "NETWORK_TLS_MODE_SKIP",
@@ -152,7 +153,7 @@ test("OpenShell keeps the editable TLS draft after rejection and submits the cor
   const editor = page.locator(".policy-editor");
   const raw = await editor.inputValue();
   assert.doesNotMatch(raw, /NETWORK_TLS_MODE_SKIP/);
-  const draft = raw.replace("rpc.example.net", "new.example.org");
+  const draft = raw.replace("*.example.net", "new.example.org");
   await editor.fill(draft);
   await page.evaluate(() => {
     window.submissions.length = 0;
