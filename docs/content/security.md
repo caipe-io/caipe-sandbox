@@ -126,7 +126,7 @@ Non-root execution does not stop an agent from deleting files it owns.
 
 OpenShell uses its own native provisioning/security contract. Do not assume the
 direct backend's Pod template is applied unchanged to its trusted supervisor.
-The [v0.1.6 architecture](https://docs.nvidia.com/openshell/v0.1.6/about/architecture)
+The [v0.1.13 architecture](https://docs.nvidia.com/openshell/v0.1.13/about/architecture)
 places the untrusted workload and trusted supervisor on opposite sides of a
 protected boundary:
 
@@ -150,7 +150,7 @@ The portal uses gateway client TLS, checks native sandbox identity and policy
 admission, and attaches terminals/helpers through the OpenShell connection. A
 gateway failure does not trigger direct Kubernetes-exec fallback.
 
-Apply the pinned upstream [security guidance](https://docs.nvidia.com/openshell/v0.1.6/security/best-practices):
+Apply the pinned upstream [security guidance](https://docs.nvidia.com/openshell/v0.1.13/security/best-practices):
 verify kernel/runtime prerequisites, use enforced rather than audit-only request
 rules for actual blocking, require needed Landlock restrictions, and keep writable
 paths and allowed binaries/endpoints narrow. A permitted endpoint can still

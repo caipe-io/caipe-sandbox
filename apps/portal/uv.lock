@@ -12,6 +12,7 @@ exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
 oauthlib = "2026-11-01T00:00:00Z"
+openshell = "2026-12-16T16:46:00Z"
 
 [manifest]
 constraints = [
@@ -83,7 +84,7 @@ requires-dist = [
     { name = "mcp", specifier = ">=2.3.0,<3" },
     { name = "msgpack", specifier = ">=1.2.3,<2" },
     { name = "oauthlib", specifier = ">=4.0.1,<5" },
-    { name = "openshell", specifier = ">=0.1.6,<0.1.7" },
+    { name = "openshell", specifier = ">=0.1.13,<0.1.14" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.45.2,<2" },
     { name = "opentelemetry-sdk", specifier = ">=1.45.2,<2" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2.10,<4" },
@@ -1076,7 +1077,7 @@ wheels = [
 
 [[package]]
 name = "openshell"
-version = "0.1.6"
+version = "0.1.13"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cloudpickle" },
@@ -1085,8 +1086,9 @@ dependencies = [
     { name = "httpx" },
     { name = "protobuf" },
 ]
+sdist = { url = "https://files.pythonhosted.org/packages/c7/62/f691f4dd2833c87b02489ef6465344b69a76f7afc141896066a34a409cfd/openshell-0.1.13.tar.gz", hash = "sha256:0fef35661761d3e237a5778227071ffae12c47b1fad28fef67e0237cf78a03db", size = 241331, upload-time = "2026-12-16T16:45:49.514Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f5/04/d563f51ae4cb5c2439340b8af7e64674bdcc335f55e945b36f57221bb841/openshell-0.1.6-py3-none-any.whl", hash = "sha256:a0c5b0e9954ffdbdb4d34110d4a9d0d2dc57579a53e4a67372e0f8dd3b75cd81", size = 150773, upload-time = "2026-10-28T00:21:48.415Z" },
+    { url = "https://files.pythonhosted.org/packages/d2/40/6e1db4473ae423e070af582032666ae038266c3b79fdf556470d8beeeae0/openshell-0.1.13-py3-none-any.whl", hash = "sha256:23562a9cb4fb4bbef1e5a91ed4ec85c18f29013bac80356827bf11a5f8725720", size = 142239, upload-time = "2026-12-16T16:45:47.883Z" },
 ]
 
 [[package]]

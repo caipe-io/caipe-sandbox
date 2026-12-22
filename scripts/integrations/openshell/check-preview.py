@@ -1,5 +1,6 @@
 """Verify binary HTTP forwarding through a disposable OpenShell gateway and supervisor."""
 
+import argparse
 import base64
 import http.client
 import time
@@ -25,8 +26,7 @@ PROFILE = (
 )
 
 
-def check_gateway(stub):
-    selector = dm.WorkspaceSelector(workspace=WORKSPACE)
+def create_sandbox(stub, selector):
     image = yaml.safe_load(PROFILE.read_text())["profiles"][0]["integrations"][
         "agentSandbox"
     ]["spec"]["podTemplate"]["spec"]["containers"][0]["image"]
@@ -39,6 +39,12 @@ def check_gateway(stub):
         pb.CreateSandboxRequest(workspace_scope=selector, name=NAME, spec=spec),
         timeout=30,
     )
+
+
+def check_gateway(stub, *, existing):
+    selector = dm.WorkspaceSelector(workspace=WORKSPACE)
+    if not existing:
+        create_sandbox(stub, selector)
     query = pb.GetSandboxRequest(workspace_scope=selector, name=NAME)
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
@@ -80,6 +86,9 @@ def wait_for_http(stub, port):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--existing", action="store_true", help="Reuse the pre-upgrade sandbox")
+    args = parser.parse_args()
     config.load_kube_config(context="kind-preview-test")
     secret = (
         client.CoreV1Api()
@@ -91,4 +100,4 @@ if __name__ == "__main__":
     )
     with grpc.secure_channel("localhost:18451", credentials) as channel:
         grpc.channel_ready_future(channel).result(timeout=15)
-        check_gateway(rpc.OpenShellStub(channel))
+        check_gateway(rpc.OpenShellStub(channel), existing=args.existing)
