@@ -251,6 +251,7 @@ suspension. Image updates follow the [OpenShell procedure below](#update-an-open
 
 | If the latest profile changes… | What the owner sees and keeps |
 | --- | --- |
+| OpenShell network access rules | Apply them while running. Resume a suspended sandbox first. |
 | A helper title | Both comparison modes show the text change. Update now adopts the new helper title. |
 | The default CPU limit from 2 cores to 1 | A sandbox using 2 cores keeps 2. CPU, memory and disk allocations are omitted from both comparison modes. |
 | A terminal command declared editable under `admin.custom_editable_fields` | The current command is omitted from the diff and retained, even if the owner originally accepted the default. If it differs from the new default, **Edit other options** shows it as overridden. |
@@ -338,6 +339,27 @@ CPU, memory, disk, and editable options retain their current values, including o
 that inherited an earlier default. If a retained option differs from its new default,
 it appears as an override in the editor. Incompatible bounds, a newly locked field
 with a conflicting value, or a change requiring a different workload blocks adoption. **Reapply saved configuration** repairs provider drift separately.
+
+### Update OpenShell network access
+
+When a profile adds or removes network destinations, choose **Update now** or
+**Schedule**. The sandbox keeps running. Existing apps and terminals stay open,
+although requests to destinations that lose access may fail. Resume a suspended
+sandbox before applying network changes. **Update & Restart** explicitly requests
+a restart and waits for OpenShell to activate the policy before stopping the sandbox.
+
+![Reviewing a network update without restarting](../../.github/screenshots/network-update.png)
+
+The portal compares the applied profile, the new profile and the saved policy.
+For example, adding a new destination keeps your edits to unrelated hosts.
+If you and the profile changed the same host differently, review the rule in
+**Network & Security**. The portal also checks for conflicts between wildcard
+rules and TLS passthrough. It records the new profile only after OpenShell
+confirms the policy is active.
+
+Publish network changes separately from image or startup changes. A startup
+command or filesystem change cannot be applied by restarting an existing
+sandbox. Ask your administrator about those changes before moving any work.
 
 ### Update an OpenShell image
 

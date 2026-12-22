@@ -259,7 +259,8 @@ class Store:
         elif record.operation and record.binding:
             sandbox = replace(
                 sandbox,
-                message="Checking whether the previous action completed",
+                message="Applying your sandbox update" if scheduled_updates.in_progress(record)
+                else "Checking whether the previous action completed",
             )
         if record.operation and record.operation.state == "needs_attention":
             sandbox = replace(
@@ -340,11 +341,11 @@ class Store:
         ]
         snapshot = applied(sandbox)
         profile = Profile.model_validate(snapshot["definition"]) if snapshot else None
-        updating = image_update.active(sandbox.record)
+        updating = scheduled_updates.in_progress(sandbox.record)
         row["profile_update"] = bool(not updating and scheduled_updates.available(self, sandbox.record))
         if sandbox.record.scheduled_update:
             row["scheduled_update"] = scheduled_updates.status(self, sandbox.record)
-        if updating:
+        if image_update.active(sandbox.record):
             op = sandbox.record.operation
             row["operation"].update(
                 update_id=str(op.request_id), retryable=bool(op.parameters.get("retryable"))
@@ -402,7 +403,7 @@ class Store:
     def _profile_sync_plan(self, sandbox):
         snapshot = applied(sandbox)
         if not snapshot:
-            return {}, {}
+            return {}, {}, None
         base = Profile.model_validate(snapshot["definition"])
         latest = self.profiles.items.get(snapshot["id"])
         values = snapshot.get("overrides", {})
@@ -434,10 +435,10 @@ class Store:
                 value != defaults[field] for field, value in sandbox.allocation.items()
             )
         if not latest:
-            return result, values
+            return result, values, None
         if not result["updated"]:
             result["latest"] = result["current"]
-            return result, values
+            return result, values, None
         before = base.admin and base.admin.resources
         after = latest.admin and latest.admin.resources
         result["defaults_changed"] = (before and before.default) != (after and after.default)
@@ -447,7 +448,10 @@ class Store:
         try:
             provider = backend.key
             if provider != profile_backend(latest).key:
-                raise ValueError("Changing sandbox provider requires a new sandbox")
+                raise ValueError(
+                    "This profile uses a different sandbox provider. You can keep working here "
+                    "or create a new sandbox to switch providers."
+                )
             retained = profile_fields.sync_overrides(
                 current,
                 profile_fields.profile_document(latest),
@@ -479,17 +483,33 @@ class Store:
                         if not self.settings.reconcile_interval_seconds:
                             result["update_blocked"] = "Automatic reconciliation is required for image updates."
                         result["blocked"] = (
-                            "This image change requires runtime replacement. "
-                            "Profile sync cannot replace the runtime."
+                            "Use Sandbox update to install the new image. "
+                            "If your sandbox is running, it will restart."
                         )
-                        return result, retained
-                raise ValueError(
-                    "This profile changes the native workload. Create a sandbox with the new profile."
+                        return result, retained, None
+                describe = getattr(backend.profile, "live_update", None)
+                if not describe:
+                    raise ValueError(
+                        "This update changes how your sandbox is set up. Restarting won’t apply it. "
+                        "You can keep working here or ask your administrator about the new settings."
+                    )
+                panel, configuration = describe(old_spec, new_spec, sandbox.record.provider_manifest)
+                result["live_update"] = panel
+                if sandbox.record.requested_mode != "running":
+                    raise ValueError("Resume your sandbox to apply the new network rules. No further restart is needed.")
+                if not sandbox.reference or sandbox.record.operation:
+                    raise ValueError("Wait for your sandbox to be ready, then review this update again.")
+                integration, controller = self._panel_backend(sandbox, panel)
+                manifest, parameters = controller.plan_profile(
+                    integration, self._native(sandbox), sandbox.record, configuration
                 )
+                return result, retained, {
+                    "integration": panel, "configuration": parameters, "manifest": manifest,
+                }
         except (ValueError, HTTPException) as exc:
             result["blocked"] = str(getattr(exc, "detail", exc))
-            return result, {}
-        return result, retained
+            return result, {}, None
+        return result, retained, None
 
     def _adopt_profile(self, snapshot, revision, retained):
         latest = self.profiles.get(snapshot["id"], revision)
@@ -531,7 +551,7 @@ class Store:
             or sandbox.configuration_drift or sandbox.deleting
         ):
             raise HTTPException(409, "Review the sandbox again")
-        changes, retained = self._profile_sync_plan(sandbox)
+        changes, retained, _ = self._profile_sync_plan(sandbox)
         image = changes.get("image_update")
         if (
             not image
@@ -582,7 +602,18 @@ class Store:
     def save_profile(self, sandbox, request, *, sync=False, scheduled=False):
         if sandbox.record.scheduled_update and not scheduled and sync:
             raise HTTPException(409, "Cancel the scheduled update before updating this profile")
-        snapshot = self.plan_profile_snapshot(sandbox, request, sync=sync, scheduled=scheduled)
+        snapshot, live = self.plan_profile_snapshot(sandbox, request, sync=sync, scheduled=scheduled)
+        if live:
+            record = self._begin(
+                sandbox, "integration", live["manifest"], sandbox.requested_mode, sandbox.owner,
+                parameters={
+                    "integration": live["integration"], "configuration": live["configuration"],
+                    "target_profile": snapshot, "previous_manifest": sandbox.record.provider_manifest,
+                },
+            )
+            if scheduled:
+                return record.revision
+            return self._perform(record).record.revision
         return self.metadata.save_profile_snapshot(
             sandbox.record.id, snapshot, expected_revision=request.revision, consume_schedule=scheduled
         ).revision
@@ -592,8 +623,8 @@ class Store:
         record = sandbox.record
         if request.uid != sandbox.uid or request.revision != record.revision:
             raise HTTPException(409, "Sandbox changed; refresh the configuration")
+        live = None
         if sync:
-            # The sync plan below rejects any change to the rendered workload.
             if reason := self.profile_update_blocker(sandbox):
                 raise HTTPException(409, reason)
         elif record.requested_mode != "suspended" or record.operation or not sandbox.reference:
@@ -609,7 +640,7 @@ class Store:
                 raise HTTPException(
                     422, "Save profile options separately before syncing"
                 )
-            changes, retained = self._profile_sync_plan(sandbox)
+            changes, retained, live = self._profile_sync_plan(sandbox)
             if (
                 not changes["updated"]
                 or changes["latest_revision"] != request.profile_revision
@@ -619,6 +650,8 @@ class Store:
                     409, changes["blocked"] or "Profile changed; review again"
                 )
             self._adopt_profile(snapshot, request.profile_revision, retained)
+            if live:
+                snapshot["spec"] = deepcopy(live["manifest"]["spec"])
         else:
             fields = profile_fields.descriptors(base)
             values = dict(snapshot.get("overrides", {}))
@@ -640,12 +673,12 @@ class Store:
             snapshot["overrides"] = values
         if len(encoded(snapshot).encode()) > MAX_SNAPSHOT_BYTES:
             raise HTTPException(422, "Profile settings exceed the snapshot limit")
-        return snapshot
+        return snapshot, live
 
     def configuration(self, sandbox, viewer=None):
         record = sandbox.record
         snapshot = applied(sandbox)
-        changes, _ = self._profile_sync_plan(sandbox)
+        changes, _, _ = self._profile_sync_plan(sandbox)
         result = {
             "profile_changes": changes,
             "scheduled_update": scheduled_updates.status(self, record),
@@ -1111,13 +1144,17 @@ class Store:
                             409,
                             "Integration is unavailable; restore it before retrying",
                         )
-                    controller.apply(
+                    applied_update = controller.apply(
                         backend,
                         observed.reference,
                         record.provider_manifest,
                         operation.parameters["configuration"],
                         operation.request_id,
                     )
+                    if applied_update is False:
+                        if operation.state == "needs_attention":
+                            raise HTTPException(409, "Still waiting for the network changes. Use Retry to check again.")
+                        return self._observe(record)
                 record = self.metadata.finish_operation(
                     record.id,
                     expected_revision=record.revision,
@@ -1598,7 +1635,9 @@ class Store:
                     if record.scheduled_update and not record.operation:
                         if scheduled_updates.reconcile(self, record):
                             continue
-                    if is_workspace_replacement(record) and record.operation.state == "pending":
+                    if record.operation and record.operation.state == "pending" and (
+                        is_workspace_replacement(record) or record.operation.live_profile_update
+                    ):
                         self._perform(record)
                         continue
                     if (

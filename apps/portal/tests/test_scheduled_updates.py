@@ -305,7 +305,7 @@ def test_running_profile_sync_cannot_bypass_image_replacement(ready):
     changes = store.configuration(current)["profile_changes"]
     assert changes["image_update"]
     body = ProfileChange(uid=current.uid, revision=current.record.revision, profile_revision=changes["latest_revision"])
-    with pytest.raises(HTTPException, match="runtime replacement"):
+    with pytest.raises(HTTPException, match="it will restart"):
         store.save_profile(current, body, sync=True)
     assert store.metadata.get_sandbox(vm.record.id) == current.record
 

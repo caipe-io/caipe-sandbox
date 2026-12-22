@@ -46,7 +46,7 @@ def test_image_diff_never_authorizes_sync(case):
             "source": stopped.record.provider_manifest["spec"]["template"]["image"],
             "target": TARGET,
         }
-        assert "runtime replacement" in changes["blocked"]
+        assert "it will restart" in changes["blocked"]
     else:
         assert "image_update" not in changes
         if case in {"tag", "old-tag", "bad-digest"}:

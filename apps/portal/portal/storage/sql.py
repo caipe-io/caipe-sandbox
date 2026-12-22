@@ -1229,6 +1229,7 @@ class SQLMetadataStore:
                 resource_usage=resource_usage,
                 operation=operation.model_dump(mode="json"),
                 **({"scheduled_update": None} if operation.kind == "delete"
+                   or operation.live_profile_update
                    or operation.parameters.get("method") in OPENSHELL_IMAGES else {}),
             )
             return self._record(connection, sandbox_id)
@@ -1272,6 +1273,8 @@ class SQLMetadataStore:
                     restored["manifest"] = self._with_saved_integrations(
                         connection, sandbox_id, expected_revision, restore_manifest
                     )
+                elif current.operation.live_profile_update:
+                    restored["profile_snapshot"] = current.operation.parameters["target_profile"]
                 self._revise(
                     connection,
                     sandbox_id,

@@ -168,3 +168,9 @@ def supervisor_resources(settings):
             "OpenShell supervisorResources requires positive CPU/memory requests and limits with requests <= limits"
         ) from None
     return resources
+
+
+def live_update(current, target, manifest):
+    from .profile_policy import describe
+
+    return describe(current, target, manifest)

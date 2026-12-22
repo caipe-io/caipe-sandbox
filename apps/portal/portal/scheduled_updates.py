@@ -106,10 +106,19 @@ def blocker(store, sandbox, changes):
     return None
 
 
+def in_progress(record):
+    operation = record.operation
+    return bool(operation and (
+        operation.parameters.get("method") == OPENSHELL_UPDATE
+        or operation.live_profile_update
+        or (operation.kind == "restart" and "live" in operation.parameters)
+    ))
+
+
 def review(store, sandbox, *, owner):
     """Only share safe summaries. Never send profile definitions or manifests to MCP."""
     record = sandbox.record
-    active = record.operation and record.operation.parameters.get("method") == OPENSHELL_UPDATE
+    active = in_progress(record)
     result = {
         "available": bool(not active and available(store, record)),
         "scheduled_update": status(store, record),
@@ -118,12 +127,14 @@ def review(store, sandbox, *, owner):
     }
     if not owner or active or not result["available"]:
         return result
-    changes, _ = store._profile_sync_plan(sandbox)
+    changes, _, _ = store._profile_sync_plan(sandbox)
     reason = blocker(store, sandbox, changes)
     image = changes.get("image_update")
     summary = []
     if image:
         summary.append("Container image update")
+    if changes.get("live_update"):
+        summary.append("Network access rules changed")
     if changes.get("defaults_changed"):
         summary.append("Default resources changed. Current allocation retained.")
     if changes.get("policy_changed"):
@@ -154,7 +165,7 @@ def review(store, sandbox, *, owner):
 def plan(store, sandbox, request):
     store.check_access(sandbox)
     record = sandbox.record
-    changes, _ = store._profile_sync_plan(sandbox)
+    changes, _, _ = store._profile_sync_plan(sandbox)
     reason = blocker(store, sandbox, changes)
     if reason:
         raise HTTPException(409, reason)

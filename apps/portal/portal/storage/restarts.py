@@ -82,7 +82,7 @@ class RestartRecords:
             ))
 
     def advance(self, record, lease, phase, *, error=None, retain=False,
-                snapshot=None, image=None, power=None, quota=None):
+                snapshot=None, image=None, power=None, quota=None, live=None):
         op = record.operation
         with self.store._transaction(write=True) as db:
             batch = self._lock(db, op.parameters["batch"])
@@ -122,6 +122,8 @@ class RestartRecords:
                     values["scheduled_update"] = {**schedule.model_dump(mode="json"), "review_required": True}
             else:
                 params = {"batch": batch["id"], "phase": phase, "action": target["action"]}
+                if live:
+                    params["live"] = live
                 if error:
                     params["_error"] = error
                 values["operation"] = {

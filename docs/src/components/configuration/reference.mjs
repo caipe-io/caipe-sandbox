@@ -908,6 +908,8 @@ function profileSync(path) {
     return "Changes to helper definitions appear in the comparison. Confirming sync adopts the updated helper for this sandbox.";
   if (path.includes(".exposedPorts."))
     return "Confirming sync adopts the profile’s new port policy. Deployment limits still apply. Owners manage individual exposures and sharing separately.";
+  if (path === "integrations.openShell.spec")
+    return "Network rules can update while running. The portal keeps unrelated edits and checks conflicts before applying changes. Publish image changes separately. A startup command change cannot be applied by restarting.";
   if (path === "integrations" || path.endsWith(".spec"))
     return "Sync evaluates the workload with the existing allocation and retained editable values. Changing provider or requiring a different native workload blocks adoption.";
   if (path === "id")

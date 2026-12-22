@@ -8,7 +8,6 @@ from mcp.types import CallToolResult, ToolAnnotations
 from pydantic import AwareDatetime
 
 from .. import scheduled_updates as updates
-from ..storage import OPENSHELL_UPDATE
 
 READ = "get_sandbox_update"
 WRITE = {"schedule_sandbox_update": updates.schedule, "cancel_sandbox_update": updates.cancel}
@@ -52,7 +51,7 @@ def register(service):
 
 
 def notice(store, record):
-    if record.operation and record.operation.parameters.get("method") == OPENSHELL_UPDATE:
+    if updates.in_progress(record):
         return None
     schedule = record.scheduled_update
     kind, priority = "update", "P4"

@@ -17,9 +17,12 @@ export function updateSummary(changes) {
   let other = 0;
   for (const path of fields) {
     if (path[0] === "integrations" && path.at(-1) === "image") image = true;
+    else if (changes.live_update === "openshell" && path[0] === "integrations"
+        && path[1] === "openShell" && path[3] === "policy") continue;
     else other++;
   }
   if (image) items.push("Container image update");
+  if (changes.live_update === "openshell") items.push("Network access rules changed");
   if (changes.defaults_changed) items.push("Default resources updated · Your current allocation stays the same");
   if (changes.policy_changed) items.push("Admin limits or editable fields changed");
   if (other) items.push(`${other} ${items.length ? "other " : ""}${other === 1 ? "field" : "fields"} changed`);
@@ -119,11 +122,11 @@ export function reviewUpdate(dialog, data, row, apply) {
   el("home").textContent = changes.workspace_home || "";
   if (image) {
     el("power").textContent = running
-      ? "Your sandbox will restart. Terminals disconnect, startup tasks can run twice and exposed apps may need a manual restart."
+      ? "Your sandbox will restart to use the new image. Terminals will disconnect. Startup tasks may run again, and you may need to restart your apps."
       : "Your sandbox will stay suspended after the update. Startup tasks may run briefly and repeat when you resume.";
   } else {
     el("power").textContent = running
-      ? "Your sandbox will remain running. No restart is required."
+      ? "Your sandbox will keep running. No restart is required."
       : "Your sandbox will remain suspended after the update.";
   }
   el("details").open = false;

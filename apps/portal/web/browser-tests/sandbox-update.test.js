@@ -30,6 +30,8 @@ test("the card and configuration review the same update before a single owner re
   assert.equal(await dialog.locator("details").getAttribute("open"),null);
   assert.match(await dialog.innerText(),/1 other field changed/);
   const summary = await dialog.innerText();
+  assert.match(summary, /Your sandbox will restart to use the new image/);
+  assert.match(summary, /Save your work in .*sandbox\/home/);
   await dialog.getByRole("button",{name:"Cancel"}).click();
   assert.equal(requests.length,0);
   assert.equal(await page.locator("dialog[open]").count(),0);
@@ -74,7 +76,7 @@ test("a running sandbox can schedule or apply compatible settings without restar
   await page.goto("https://portal.test/");
   for (const action of ["Schedule","Update now"]) {
     await page.getByRole("button",{name:"Update available",exact:true}).click();
-    await dialog.getByText(/Your sandbox will remain running/).waitFor();
+    await dialog.getByText(/Your sandbox will keep running/).waitFor();
     assert.doesNotMatch(await dialog.innerText(),/turn off|save your work|will restart/i);
     assert.ok(await button("Update now").isEnabled() && await button("Schedule").isEnabled());
     if (process.env.UPDATE_SCREENSHOTS && action === "Schedule")
@@ -330,4 +332,35 @@ test("status stays compact and reveals long or multiple messages across refreshe
   assert.ok(await boxes.nth(1).getByRole("button",{name:"Less"}).isVisible());
   await boxes.nth(1).getByRole("button",{name:"Less"}).click();
   await more.waitFor();
+});
+
+test("network updates explain that no restart is needed and distinguish unsupported startup changes", async t => {
+  const sandbox = {id:"native",portal_id:"canary",uid:"vm-uid",title:"Research workspace",owner:"alice",
+    namespace:"demo",state:"Running",allocation,can_manage:true,profile_update:true,helpers:[],integrations:[]};
+  const profile = endpoints => ({integrations:{openShell:{spec:{policy:{network_policies:{example:{endpoints}}}}}}});
+  const changes = {updated:true,live_update:"openshell",current:profile([]),
+    latest:profile([{host:"example.org",ports:[80,443]}])};
+  const data = {revision:7,uid:"vm-uid",requested_mode:"running",can_edit_profile:true,
+    schedule_limits:{max_hours_in_advance:48,max_delay_hours:48},profile_changes:changes};
+  const page = await portalPage(t,[sandbox],(route,path) => path.endsWith("/configuration")
+    ? route.fulfill({json:data}) : route.fulfill({json:{}}));
+  await page.goto("https://portal.test/");
+  const dialog = page.locator("#update-dialog");
+  const open = () => page.getByRole("button",{name:"Update available",exact:true}).click();
+  await open();
+  await dialog.getByText("Network access rules changed").waitFor();
+  assert.match(await dialog.innerText(), /No restart is required/);
+  assert.doesNotMatch(await dialog.innerText(), /other field|native workload/);
+  assert.ok(await dialog.getByRole("button",{name:"Update now"}).isEnabled());
+  if (process.env.UPDATE_SCREENSHOTS)
+    await dialog.screenshot({path:process.env.UPDATE_SCREENSHOTS + "/network-update.png"});
+  await dialog.getByRole("button",{name:"Cancel"}).click();
+  delete changes.live_update;
+  changes.latest.integrations.openShell.spec.command = ["new-command"];
+  changes.blocked = "This update changes your sandbox’s startup command. A restart alone won’t apply these changes. You can keep working here. Ask your administrator how to get the new settings.";
+  await open();
+  await dialog.getByText(/A restart alone/).waitFor();
+  assert.ok(await dialog.getByRole("button",{name:"Update now"}).isDisabled());
+  if (process.env.UPDATE_SCREENSHOTS)
+    await dialog.screenshot({path:process.env.UPDATE_SCREENSHOTS + "/startup-change.png"});
 });

@@ -129,7 +129,10 @@ workspace blocks the operation. A plain restart never deletes a sandbox or a cla
 For **Update & Restart**, the journal binds each approval to the reviewed
 profile revision, target image, original power state and workspace identity.
 At execution the controller checks the update again. Compatible settings use
-the existing profile sync planner. An OpenShell image change transfers the
+the existing profile sync planner. For OpenShell network changes the controller
+saves the reviewed policy and expected version in the pending operation. It
+checks activation before adopting the profile and starting a requested restart.
+An OpenShell image change transfers the
 reservation to the provider replacement operation in the same transaction.
 The journal retains the matching owner schedule ID and waits for the provider
 to finish before checking the new binding and the original workspace. There

@@ -92,6 +92,10 @@ class PendingOperation(BaseModel):
     parameters: dict[str, JsonValue] = Field(default_factory=dict)
 
     @property
+    def live_profile_update(self) -> bool:
+        return self.kind == "integration" and "target_profile" in self.parameters
+
+    @property
     def error(self) -> str | None:
         value = self.parameters.get("_error")
         return value if isinstance(value, str) else None
