@@ -682,7 +682,9 @@ def test_stale_suspended_condition_not_reported_complete():
     }
     assert view(cr)["state"] == "Suspending"
     cr["status"]["conditions"][0]["observedGeneration"] = 4
-    assert view(cr)["state"] == "Suspended"
+    row = view(cr)
+    assert row["state"] == "Suspended"
+    assert row["message"] == "Suspended. Disk retained."
 
 
 def test_user_can_create_multiple_independent_named_sandboxes(setup):

@@ -216,10 +216,9 @@ def test_native_lifecycle_uses_gateway_and_keeps_applied_snapshot():
     assert (
         store.status_view(as_sandbox(store, cr))["integrations"][0]["state"] == "active"
     )
-    assert (
-        store.mode(name, OWNER, "Suspended").reference["spec"]["operatingMode"]
-        == "Suspended"
-    )
+    suspended = store.mode(name, OWNER, "Suspended")
+    assert suspended.reference["spec"]["operatingMode"] == "Suspended"
+    assert store.status_view(suspended)["message"] == "Suspended. Disk retained."
     assert (
         store.mode(name, OWNER, "Running").reference["metadata"]["uid"]
         == cr["metadata"]["uid"]

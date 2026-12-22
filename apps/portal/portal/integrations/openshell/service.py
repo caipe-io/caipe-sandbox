@@ -13,7 +13,7 @@ from openshell._proto import sandbox_pb2 as spb
 from ...profile_layout import profile_spec
 from ...storage import NativeBinding
 from ..kubernetes import restart
-from ..kubernetes.inventory import Inventory, describe
+from ..kubernetes.inventory import SUSPENDED_MESSAGE, Inventory, describe
 from ..kubernetes.metadata import (
     binding as compute_binding,
 )
@@ -444,7 +444,7 @@ class Integration:
                 if active
                 else "Waiting for runtime policy"
                 if phase != "STOPPED"
-                else "Disk retained. Resume to reconnect your tools"
+                else SUSPENDED_MESSAGE
             )
             detail = (
                 f"Policy version {status.current_policy_version} admitted"
