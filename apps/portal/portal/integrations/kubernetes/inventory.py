@@ -21,6 +21,7 @@ from ...resources import allocation
 GROUP, VERSION, PLURAL = "agents.x-k8s.io", "v1beta1", "sandboxes"
 PREFIX = "sandbox.caipe.io/"
 APP = "agent-sandbox-portal"
+SUSPENDED_MESSAGE = "Suspended. Disk retained."
 LABEL = "app.kubernetes.io/name"
 
 
@@ -171,7 +172,7 @@ def describe(cr, provider, generic=False):
         state=state,
         message={
             "Suspending": "Stopping processes and preserving your files",
-            "Suspended": "Disk retained. Resume to reconnect your tools",
+            "Suspended": SUSPENDED_MESSAGE,
             "Deleting": "Deleting sandbox resources",
         }.get(state, ready.get("message", "Waiting for sandbox readiness")),
         requested_mode=mode,
