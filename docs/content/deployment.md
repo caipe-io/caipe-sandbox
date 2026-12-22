@@ -83,6 +83,31 @@ tool login or workload is healthy.
 | Terminal or helper fails              | Copy the diagnostic ID; check ingress WebSockets, portal logs, access/session validity and the selected backend's exec path.                                                       |
 | Configuration drift appears           | Review View/Edit configuration and the native resource identity. Only supported fields/backends can be synced; do not blindly adopt a replaced object.                             |
 
+## Upgrading OpenShell from 0.1.6 to 0.1.13
+
+The bundled OpenShell chart and images [moved to Quay](https://docs.nvidia.com/openshell/v0.1.13/upgrade/registry-move).
+Keep the `openShell` values key. Allow pulls from `quay.io/ai-openshell` before
+upgrading. If you override image repositories, tags or digests, update
+`openShell.gateway.image`, `openShell.supervisor.image` and
+`openShell.sandboxRuntime.image` together with the chart. Render the release
+first and check the gateway image and both image references in `gateway.toml`.
+
+1. Back up the portal database and gateway data. Check the release for database
+   migrations and plan a maintenance window. Gateway or portal restarts can
+   interrupt app traffic, terminals and MCP connections. Pause new creates and
+   wait for in-flight work to finish. Check for Sandbox resources annotated
+   `openshell.ai/sandbox-runtime-bootstrapping: "true"`. OpenShell can roll
+   back a stale create and remove storage owned by that failed sandbox.
+2. In staging, record the workload and supervisor Pod UIDs, workspace PVC UID
+   and bound volume for a running sandbox. Upgrade the portal and gateway
+   without deleting the release or its storage. Verify the identities are
+   unchanged, reconnect a terminal and check a previously exposed app.
+3. Running sandboxes can retain their previous supervisor. To pick up the new
+   supervisor, use **Restart** on a test sandbox first. Save work to the
+   persistent workspace and arrange for apps to start again. Verify the new
+   supervisor image, workspace contents and app links before scheduling other
+   restarts. A gateway upgrade alone does not update running supervisors.
+
 ## Logs and tracing
 
 The portal emits JSON logs to container output. Ship them through the platform's

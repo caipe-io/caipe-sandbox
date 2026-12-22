@@ -9,7 +9,7 @@ on:
       - "apps/portal/portal/integrations/preview_target.py"
       - "apps/portal/examples/exposed-ports.values.yaml"
       - "apps/portal/uv.lock"
-      - "charts/caipe-sandbox/charts/helm-chart-*.tgz"
+      - "charts/caipe-sandbox/charts/openshell-*.tgz"
       - "scripts/integrations/openshell/check-*.py"
       - "scripts/integrations/agent-sandbox/check-preview.py"
 permissions:
@@ -33,14 +33,38 @@ jobs:
         run: |
           kind create cluster --name preview-test --image kindest/node:v1.33.1 --wait 90s
           helm install runtime charts/agent-sandbox -n sandbox-system --create-namespace --wait --timeout 2m
-          helm install gateway charts/caipe-sandbox/charts/helm-chart-0.1.6.tgz -n preview-test --create-namespace --set fullnameOverride=gateway --set server.drivers.kubernetes.allowDriverConfig=true --set server.drivers.kubernetes.resourceAdmission.enabled=true --wait --timeout 3m
-      - name: Open two loopback applications through the mTLS gateway
+      - name: Verify both applications across a gateway upgrade without restarting their sandbox
         run: |
-          kubectl -n preview-test port-forward svc/gateway 18451:8080 &
-          trap 'kill "$!" 2>/dev/null || true' EXIT
-          cd apps/portal
-          uv sync --locked --no-install-project --no-build
-          PYTHONPATH=. uv run --locked --no-sync python ../../scripts/integrations/openshell/check-preview.py
+          set -euo pipefail
+          (cd apps/portal && uv sync --locked --no-install-project --no-build)
+          check_apps() (
+            kubectl -n preview-test port-forward svc/gateway 18451:8080 &
+            pid=$!
+            trap 'kill "$pid" 2>/dev/null || true' EXIT
+            cd apps/portal
+            PYTHONPATH=. uv run --locked --no-sync python ../../scripts/integrations/openshell/check-preview.py "$@"
+          )
+          workload_identity() {
+            kubectl -n preview-test get pods,pvc -o json | jq -ce '
+              [.items[] | select(.kind == "PersistentVolumeClaim" or .metadata.name == "default--preview-ports"
+                or (.metadata.name | startswith("os-supervisor-"))) |
+                [.metadata.name, .metadata.uid, .spec.volumeName, [.status.containerStatuses[]?.restartCount]]]
+              | sort | select(length == 4)'
+          }
+
+          opts=(-n preview-test --set fullnameOverride=gateway --wait --timeout 3m
+                --set server.drivers.kubernetes.allowDriverConfig=true
+                --set server.drivers.kubernetes.resourceAdmission.enabled=true)
+          helm pull oci://ghcr.io/nvidia/openshell/helm-chart --version 0.1.6 --destination "$RUNNER_TEMP"
+          previous="$RUNNER_TEMP/helm-chart-0.1.6.tgz"
+          echo "0533ecf84f777954aaf6113a0813fbc9781ed2a5e6574fb807cebe9a818a1bd4  $previous" | sha256sum --check
+          helm install gateway "$previous" --create-namespace "${opts[@]}"
+          check_apps
+          before=$(workload_identity)
+          helm upgrade gateway charts/caipe-sandbox/charts/openshell-0.1.13.tgz --reset-values "${opts[@]}"
+          check_apps --existing
+          after=$(workload_identity)
+          test "$before" = "$after"
       - name: Resize a PVC-backed OpenShell sandbox up and down
         working-directory: apps/portal
         run: |

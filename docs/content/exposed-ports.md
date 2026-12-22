@@ -276,7 +276,8 @@ For OpenShell, the portal uses its configured gateway client to open a
 the workspace and routes the stream through the supervisor. The portal checks
 gateway allocation identity, current workload UID and policy admission before
 releasing the socket. Operators must allow the portal principal to forward in
-managed workspaces. This path requires the v0.1.6 gateway protocol.
+managed workspaces. The bundled v0.1.13 gateway supports this path without
+requiring OpenShell service routing.
 
 For signed-in access the portal issues a 30-second, single-use launch ticket per visit.
 The preview host sets a Secure, HttpOnly, host-only session cookie. Its lifetime is
