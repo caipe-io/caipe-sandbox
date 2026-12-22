@@ -94,7 +94,10 @@ first and check the gateway image and both image references in `gateway.toml`.
 
 1. Back up the portal database and gateway data. Check the release for database
    migrations and plan a maintenance window. Gateway or portal restarts can
-   interrupt app traffic, terminals and MCP connections.
+   interrupt app traffic, terminals and MCP connections. Pause new creates and
+   wait for in-flight work to finish. Check for Sandbox resources annotated
+   `openshell.ai/sandbox-runtime-bootstrapping: "true"`. OpenShell can roll
+   back a stale create and remove storage owned by that failed sandbox.
 2. In staging, record the workload and supervisor Pod UIDs, workspace PVC UID
    and bound volume for a running sandbox. Upgrade the portal and gateway
    without deleting the release or its storage. Verify the identities are

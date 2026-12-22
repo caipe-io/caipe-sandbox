@@ -373,17 +373,6 @@ def proof(stub, core, custom):
     ]
     owner = start("500m", "384Mi", handoff, command=command)
     query = pb.GetSandboxRequest(workspace_scope=SELECTOR, name=name)
-    exec_python(
-        stub, name, "import pathlib,sys; pathlib.Path(sys.argv[1]).touch()", trigger
-    )
-    until(
-        "completed main process",
-        lambda: main_process_result(stub.GetSandbox(query, timeout=10).sandbox.status),
-    )
-    stopped = stub.StopSandbox(
-        pb.StopSandboxRequest(workspace_scope=SELECTOR, name=name), timeout=90
-    )
-    assert stopped.sandbox.status.phase == pb.SANDBOX_PHASE_COMPLETED
     cr = custom.get_namespaced_custom_object(
         "agents.x-k8s.io", "v1beta1", NAMESPACE, "sandboxes", owner["name"]
     )
@@ -395,7 +384,6 @@ def proof(stub, core, custom):
     try:
         verify_inactive_consumers(cr, consumers)
     except HTTPException as error:
-        # The gateway may retain a running Pod after the main process exits.
         assert error.status_code == 409 and len(pods) == 1
         pod = pods[0]
         assert pod.status.phase == "Running" and pod.metadata.name in error.detail
@@ -404,17 +392,23 @@ def proof(stub, core, custom):
         assert pvc.metadata.uid == pvc_uid and not pvc.metadata.owner_references
         assert pvc.metadata.annotations[HANDOFF] == handoff.marker
         print("Verified blocked handoff and original retained workspace", flush=True)
-        restart()
-        assert json.loads(exec_python(stub, name, probe, marker)) == expected
-        stub.StopSandbox(
-            pb.StopSandboxRequest(workspace_scope=SELECTOR, name=name), timeout=90
-        )
-        until(
-            "operator stop",
-            lambda: stub.GetSandbox(query, timeout=10).sandbox.status.phase
-            == pb.SANDBOX_PHASE_STOPPED,
-        )
-        until("operator stop to release workspace", lambda: not pods_using_claim())
+    else:
+        raise AssertionError("A running pod must block workspace handoff")
+
+    exec_python(
+        stub, name, "import pathlib,sys; pathlib.Path(sys.argv[1]).touch()", trigger
+    )
+    result = until(
+        "completed main process",
+        lambda: main_process_result(stub.GetSandbox(query, timeout=10).sandbox.status),
+    )
+    assert result[0] == "Completed", result
+    # Explicit Stop now moves a completed sandbox to STOPPED and releases its pod.
+    stop()
+    cr = custom.get_namespaced_custom_object(
+        "agents.x-k8s.io", "v1beta1", NAMESPACE, "sandboxes", owner["name"]
+    )
+    assert cr["metadata"]["uid"] == owner["uid"]
     handoff.transfer(core, custom, replacement_uid=owner["uid"])
     restart()
     assert json.loads(exec_python(stub, name, probe, marker)) == expected
