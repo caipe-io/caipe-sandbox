@@ -74,6 +74,7 @@
 .port-editor-url input { width: 100%; height: var(--button-height); font: 12px var(--mono); text-overflow: ellipsis; }
 .port-editor-url button { flex-shrink: 0; }
 .port-editor [data-link] { display: grid; gap: 5px; }
+.port-editor #port-link-hint strong { color: var(--accent); }
 .port-validation { min-height: 1.5em; font-size: 12px; }
 .port-editor :is(#port-link-error, #port-number-error) { padding: 0; border: 0; margin: 0; color: #a34108; font-size: 12px; }
 @media (prefers-color-scheme: dark) {

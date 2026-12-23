@@ -95,6 +95,7 @@ export function openPortEditor(state, exposure, searchPeople, save, draftAppUrl)
   const copy = link.querySelector("button");
   const feedback = link.querySelector("[role=status]");
   const hint = link.querySelector("#port-link-hint");
+  hint.setAttribute("aria-live", "polite");
   const error = link.querySelector("#port-link-error");
   let generated, draftRequest, draftKey, generation = 0, validationTimer;
   const choice = () => classes.find(item => item.name === (exposure?.ingress_class || route.value));
@@ -194,6 +195,9 @@ export function openPortEditor(state, exposure, searchPeople, save, draftAppUrl)
         if (!current()) return;
         generated = candidate;
         url.value = generated.url;
+        if (exposure?.url && generated.url !== exposure.url) {
+          hint.insertAdjacentHTML("afterbegin", "<strong>New link generated</strong> · ");
+        }
         copy.disabled = submit.disabled = false;
       } catch (failure) {
         if (current()) { draftRequest = null; url.placeholder = "Generate another link"; warn(failure.message); }
