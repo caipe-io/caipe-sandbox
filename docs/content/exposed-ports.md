@@ -71,7 +71,7 @@ deployment configuration for multiple replicas.
 Selecting **Anyone with the link** shows a URL that becomes active on **Save**.
 Switching back to **Only me** or **Specific people** retires the anonymous URL
 permanently. New requests to it return 404, including after the port is shared
-again. Existing streams recheck access every five seconds plus lookup time.
+again. Open streams must renew authorization within five seconds, including lookup time.
 Removing the port also retires its name. Rebooting the sandbox preserves its URL.
 Route readiness confirms registration. To verify the edge, open the exact HTTPS
 URL and check an HTTP response and a WebSocket upgrade from the intended network.
@@ -288,9 +288,27 @@ An **Anyone with the link** port serves the application without a sign-in cookie
 The proxy forwards an allowlist of HTTP headers and strips browser cookies,
 authorization headers and upstream Set-Cookie. Applications that require
 browser cookies or service workers are outside this version. HTTP bodies
-are limited to 8 MiB per request or response. A portal replica accepts
-up to 16 concurrent preview requests or connections. WebSockets and slow
-requests recheck access and workload binding during the connection. Reload the app after expiry or workload replacement.
+are limited to 8 MiB per request or response. Reject duplicate or combined
+Origin headers at the edge if it would otherwise discard ambiguous values.
+The portal rejects ambiguous headers before looking up an app.
+
+### App capacity and revocation
+
+Each replica shares one budget across shared and per-host routing. Set
+`settings.exposedPorts.maxConcurrentRequests` (default 16, range 2–128)
+and `maxConcurrentRequestsPerSandbox` (default 8, minimum 1, strictly below
+the replica limit). All ports and hostnames for a sandbox count together.
+The portal returns 429 when a sandbox is full or 503 when the replica or
+lookup budget is full. WebSockets are rejected before upgrade. Uploads,
+provider connects and cleanup occupy capacity until released. Several busy
+sandboxes can still saturate a replica. Measure load before raising limits.
+
+The portal checks access before buffering a request and again after opening
+the provider connection, before sending HTTP data or a WebSocket handshake.
+Active streams renew about every three seconds. A grant lasts at most five
+seconds from the start of its check and ends earlier on session expiry.
+A denied or stalled renewal stops forwarding. Data already sent cannot be
+recalled. Reload the app after expiry or workload replacement.
 
 **View/Edit configuration → Current sandbox configuration** shows the saved port
 requests under `integrations.exposedPorts.ports`. Each entry records its port,

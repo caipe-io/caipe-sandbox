@@ -172,6 +172,9 @@ settings:
       label: ""  # Display name for the default class; empty uses className.
       alternatives: []  # Optional owner-selectable Ingress classes.
     allowedPorts: []
+    # Per portal replica, across both app listeners and all ports.
+    maxConcurrentRequests: 16
+    maxConcurrentRequestsPerSandbox: 8
     sessionSeconds: 3600  # Upper bound for an authenticated preview browser session.
   # Up to three links in the top-right bar. Use [] to hide all links.
   headerLinks:

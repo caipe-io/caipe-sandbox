@@ -911,6 +911,20 @@
       "maxItems": 64
     },
     {
+      "path": "settings.exposedPorts.maxConcurrentRequests",
+      "type": "integer",
+      "default": 16,
+      "minimum": 2,
+      "maximum": 128
+    },
+    {
+      "path": "settings.exposedPorts.maxConcurrentRequestsPerSandbox",
+      "type": "integer",
+      "default": 8,
+      "minimum": 1,
+      "maximum": 127
+    },
+    {
       "path": "settings.exposedPorts.sessionSeconds",
       "type": "integer",
       "default": 3600,

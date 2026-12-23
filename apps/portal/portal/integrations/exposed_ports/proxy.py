@@ -4,6 +4,9 @@ import asyncio
 import http.client
 import re
 import socket
+import time
+from contextlib import ExitStack
+from functools import partial
 from uuid import uuid4
 from urllib.parse import parse_qs, urlencode
 
@@ -18,6 +21,7 @@ from websockets.exceptions import WebSocketException
 
 from ...storage import StorageError
 from ...telemetry import event
+from .capacity import Capacity
 from .access import COOKIE, LAUNCH_PATH, SignInRequired, destination
 
 HOST = re.compile(r"s-[a-f0-9]{32}-p[0-9]+\.")
@@ -37,8 +41,8 @@ RESPONSE_HEADERS = {
     "last-modified",
 }
 LIMIT = 8 * 1024 * 1024
-MAX_CONNECTIONS = 16
-RECHECK_SECONDS = 5
+RECHECK_SECONDS = 3
+GRANT_SECONDS = 5
 WS_LIMIT = 1024 * 1024
 ERRORS = (
     OSError,
@@ -146,25 +150,35 @@ async def relay_websocket(ws, sock, port, path):
             await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def close_unused_socket(task):
-    if not task.cancelled() and task.exception() is None:
-        task.result().close()
+def validate_headers(headers):
+    for name in ("origin", "content-length", "transfer-encoding"):
+        values = headers.getlist(name)
+        if len(values) > 1 or (values and re.search(r"[,\s]", values[0])):
+            raise HTTPException(400, "Ambiguous application headers")
+    if (
+        not headers.get("host")
+        or ("content-length" in headers and "transfer-encoding" in headers)
+        or ("content-length" in headers and not re.fullmatch(r"[0-9]+", headers["content-length"]))
+        or ("transfer-encoding" in headers and headers["transfer-encoding"].lower() != "chunked")
+    ):
+        raise HTTPException(400, "Invalid application headers")
 
 
 class PreviewHosts:
     def __init__(self, app, *, portal, access, app_port=None):
         self.app_port = app_port
         self.app, self.portal, self.access = app, portal, access
-        self.slots = asyncio.Semaphore(MAX_CONNECTIONS)
-        self.connecting = set()
+        self.capacity = Capacity(access.platform)
 
     async def __call__(self, scope, receive, send):
         if scope["type"] not in {"http", "websocket"}:
             return await self.app(scope, receive, send)
-        host = next(
-            (v.decode("latin1").lower() for k, v in scope["headers"] if k == b"host"),
-            "",
-        )
+        hosts = [v for k, v in scope["headers"] if k == b"host"]
+        if len(hosts) > 1 or (hosts and re.search(rb"[,\s]", hosts[0])):
+            if scope["type"] == "websocket":
+                return await send({"type": "websocket.close", "code": 1008})
+            return await PlainTextResponse("Invalid host", 400)(scope, receive, send)
+        host = hosts[0].decode("latin1").lower() if hosts else ""
         host = host.removesuffix(":443").rstrip(".")
         local_host, local_port = scope.get("server") or ("", 0)
         app_listener = self.app_port is not None and local_port == self.app_port
@@ -190,26 +204,22 @@ class PreviewHosts:
             domains.update(route.domain for route in self.access.platform.routes.values())
             if not any(host.endswith("." + suffix) for suffix in domains):
                 return await self.app(scope, receive, send)
-        with self.portal.state.drain.track():
-            return await self.proxy(scope, receive, send, host, app_listener)
+        with self.portal.state.drain.track(), ExitStack() as stack:
+            return await self.proxy(scope, receive, send, host, app_listener, stack)
 
-    async def proxy(self, scope, receive, send, host, app_listener):
+    async def proxy(self, scope, receive, send, host, app_listener, stack):
         ws = WebSocket(scope, receive, send) if scope["type"] == "websocket" else None
         request = ws if ws is not None else Request(scope, receive)
         route = None
         request_id = str(uuid4())
         try:
-            if sum(h == b"host" for h, _ in scope["headers"]) != 1:
-                raise HTTPException(404, "App unavailable")
+            validate_headers(request.headers)
             self.portal.state.drain.require_accepting()
-
-            if self.slots.locked():
-                raise HTTPException(503, "Preview capacity reached")
-            async with self.slots:
-                route = await asyncio.to_thread(
-                    self.access.route, host, self.portal.state.store, app_listener=app_listener
-                )
-                result = await self.serve(request, ws, host, route[0])
+            route = await self.capacity.resolve(
+                self.access.route, host, self.portal.state.store, app_listener=app_listener
+            )
+            run = stack.enter_context(self.capacity.admit(route[0]))
+            result = await self.serve(request, ws, host, route, app_listener, run)
         except HTTPException as exc:
             event(
                 "exposed_port_access",
@@ -222,6 +232,8 @@ class PreviewHosts:
                 protocol=scope["type"],
             )
             result = PlainTextResponse(exc.detail, status_code=exc.status_code)
+        except TimeoutError:
+            result = PlainTextResponse("Application timed out", status_code=504)
         except ERRORS:
             result = PlainTextResponse("Application unavailable", status_code=502)
         except WebSocketDisconnect:
@@ -232,7 +244,7 @@ class PreviewHosts:
         elif ws.client_state.name != "DISCONNECTED":
             await ws.close(code=1008 if result is not None else 1000)
 
-    async def serve(self, request, ws, host, sandbox_id):
+    async def serve(self, request, ws, host, route, app_listener, run):
         store = self.portal.state.store
         origin = request.headers.get("origin")
         if ws is None and request.url.path == LAUNCH_PATH:
@@ -242,9 +254,10 @@ class PreviewHosts:
             ticket = parse_qs(raw.decode("ascii", errors="replace")).get(
                 "ticket", [""]
             )[0]
-            session, path, max_age = await asyncio.to_thread(
-                self.access.redeem, store, ticket, host
-            )
+            async with asyncio.timeout(GRANT_SECONDS):
+                session, path, max_age = await run(
+                    self.capacity.policy, self.access.redeem, store, ticket, host
+                )
             result = RedirectResponse(
                 path,
                 303,
@@ -270,9 +283,12 @@ class PreviewHosts:
         ):
             raise HTTPException(405, "Unsupported preview request")
         token = request.cookies.get(COOKIE)
-        args = (store, token, host)
+        check = partial(
+            self.access.target, store, token, host, app_listener=app_listener, expected=route
+        )
         try:
-            target, port, revision = await asyncio.to_thread(self.access.target, *args)
+            async with asyncio.timeout(GRANT_SECONDS):
+                target, port, revision, expires = await run(self.capacity.policy, check)
         except SignInRequired:
             if (
                 ws is not None
@@ -281,9 +297,7 @@ class PreviewHosts:
                 or request.headers.get("sec-fetch-dest") != "document"
             ):
                 raise
-            sandbox, port_number = await asyncio.to_thread(
-                self.access.route, host, store
-            )
+            sandbox, port_number = route
             settings = store.settings
             url = f"{settings.origin.rstrip('/')}{settings.base_path}/preview/{sandbox.hex}/{port_number}"
             params = {"path": destination(target_path(request.scope))}
@@ -299,53 +313,53 @@ class PreviewHosts:
             await asyncio.wait_for(body(request, LIMIT), 10) if ws is None else None
         )
         path = target_path(request.scope)
-        # A Kubernetes upgrade may outlive its caller. Bound outstanding handshakes
-        # and close the returned socket if the browser has already gone away.
-        if len(self.connecting) >= MAX_CONNECTIONS:
-            raise HTTPException(503, "Preview forwarding is busy")
-        opening = asyncio.create_task(asyncio.to_thread(target.open_socket, port))
-        self.connecting.add(opening)
-        opening.add_done_callback(self.connecting.discard)
-        try:
-            sock = await asyncio.wait_for(asyncio.shield(opening), 10)
-        except (TimeoutError, asyncio.CancelledError):
-            opening.add_done_callback(close_unused_socket)
-            raise
+        async with asyncio.timeout(10):
+            sock = await run(
+                self.capacity.io, target.open_socket, port, cleanup=lambda late: late.close()
+            )
+
+        clock = asyncio.get_running_loop().time
+        deadline = clock() + (self.access.platform.sessionSeconds if ws is not None else 15)
+        if expires is not None:
+            deadline = min(deadline, clock() + expires - time.time())
+
+        async def renew(previous_deadline):
+            started = clock()
+            until = min(deadline, started + GRANT_SECONDS)
+            async with asyncio.timeout_at(min(previous_deadline, until)):
+                current, number, rev, _ = await run(self.capacity.policy, check)
+            if clock() >= min(previous_deadline, until):
+                raise HTTPException(504, "Application authorization expired")
+            if (current.identity, number, rev) != (target.identity, port, revision):
+                raise HTTPException(403, "Application binding changed")
+            return started, until
+
         task = None
         try:
+            # The upload and provider handshake can outlive the original grant.
+            checked, until = await renew(deadline)
             if ws is not None:
                 task = asyncio.create_task(relay_websocket(ws, sock, port, path))
             else:
                 headers = {
                     k: v for k, v in request.headers.items() if k in REQUEST_HEADERS
                 }
-                task = asyncio.create_task(
-                    asyncio.to_thread(
-                        request_app, sock, port, request.method, path, headers, payload
-                    )
-                )
-            deadline = asyncio.get_running_loop().time() + (
-                self.access.platform.sessionSeconds if ws is not None else 15
-            )
-            while asyncio.get_running_loop().time() < deadline:
-                done, _ = await asyncio.wait({task}, timeout=RECHECK_SECONDS)
+                task = asyncio.create_task(run(
+                    self.capacity.io, request_app, sock, port, request.method, path, headers, payload
+                ))
+            while True:
+                due = min(until, checked + RECHECK_SECONDS)
+                done, _ = await asyncio.wait({task}, timeout=max(0, due - clock()))
+                if clock() >= until:
+                    raise HTTPException(504, "Application authorization expired")
                 if done:
                     result = task.result()
                     if ws is None:
                         self.portal.state.activity.record(
-                            sandbox_id, "app", exposure=revision, error=500 <= result.status_code < 600
+                            route[0], "app", exposure=revision, error=500 <= result.status_code < 600
                         )
                     return result
-                current, current_port, current_revision = await asyncio.to_thread(
-                    self.access.target, *args
-                )
-                if (current.identity, current_port, current_revision) != (
-                    target.identity,
-                    port,
-                    revision,
-                ):
-                    raise HTTPException(403, "Preview workload changed")
-            raise HTTPException(504, "Preview connection expired")
+                checked, until = await renew(until)
         finally:
             try:
                 sock.shutdown(socket.SHUT_RDWR)

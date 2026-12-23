@@ -1210,6 +1210,24 @@ def test_ingress_example_policy_and_permissions(tmp_path):
     assert render(tmp_path, {"exposedPorts":{"enabled":True}}).returncode != 0
 
 
+def test_app_limits_require_headroom_for_other_sandboxes(tmp_path):
+    limits = {"maxConcurrentRequests": 12, "maxConcurrentRequestsPerSandbox": 4}
+    settings = {"exposedPorts": limits}
+    valid = render(tmp_path, settings)
+    assert valid.returncode == 0, valid.stderr
+    portal = next(
+        o for o in yaml.safe_load_all(valid.stdout)
+        if o and o["kind"] == "Deployment" and o["metadata"]["name"] == "portal"
+    )
+    env = portal["spec"]["template"]["spec"]["containers"][0]["env"]
+    actual = json.loads(next(v["value"] for v in env if v["name"].endswith("EXPOSED_PORTS")))
+    assert all(actual[key] == value for key, value in limits.items())
+    limits["maxConcurrentRequestsPerSandbox"] = 12
+    assert "must be below" in render(tmp_path, settings).stderr
+    with pytest.raises(ValidationError, match="must be below"):
+        Platform.model_validate(limits)
+
+
 def test_shared_apps_chart_has_one_dedicated_service_without_ingress_permissions(tmp_path):
     result = render(tmp_path, {"exposedPorts": {"enabled": True, "sharedRouting": {"domain": "apps.example.test"}}})
     assert result.returncode == 0, result.stderr

@@ -232,8 +232,10 @@ class Access:
             max(0, int(claims["exp"] - time.time())),
         )
 
-    def target(self, store, token, host):
-        sandbox_id, port = self.route(host, store)
+    def target(self, store, token, host, *, app_listener=None, expected=None):
+        sandbox_id, port = self.route(host, store, app_listener=app_listener)
+        if expected is not None and (sandbox_id, port) != expected:
+            raise HTTPException(403, "Application route changed")
         try:
             claims = self.claims(token, host, "session", store)
             sandbox, entry = self.resolve(
@@ -245,7 +247,7 @@ class Access:
         target = store._backend(sandbox.record).preview_target(sandbox)
         if claims and claims["workload"] != target.identity:
             raise SignInRequired()
-        return target, port, entry["revision"]
+        return target, port, entry["revision"], claims["exp"] if claims else None
 
     def route(self, host, store=None, *, app_listener=None):
         label, _, domain = host.partition(".")

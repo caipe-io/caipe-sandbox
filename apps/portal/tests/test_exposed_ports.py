@@ -51,6 +51,8 @@ def setup(monkeypatch, request):
     platform = (
         MULTI_CLASS if getattr(request, "param", None) == "classes" else PLATFORM.copy()
     )
+    if getattr(request, "param", None) == "single-slot":
+        platform["maxConcurrentRequestsPerSandbox"] = 1
     if getattr(request, "param", None) == "unrestricted":
         del offered["integrations"]["exposedPorts"]
         platform["allowedPorts"] = []
@@ -545,12 +547,12 @@ def test_policy_defers_absent_route_and_wakes_it_on_restore(
     api.create_namespaced_ingress.assert_called_once()
 
 
+@pytest.mark.parametrize("setup", ["single-slot"], indirect=True)
 def test_agent_upgrade_timeout_releases_capacity_for_next_request(setup, monkeypatch):
     import asyncio
 
     from fastapi import FastAPI, WebSocket
     from kubernetes import client
-    from portal.integrations.exposed_ports import proxy
     from test_caipe_transport import running
 
     browser, store, _, _, sandbox = setup
@@ -597,7 +599,6 @@ def test_agent_upgrade_timeout_releases_capacity_for_next_request(setup, monkeyp
             core, "api_client", SimpleNamespace(configuration=config), raising=False
         )
         monkeypatch.setattr(preview, "OPEN_TIMEOUT", 0.3)
-        monkeypatch.setattr(proxy, "MAX_CONNECTIONS", 1)
         try:
             assert browser.get(url).status_code == 502
             result = browser.get(url)
@@ -1108,8 +1109,8 @@ def test_proxy_bounds_concurrent_hostname_lookups(setup, monkeypatch):
 
     lookup = Mock(side_effect=hold_first_lookup)
     monkeypatch.setattr(store.metadata, "lookup_app_route", lookup)
-    monkeypatch.setattr(proxy, "MAX_CONNECTIONS", 1)
     app = proxy.PreviewHosts(browser.app, portal=browser.app, access=Access(store.settings), app_port=8001)
+    app.capacity.limit = 1
     host = "app-" + "a" * 26 + ".apps.example.test"
 
     async def exercise():
@@ -1181,6 +1182,13 @@ def test_shared_hostname_retirement_across_replicas(setup, monkeypatch):
         assert active()["ready"] and active()["url"] == draft["url"]
         assert get(first).text == "ok"
         assert get("127.0.0.1:8001", "/readyz").status_code == 200
+        # Embedded serving shares portal drain even when the app is healthy.
+        reader.app.state.drain.begin(3)
+        try:
+            assert get(first).status_code == 503
+            assert get("127.0.0.1:8001", "/readyz").status_code == 503
+        finally:
+            reader.app.state.drain.reset()
         assert get(urlsplit(CAIPE.origin).hostname, API + "/profiles").status_code == 404
         assert reader.get(draft["url"]).status_code == 404  # Control-plane socket.
         assert edit(writer, path, 8080, action="share", sharing={"mode": "private"}).is_success
@@ -1408,3 +1416,54 @@ def test_rename_keeps_route_and_audience_and_rejects_stale_or_taken_names(setup,
     assert current()["desired"]["sharing"] == audience
     assert edit(writer, path, 8080, action="edit", custom_name="another").is_success
     assert edit(writer, path, 3000, action="edit", custom_name="my-app").status_code == 409
+
+
+@pytest.mark.parametrize("setup", ["shared"], indirect=True)
+@pytest.mark.parametrize("stage", ["upload", "connect"])
+def test_other_replica_retires_link_before_first_app_byte(setup, stage, monkeypatch):
+    import asyncio
+    from urllib.parse import urlsplit
+
+    import httpx
+    from portal.sandboxes import Store
+
+    writer, store, _, _, sandbox = setup
+    path = f"{API}/sandboxes/{sandbox.name}/integrations/exposedPorts"
+    assert edit(writer, path, 8080, ingress_class="@shared", sharing={"mode": "link"}).is_success
+    old = writer.get(path, headers=headers()).json()["exposures"][0]["url"]
+    catalog = store._backend(sandbox.record).catalog
+    settings = replace(store.settings, database_url=str(store.metadata.engine.url))
+    peer = Store(settings, custom=catalog.custom, core=catalog.core, namespaces=catalog.namespaces)
+    client, guest = socket.socketpair()
+
+    def retire():
+        assert edit(writer, path, 8080, action="share", sharing={"mode": "private"}).is_success
+        assert edit(writer, path, 8080, action="share", sharing={"mode": "link"}).is_success
+        assert writer.get(path, headers=headers()).json()["exposures"][0]["url"] != old
+
+    def connect(*_):
+        if stage == "connect":
+            retire()
+        return client
+
+    async def upload():
+        yield b"start"
+        if stage == "upload":
+            await asyncio.to_thread(retire)
+        yield b"finish"
+
+    async def exercise(reader):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=reader)) as browser:
+            result = await browser.post(
+                "http://127.0.0.1:8001/",
+                headers={"host": urlsplit(old).hostname, "origin": old.rstrip("/")},
+                content=upload(),
+            )
+            assert result.status_code == 404
+
+    monkeypatch.setattr(preview, "connect", connect)
+    with guest, client, TestClient(create_app(settings, peer, Omnigent(), app_port=8001)) as reader:
+        asyncio.run(exercise(reader.app))
+        assert client.fileno() == -1
+        guest.settimeout(1)
+        assert guest.recv(1) == b""
