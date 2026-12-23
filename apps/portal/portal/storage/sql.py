@@ -192,13 +192,7 @@ class SQLMetadataStore:
                 )
             ).scalar_one()
 
-    def _operation_revision(
-        self, connection, sandbox_id, expected_revision, lease, operation_id
-    ):
-        if lease is None:
-            return expected_revision
-        if lease.name != f"sandbox/{sandbox_id}" or operation_id is None:
-            raise Conflict("Operation claim does not match this sandbox")
+    def _check_lease(self, connection, lease):
         now = self._database_time(connection)
         query = (
             sa.select(leases.c.token)
@@ -213,6 +207,15 @@ class SQLMetadataStore:
             raise Conflict(
                 "Operation ownership expired; refresh and confirm its outcome"
             )
+
+    def _operation_revision(
+        self, connection, sandbox_id, expected_revision, lease, operation_id
+    ):
+        if lease is None:
+            return expected_revision
+        if lease.name != f"sandbox/{sandbox_id}" or operation_id is None:
+            raise Conflict("Operation claim does not match this sandbox")
+        self._check_lease(connection, lease)
         connection.execute(
             sa.select(sandboxes.c.id)
             .where(sandboxes.c.id == str(sandbox_id))
@@ -377,7 +380,7 @@ class SQLMetadataStore:
                 raise StorageError("Saved sandbox metadata is invalid") from None
         return records
 
-    def exposed_port_entries(self, sandbox_id, slot=None):
+    def exposed_port_entries(self, sandbox_id, slot=None, *, include_service=False):
         columns = attachments.c
         ports = sandboxes.c.manifest["integrations"]["exposedPorts"]["ports"]
         if slot is None:
@@ -402,6 +405,8 @@ class SQLMetadataStore:
             )
             .order_by(columns.slot)
         )
+        if include_service:
+            query = query.add_columns(columns.app_service)
         if slot is not None:
             query = query.where(columns.slot == str(slot))
         with self._transaction() as connection:
@@ -449,6 +454,48 @@ class SQLMetadataStore:
             return connection.execute(
                 query.order_by(columns.sandbox_id, columns.slot).limit(limit)
             ).all()
+
+    def app_service_slots(self, provider, prepare, *, after=None, limit=100):
+        a, s = attachments.c, sandboxes.c
+        # Shared routes have no Ingress work. Retired slots still need native cleanup.
+        wanted = a.app_service.is_not(None)
+        if prepare:
+            wanted = sa.or_(wanted, sa.and_(
+                s.deleted_at.is_(None), s.requested_mode == "running",
+                sa.or_(a.next_check.is_(None), a.deferred_by_policy.is_(True)),
+            ))
+        query = (
+            sa.select(a.sandbox_id, a.slot)
+            .join_from(attachments, sandboxes, s.id == a.sandbox_id)
+            .where(a.integration == "exposedPorts", s.provider == provider, wanted)
+        )
+        if after is not None:
+            query = query.where(sa.tuple_(a.sandbox_id, a.slot) > tuple(after))
+        with self._transaction() as connection:
+            return connection.execute(query.order_by(a.sandbox_id, a.slot).limit(limit)).all()
+
+    def save_app_service(self, record, entry, lease, receipt):
+        slot = entry["slot"]
+        if lease.name != f"app-service/{record.id}/{slot}":
+            raise Conflict("Incorrect app service claim")
+        with self._transaction(write=True) as connection:
+            self._check_lease(connection, lease)
+            revision = connection.execute(
+                sa.select(sandboxes.c.revision)
+                .where(sandboxes.c.id == str(record.id))
+                .with_for_update()
+            ).scalar_one_or_none()
+            if revision != record.revision:
+                raise Conflict("Sandbox changed while preparing app service")
+            a = attachments.c
+            changed = connection.execute(
+                attachments.update().where(
+                    a.sandbox_id == str(record.id), a.integration == "exposedPorts",
+                    a.slot == slot, a.revision == entry["revision"],
+                ).values(app_service=receipt)
+            )
+            if changed.rowcount != 1:
+                raise Conflict("Exposure changed while preparing app service")
 
     def app_hostname_claimed(self, hostname):
         # Pending and retired names also occupy the unique hostname.

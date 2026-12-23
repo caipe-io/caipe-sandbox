@@ -102,6 +102,7 @@ class CustomNames(BaseModel):
 class Platform(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     enabled: bool = False
+    openShellServiceDomain: str = Field(default="", max_length=210, pattern=rf"^$|{DNS_NAME}")
     maxConcurrentRequests: int = Field(default=16, ge=2, le=128)
     maxConcurrentRequestsPerSandbox: int = Field(default=8, ge=1, le=127)
     sessionSeconds: int = Field(default=3600, ge=60, le=86400)
@@ -113,6 +114,8 @@ class Platform(BaseModel):
 
     @model_validator(mode="after")
     def configured(self):
+        if self.openShellServiceDomain and not self.enabled:
+            raise ValueError("OpenShell service preparation requires exposedPorts.enabled")
         if self.maxConcurrentRequestsPerSandbox >= self.maxConcurrentRequests:
             raise ValueError("maxConcurrentRequestsPerSandbox must be below maxConcurrentRequests")
         ingress_requested = any(
@@ -137,6 +140,11 @@ class Platform(BaseModel):
         ]
         if len(set(names)) != len(names):
             raise ValueError("Each offered Ingress class must have a unique className")
+        if self.openShellServiceDomain and any(
+            self.openShellServiceDomain == route.domain
+            for route in (*self.routes.values(), self.sharedRouting)
+        ):
+            raise ValueError("Use a separate private domain for OpenShell services")
         return self
 
     @cached_property
@@ -179,11 +187,12 @@ class Platform(BaseModel):
     def validate_origin(self, origin):
         host = urlsplit(origin).hostname or ""
         if any(
-            host == choice.domain
-            or host.endswith("." + choice.domain)
-            or choice.domain.endswith("." + host)
-            for choice in (*self.routes.values(), self.sharedRouting)
-            if choice.domain
+            host == domain or host.endswith("." + domain) or domain.endswith("." + host)
+            for domain in (
+                *(route.domain for route in self.routes.values()),
+                self.sharedRouting.domain, self.openShellServiceDomain,
+            )
+            if domain
         ):
             raise ValueError("Use a preview DNS zone separate from the portal")
 

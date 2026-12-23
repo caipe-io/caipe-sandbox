@@ -158,6 +158,58 @@ restriction until all listeners are gone. Treat a runtime downgrade as a
 separate recovery procedure. OpenShell does not support mixing discovery
 protocols or rolling back to lease-based discovery.
 
+### Prepare private OpenShell app services
+
+Service preparation is optional. Complete the private listener steps above on
+a disposable installation first. Keep gateway service routing **off**. A public
+path to the supervisor or native service could bypass portal sharing controls.
+For an external gateway verify those settings yourself before enabling this.
+The portal keeps serving the original URLs through the existing gateway tunnel.
+
+Run the normal database upgrade to `0018_app_service`. It adds a nullable JSON
+column to `object_attachments` on SQLite and PostgreSQL. No backfill or manifest
+edit is needed. Apply this setting alongside your existing exposed port routes
+and the listener overlay, after verifying the supervisor versions.
+
+```yaml
+settings:
+  exposedPorts:
+    enabled: true
+    openShellServiceDomain: services.example.test
+```
+
+The domain must match the private HTTPS listener base URL. Use the hashed
+hostname format and a base URL without an explicit port. Both shared routes
+and per-host Ingresses are eligible. Agent Sandbox is unaffected.
+
+The portal reserves a private name and request ID per exposure and workload.
+It checks the admitted instance, Pod, native identity and disk binding, then
+reads back the service ID, revision, hostname and loopback port. A declaration
+does **not** prove the supervisor installed it. Discovery must separately
+match the installation version before direct traffic can be enabled. Keep
+the discovery credential out of the portal.
+
+To inspect progress without reading app traffic or credentials, run
+
+```sql
+SELECT sandbox_id, slot, revision, app_service
+FROM object_attachments
+WHERE integration = 'exposedPorts' AND app_service IS NOT NULL;
+```
+
+Only `declared` with a matching attachment revision represents a checked
+declaration. `pending` is an unfinished create, `unverified` needs a fresh check
+and `retiring` is awaiting cleanup. A replaced service ID or changed disk
+requires investigation. Check `app_service_sync_failed` for the sandbox and
+port. Never reuse an internal name or delete a mismatched native service.
+
+To verify, expose two ports on a disposable OpenShell sandbox. Confirm two
+different names, remove one and check the other still opens. After restart,
+verify a fresh internal name, the original public URL and the original disk.
+To stop preparation, set `openShellServiceDomain` to an empty string, keeping
+the gateway and management credentials available until cleanup completes.
+Verify no receipts or native test services remain before removing the listener.
+
 ## Logs and tracing
 
 The portal emits JSON logs to container output. Ship them through the platform's

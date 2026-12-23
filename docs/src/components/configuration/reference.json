@@ -911,6 +911,12 @@
       "maxItems": 64
     },
     {
+      "path": "settings.exposedPorts.openShellServiceDomain",
+      "type": "string",
+      "default": "",
+      "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+    },
+    {
       "path": "settings.exposedPorts.maxConcurrentRequests",
       "type": "integer",
       "default": 16,
