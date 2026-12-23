@@ -1,0 +1,4 @@
+{{- $ports := .Values.settings.exposedPorts }}
+{{- if ge (int $ports.maxConcurrentRequestsPerSandbox) (int $ports.maxConcurrentRequests) }}
+{{- fail "settings.exposedPorts.maxConcurrentRequestsPerSandbox must be below maxConcurrentRequests" }}
+{{- end }}

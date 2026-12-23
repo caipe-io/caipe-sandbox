@@ -494,6 +494,8 @@
                 }
               }
             },
+            "maxConcurrentRequests": {"type": "integer", "minimum": 2, "maximum": 128},
+            "maxConcurrentRequestsPerSandbox": {"type": "integer", "minimum": 1, "maximum": 127},
             "sessionSeconds": {"type": "integer", "minimum": 60, "maximum": 86400},
             "allowedPorts": {"$ref": "#/definitions/PreviewPorts"}
           }

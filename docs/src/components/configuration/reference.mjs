@@ -399,6 +399,8 @@ const notes = {
   "integrations.exposedPorts.enabled": "Use admin.exposedPorts.enabled in Helm values. The portal model also recognizes this path, but the legacy Helm block accepts only allowedPorts.",
   "integrations.exposedPorts.allowedPorts": "Legacy input for admin.exposedPorts.allowedPorts. A nonempty platform allowlist also limits the available ports.",
   "settings.exposedPorts.enabled": "Enable HTTPS previews for supported providers. Profiles can disable or narrow access. Each port starts private and the owner chooses who can use it.",
+  "settings.exposedPorts.maxConcurrentRequests": "Maximum concurrent HTTP requests and WebSockets per portal replica across both app listeners (default 16). The portal returns 503 when full.",
+  "settings.exposedPorts.maxConcurrentRequestsPerSandbox": "Maximum concurrent requests and WebSockets for one sandbox across all its ports and hostnames on each replica (default 8). Keep this below maxConcurrentRequests to leave room for other sandboxes. The portal returns 429 when the sandbox reaches its limit.",
   "settings.exposedPorts.sessionSeconds": "Maximum authenticated browser session lifetime in seconds (60–86400, default 3600). The portal authorization can expire sooner. Sharing settings persist independently.",
   "settings.exposedPorts.domain": "Dedicated preview DNS zone. Each exposed port has its own hostname under this zone.",
   "settings.exposedPorts.ingress.label": "Optional display name for the default class in the port panel. An empty label displays its Kubernetes class name.",

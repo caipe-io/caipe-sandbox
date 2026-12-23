@@ -1,0 +1,12 @@
+[
+  {"headers": [["origin", "https://app.example.test"], ["origin", "https://other.example.test"]], "status": 400},
+  {"headers": [["origin", "https://other.example.test"], ["origin", "https://app.example.test"]], "status": 400},
+  {"headers": [["origin", "https://app.example.test"], ["origin", "https://app.example.test"]], "status": 400},
+  {"headers": [["origin", "https://app.example.test, https://other.example.test"]], "status": 400},
+  {"headers": [["origin", "https://app.example.test https://other.example.test"]], "status": 400},
+  {"headers": [["host", "another.example.test"]], "status": 400},
+  {"headers": [["content-length", "0"], ["content-length", "1"]], "status": 400},
+  {"headers": [["content-length", "0"], ["transfer-encoding", "chunked"]], "status": 400},
+  {"headers": [["origin", "https://other.example.test"]], "status": 403},
+  {"headers": [["origin", "https://app.example.test"]], "status": 200}
+]
