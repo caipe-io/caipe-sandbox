@@ -1,0 +1,21 @@
+# Optional overlay for a configured, dedicated OpenShell installation.
+# Provision listener TLS and restrict network access before applying this file.
+# The portal continues serving apps through ForwardTcp.
+openShell:
+  server:
+    tls:
+      enableMtls: true
+      # Trust the controller client CA AND the separate discovery client CA.
+      clientCaSecretName: openshell-client-ca-bundle
+  gatewayConfig:
+    openshell.gateway:
+      enable_gateway_service_routing: false
+      service_hostname_format: hashed
+    openshell.gateway.mtls_auth:
+      discovery_enabled: true
+    openshell.supervisor.app_listener:
+      enabled: true
+      port: 9443
+      base_url: https://services.example.test
+    openshell.drivers.kubernetes.sandbox_runtime.app_listener:
+      tls_secret_name: openshell-app-tls

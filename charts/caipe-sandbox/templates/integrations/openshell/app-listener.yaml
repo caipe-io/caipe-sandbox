@@ -1,0 +1,23 @@
+{{- if .Values.openShell.enabled }}
+{{- $chart := .Subcharts.openShell }}
+{{- $listener := include "openshell.appListenerConfig" $chart | fromYaml }}
+{{- if and $listener.enabled (not (include "openshell.supervisorEnabled" $chart)) }}
+{{- /* Dedicated supervisors are created by the driver outside Helm. */}}
+{{- $deployment := include "openshell.appListenerDeployment" $chart | fromYaml }}
+{{- if not (regexMatch "^https://[a-zA-Z0-9.-]+(:[0-9]+)?/?$" (default "" $listener.base_url)) }}
+{{- fail "OpenShell dedicated app listener requires an HTTPS base_url" }}
+{{- end }}
+{{- $port := 8443 }}
+{{- if hasKey $listener "port" }}
+{{- $port = int $listener.port }}
+{{- end }}
+{{- $kube := include "openshell.effectiveKubernetesConfig" $chart | fromYaml }}
+{{- if or (lt $port 1024) (gt $port 65535) (eq $port 5501) (eq $port (int $kube.sandbox_runtime.boundary_port)) }}
+{{- fail "OpenShell dedicated app listener port must be in 1024..65535 and distinct from runtime and health ports" }}
+{{- end }}
+{{- $_ := required "OpenShell dedicated app listener requires tls_secret_name" $deployment.tls_secret_name }}
+{{- if not (include "openshell.gatewayClientCaEnabled" $chart) }}
+{{- fail "OpenShell dedicated app listener requires gateway mTLS with a client CA" }}
+{{- end }}
+{{- end }}
+{{- end }}

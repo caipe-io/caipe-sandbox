@@ -61,7 +61,7 @@ jobs:
           helm install gateway "$previous" --create-namespace "${opts[@]}"
           check_apps
           before=$(workload_identity)
-          helm upgrade gateway charts/caipe-sandbox/charts/openshell-0.1.13.tgz --reset-values "${opts[@]}"
+          helm upgrade gateway charts/caipe-sandbox/charts/openshell-0.1.14.tgz --reset-values "${opts[@]}"
           check_apps --existing
           after=$(workload_identity)
           test "$before" = "$after"

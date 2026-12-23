@@ -83,7 +83,7 @@ tool login or workload is healthy.
 | Terminal or helper fails              | Copy the diagnostic ID; check ingress WebSockets, portal logs, access/session validity and the selected backend's exec path.                                                       |
 | Configuration drift appears           | Review View/Edit configuration and the native resource identity. Only supported fields/backends can be synced; do not blindly adopt a replaced object.                             |
 
-## Upgrading OpenShell from 0.1.6 to 0.1.13
+## Upgrading OpenShell to 0.1.14
 
 The bundled OpenShell chart and images [moved to Quay](https://docs.nvidia.com/openshell/v0.1.13/upgrade/registry-move).
 Keep the `openShell` values key. Allow pulls from `quay.io/ai-openshell` before
@@ -107,6 +107,56 @@ first and check the gateway image and both image references in `gateway.toml`.
    persistent workspace and arrange for apps to start again. Verify the new
    supervisor image, workspace contents and app links before scheduling other
    restarts. A gateway upgrade alone does not update running supervisors.
+
+### Optional dedicated supervisor application listener
+
+The [listener and route discovery](https://github.com/ai-openshell/openshell/blob/v0.1.14/docs/how-it-works/gateways/configuration.mdx#L2757-L2875)
+are experimental and disabled by default. Existing exposed ports still use the
+embedded portal and gateway forwarding. No changes to profiles, public DNS,
+Ingresses or app URLs are required. The listener alone creates no CAIPE
+service registrations or independent app proxy.
+
+For a **disposable installation** with dedicated supervisors, layer
+`apps/portal/examples/openshell-app-listener.values.yaml` on your bundled
+OpenShell values. For an external gateway apply the corresponding native
+settings in the gateway release. Replace the example names before use.
+
+1. Restrict supervisor ingress to trusted clients on the selected app port
+   (9443 in the example). Preserve the required management traffic. Check
+   all selecting policies for broader grants and verify isolation on the CNI.
+   Keep the listener private. Use a port distinct from runtime and health.
+2. Provision the named TLS Secret in **each supervisor namespace**, including
+   future ones. Use a certificate covering `*.services.example.test` for the
+   example base URL. Arrange trusted CA distribution to the intended client.
+   Use a separate gateway client CA bundle that preserves the portal's trust.
+   Keep the [discovery certificate](https://github.com/ai-openshell/openshell/blob/v0.1.14/docs/how-it-works/gateways/configuration.mdx#L3056-L3086)
+   with the route reader only. Its `OU=discovery` authorizes snapshot and watch
+   calls across all workspaces. Filters do not isolate tenants. Do not mount
+   the portal's management credentials on the reader.
+3. Render the chart and inspect `gateway.toml` for the HTTPS base URL,
+   driver TLS Secret, mTLS discovery and disabled gateway service routing.
+   Upgrade the gateway and driver together. Ensure new supervisors have
+   matching image pins and listener configuration before using discovery.
+   Enable hashed service hostnames only after the supervisor upgrade. Keep
+   the overlay off during a mixed-version rollout.
+4. Save a marker file in the persistent workspace of a disposable sandbox
+   created on the old version. Use **Restart** and compare the old and new
+   supervisor Pod UIDs and running image digests. The portal calls OpenShell
+   Stop and Start. The [dedicated driver](https://github.com/ai-openshell/openshell/blob/v0.1.14/crates/openshell-driver-kubernetes/src/driver.rs#L5009-L5140)
+   creates a new supervisor for the next runtime generation. Restarting just
+   the gateway or a container leaves old Pod settings in place.
+5. Check the original PVC UID, volume and marker, then terminal, policy and
+   both exposed HTTP and WebSocket apps. Test listener registration with a
+   disposable native service and a discovery reader. Old or suspended
+   workloads need verification on their next start. Stop the rollout on any
+   mismatch. Never delete a sandbox or its claim to force this transition.
+
+To back out the listener, keep embedded serving and remove the test service,
+then restore the prior listener and CA configuration on the compatible runtime.
+Check supervisor replacement and workspace identity again. Keep the network
+restriction until all listeners are gone. Treat a runtime downgrade as a
+separate recovery procedure. OpenShell does not support mixing discovery
+protocols or rolling back to lease-based discovery.
 
 ## Logs and tracing
 

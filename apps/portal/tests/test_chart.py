@@ -1279,3 +1279,58 @@ def test_scheduled_update_windows_are_independent(tmp_path):
         assert values["PORTAL_SCHEDULED_UPDATES_MAX_HOURS_IN_ADVANCE"] == hours[0]
         assert values["PORTAL_SCHEDULED_UPDATES_MAX_DELAY_HOURS"] == hours[1]
     assert render(tmp_path, {"scheduledUpdates": {"maxDelayHours": 0}}).returncode
+
+
+def test_dedicated_app_listener_is_opt_in(tmp_path):
+    import tomllib
+
+    native = {
+        "enabled": True,
+        "agentSandbox": {"preflight": {"enabled": False}},
+        "server": {"credentialStorage": {"existingSecret": "gateway-key"}},
+    }
+    example = Path(__file__).parents[1] / "examples/openshell-app-listener.values.yaml"
+
+    def configuration(extra_file=None):
+        result = render(tmp_path, {}, extra_file=extra_file, openShell=native)
+        assert result.returncode == 0, result.stderr
+        resources = [o for o in yaml.safe_load_all(result.stdout) if o]
+        config = next(
+            o["data"]["gateway.toml"] for o in resources
+            if o["kind"] == "ConfigMap" and "gateway.toml" in o["data"]
+        )
+        return tomllib.loads(config)["openshell"], resources
+
+    default, original = configuration()
+    assert not default.get("supervisor", {}).get("app_listener", {}).get("enabled")
+    assert not default["gateway"].get("mtls_auth", {}).get("discovery_enabled")
+    enabled, prepared = configuration(example)
+    assert enabled["supervisor"]["app_listener"] == {
+        "enabled": True, "port": 9443, "base_url": "https://services.example.test",
+    }
+    gateway = enabled["gateway"]
+    assert gateway["mtls_auth"]["discovery_enabled"] is True
+    assert gateway["enable_gateway_service_routing"] is False
+    assert gateway["service_hostname_format"] == "hashed"
+    runtime = enabled["drivers"]["kubernetes"]["sandbox_runtime"]
+    assert runtime["app_listener"]["tls_secret_name"] == "openshell-app-tls"
+    for kind in ("Service", "Ingress", "Deployment"):
+        assert [o for o in prepared if o["kind"] == kind] == [
+            o for o in original if o["kind"] == kind
+        ]
+
+    overlay = yaml.safe_load(example.read_text())["openShell"]
+    native.update(gatewayConfig=overlay["gatewayConfig"])
+    native["server"].update(tls={"enableMtls": False})
+    assert "requires gateway mTLS" in render(tmp_path, {}, openShell=native).stderr
+    native["server"].update(tls=overlay["server"]["tls"])
+    config = native["gatewayConfig"]
+    listener = config["openshell.supervisor.app_listener"]
+    for port in (0, 443, 5500, 5501, 65536):
+        listener["port"] = port
+        assert "app listener port" in render(tmp_path, {}, openShell=native).stderr
+    del listener["port"]
+    del config["openshell.drivers.kubernetes.sandbox_runtime.app_listener"]
+    assert "requires tls_secret_name" in render(tmp_path, {}, openShell=native).stderr
+    config["openshell.supervisor.app_listener"]["base_url"] = "http://example.test"
+    assert "requires an HTTPS base_url" in render(tmp_path, {}, openShell=native).stderr

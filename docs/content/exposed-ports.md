@@ -276,7 +276,7 @@ For OpenShell, the portal uses its configured gateway client to open a
 the workspace and routes the stream through the supervisor. The portal checks
 gateway allocation identity, current workload UID and policy admission before
 releasing the socket. Operators must allow the portal principal to forward in
-managed workspaces. The bundled v0.1.13 gateway supports this path without
+managed workspaces. The bundled v0.1.14 gateway supports this path without
 requiring OpenShell service routing.
 
 For signed-in access the portal issues a 30-second, single-use launch ticket per visit.
