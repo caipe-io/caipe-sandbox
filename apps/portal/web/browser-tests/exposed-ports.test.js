@@ -250,27 +250,34 @@ test("ports start private and the people badge follows only the port whose acces
   t.after(() => browser.close());
   const page = await browser.newPage();
   const exposures = [3000, 8080].map(port => ({
-    port, revision: String(port), ready:true, status:"Ingress configured",
-    url:`https://p${port}.preview.example.net/`, sharing: {mode:"private", people:[]},
+    port, revision: String(port), ready:true, status:"App route configured", ingress_class:"@shared",
+    url:`https://p${port}.apps.example.net/`, sharing: {mode:"private", people:[]},
   }));
   await page.exposeFunction("readPanel", () => ({
     uid:"vm", revision:1, editable:true, can_edit:true, available:[], exposures,
+    ingress_classes:[{name:"@shared",label:"Public apps",shared:true,domain:"apps.example.net"}],
   }));
   await page.exposeFunction("saveAccess", edit => {
     assert.equal(edit.configuration.action, "share");
     const row = exposures.find(item => item.port === edit.configuration.port);
     assert.equal(row.revision, edit.native_revision);
     row.sharing = edit.configuration.sharing;
+    if (row.sharing.mode === "link") {
+      assert.equal(edit.configuration.draft, "draft-link");
+      row.url = "https://fresh.apps.example.net/";
+    }
   });
   await page.setContent(dialogs);
   await page.addStyleTag({content:styles});
   await page.addScriptTag({content:bundle.outputFiles[0].text});
   await page.evaluate(() => window.panel.openPanel(document.querySelector("dialog"), {
     read:window.readPanel, apply:window.saveAccess,
+    draftAppUrl:async () => ({url:"https://fresh.apps.example.net/", token:"draft-link"}),
   }, {state:"Running"}));
   await checkButtonSizes(page.locator("#integration-dialog"));
   const sharing = page.getByRole("button", {name:"Edit port 8080"});
   const accessLine = page.getByRole("listitem").filter({has:sharing}).locator(".port-destination small");
+  const notice = page.locator("#sharing-dialog").getByText("New link generated", {exact:true});
   assert.equal(await accessLine.innerText(), "Sharing with: Only me");
   await sharing.click();
   const audience = page.getByLabel("Sharing with");
@@ -279,12 +286,21 @@ test("ports start private and the people badge follows only the port whose acces
   await checkButtonSizes(page.locator("#sharing-dialog"));
   // Dismissing a draft leaves the active port and the panel intact.
   await audience.selectOption("link");
+  await notice.waitFor();
+  assert.equal(await page.getByLabel("Link preview").inputValue(), "https://fresh.apps.example.net/");
+  assert.ok(await page.getByText(/Saving permanently retires the current link/).isVisible());
+  await audience.selectOption("private");
+  assert.equal(await notice.count(), 0);
+  assert.equal(await page.getByLabel("Link preview").inputValue(), exposures[1].url);
+  await audience.selectOption("link");
+  await notice.waitFor();
   await page.getByRole("button", {name:"Close port editor"}).click();
   await page.locator("#sharing-dialog").waitFor({state:"detached"});
   assert.equal(exposures[1].sharing.mode, "private");
   assert.equal(await sharing.evaluate(button => button === document.activeElement), true);
   await sharing.click();
   await audience.selectOption("people");
+  assert.equal(await notice.count(), 0);
   await page.getByLabel("Recipient email").fill("reviewer@example.net");
   await page.getByRole("button",{name:"Save"}).click();
   await page.getByRole("status").filter({hasText:"Access updated"}).waitFor();
@@ -300,9 +316,11 @@ test("ports start private and the people badge follows only the port whose acces
   await sharing.click();
   await audience.selectOption("link");
   assert.equal(await page.getByText(/without signing in/).isVisible(), true);
+  await notice.waitFor();
   await page.getByRole("button",{name:"Save"}).click();
   await page.getByText("Anyone with the link",{exact:true}).filter({visible:true}).first().waitFor();
   assert.deepEqual(exposures[1].sharing,{mode:"link",people:[]});
+  assert.equal(await page.locator("#integration-dialog").getByText("New link generated").count(), 0);
 });
 
 test("namespace sharing uses the common dialog and preserves per-person roles and scope", async t => {
