@@ -4,12 +4,12 @@ dependencies:
   version: 1.0.5-3
 - name: openshell
   repository: oci://quay.io/ai-openshell/charts
-  version: 0.1.13
+  version: 0.1.14
 - name: omnigent
   repository: file://../omnigent
   version: 0.3.0
 - name: kata-deploy
   repository: oci://ghcr.io/kata-containers/kata-deploy-charts
   version: 4.2.0
-digest: sha256:c09d0b0afee3cf7966a959bdd7d6926783c89d47a280b858404b1aacd2686b69
-generated: "2026-12-22T00:38:35.426064Z"
+digest: sha256:f211b7982deb9b1c7cb140ca6c40c4323e36b28657d8a43186f6a187025ca3a8
+generated: "2026-12-23T13:58:23.436649Z"
