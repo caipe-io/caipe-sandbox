@@ -164,7 +164,16 @@ Service preparation is optional. Complete the private listener steps above on
 a disposable installation first. Keep gateway service routing **off**. A public
 path to the supervisor or native service could bypass portal sharing controls.
 For an external gateway verify those settings yourself before enabling this.
-The portal keeps serving the original URLs through the existing gateway tunnel.
+The portal continues to use the original URLs and existing gateway tunnel.
+
+**Plan for a brief interruption on the affected sandbox.** Adding or removing
+a private service changes the OpenShell configuration revision. Until the
+supervisor accepts the new revision, the portal can reject new connections
+to any port on that sandbox, even if the sandbox shows as running. Restarting
+a sandbox with multiple ports can require several rounds of reconciliation.
+The controller retries automatically. Check that the revisions converge and
+that a second port accepts new connections before expanding the rollout.
+Keep the admission checks enabled.
 
 Run the normal database upgrade to `0018_app_service`. It adds a nullable JSON
 column to `object_attachments` on SQLite and PostgreSQL. No backfill or manifest
