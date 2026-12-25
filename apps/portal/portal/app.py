@@ -231,6 +231,17 @@ def create_app(settings=None, store=None, upstream=None, workspace=None, *, app_
                     )
                 )
 
+            # Keep gateway delays independent of per-host Ingress maintenance.
+            if settings.openshell_endpoint:
+                tasks.append(
+                    asyncio.create_task(
+                        preview_reconciliation.maintain(
+                            app.state.store, reconciliation_stop,
+                            preview_reconciliation.reconcile_services,
+                        )
+                    )
+                )
+
             if settings.reconcile_interval_seconds:
 
                 async def reconcile_resources():

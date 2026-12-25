@@ -3,6 +3,8 @@
 import asyncio
 import logging
 
+from fastapi import HTTPException
+
 from ...coordination import claim
 from ...storage import StorageError
 from . import kubernetes_ingress, profile
@@ -78,10 +80,86 @@ def reconcile(store, stopping):
         after = ids[-1]
 
 
-async def maintain(store, stop):
+def service_allowed(store, record):
+    try:
+        sandbox = store.check_access(store.get(str(record.id), record.owner))
+    except HTTPException as error:
+        if error.status_code == 403:
+            return False
+        raise
+    if sandbox.state != "Running" or sandbox.record.revision != record.revision:
+        raise HTTPException(409, "OpenShell workload is not ready")
+    return True
+
+
+def sync_service(store, platform, sandbox_id, slot):
+    from ..openshell import app_services
+
+    db = store.metadata
+    slot = str(slot)
+    with claim(db, f"app-service/{sandbox_id}/{slot}", required=False) as owner:
+        if not owner:
+            return
+        record = db.get_sandbox(sandbox_id)
+        entry = db.exposed_port_entries(sandbox_id, slot, include_service=True).get(slot)
+        if not record or record.provider != "openShell" or not entry:
+            return
+        receipt = entry["app_service"]
+        route = platform.selected(entry)
+        enabled = (
+            platform.openShellServiceDomain
+            and entry["desired"]["enabled"]
+            and not record.deleted_at and record.binding
+            and record.requested_mode == "running"
+            and (not record.operation or record.restart_queued)
+            and route and profile.hostname(record, route, slot, entry)
+            and int(slot) in platform.ports(profile.options(record))
+        )
+        if not (enabled or receipt):
+            return
+
+        def save(value):
+            db.save_app_service(record, entry, owner.lease, value)
+            entry["app_service"] = value
+
+        try:
+            if enabled:
+                enabled = service_allowed(store, record)
+            app_services.reconcile(
+                store._backend(record), record, entry,
+                platform.openShellServiceDomain if enabled else "", save, owner.check,
+            )
+        except (HTTPException, *RETRYABLE_ERRORS):
+            if receipt and receipt["state"] == "declared" and entry["app_service"] is receipt:
+                save({**receipt, "state": "unverified"})
+            raise
+
+
+def reconcile_services(store, stopping):
+    platform = profile.policy(store)
+    after = None
+    while not stopping():
+        ids = store.metadata.app_service_slots(
+            "openShell", bool(platform.openShellServiceDomain), after=after
+        )
+        if not ids:
+            return
+        for sandbox_id, slot in ids:
+            if stopping():
+                return
+            try:
+                sync_service(store, platform, sandbox_id, slot)
+            except (HTTPException, *RETRYABLE_ERRORS):
+                logging.getLogger(__name__).warning(
+                    "app_service_sync_failed sandbox=%s port=%s", sandbox_id, slot
+                )
+        after = ids[-1]
+
+
+async def maintain(store, stop, worker=reconcile):
     while not stop.is_set():
         try:
-            work = asyncio.create_task(asyncio.to_thread(reconcile, store, stop.is_set))
+            work = asyncio.create_task(asyncio.to_thread(worker, store, stop.is_set))
             try:
                 await asyncio.shield(work)
             except asyncio.CancelledError:

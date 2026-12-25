@@ -11,14 +11,17 @@ from ..preview_target import PreviewTarget
 from .client import failure
 
 
-def target(backend, sandbox):
-    cr = sandbox.reference
+def admitted_workload(backend, cr):
     pod = backend.workload(cr)
     if pod.spec.host_network or pod.metadata.deletion_timestamp:
         raise HTTPException(409, "OpenShell workload is unavailable")
     pod_uid = pod.metadata.uid
-    native = backend.ready(cr, pod_uid)
+    return pod_uid, backend.ready(cr, pod_uid)
 
+
+def target(backend, sandbox):
+    cr = sandbox.reference
+    pod_uid, native = admitted_workload(backend, cr)
     instance = native.status.configuration_admission.instance_id
 
     def connect(port):

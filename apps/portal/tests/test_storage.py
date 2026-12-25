@@ -1480,3 +1480,57 @@ def test_restart_reservations_are_atomic_across_clients(store, database):
         assert not store.restarts.recent(active=True)
     finally:
         other.close()
+
+
+def test_app_service_receipt_is_private_and_fenced_by_port_revision_and_lease(store):
+    record = create(store, provider="openShell")
+    key = record.id
+    store.save_exposed_port(key, 8080, "none", {"enabled": True, "route": "shared"},
+                            record.revision, new_hostname="app.example.test")
+    record = store.get_sandbox(key)
+    assert store.app_service_slots("openShell", False) == []
+    assert store.app_service_slots("openShell", True) == [(str(key), "8080")]
+    assert store.app_service_slots("agentSandbox", True) == []
+    lease = store.acquire_lease(f"app-service/{key}/8080", seconds=60)
+    entry = store.exposed_port_entries(key, 8080, include_service=True)["8080"]
+    receipt = {"revision": entry["revision"], "name": "private"}
+    store.save_app_service(record, entry, lease, receipt)
+    assert store.get_sandbox(key) == record
+    assert "app_service" not in store.exposed_port_entries(key, 8080)["8080"]
+    store.release_lease(lease)
+    with pytest.raises(Conflict):
+        store.save_app_service(record, entry, lease, None)
+    lease = store.acquire_lease(f"app-service/{key}/8080", seconds=60)
+    store.save_exposed_port(key, 8080, entry["revision"], {"enabled": False}, record.revision)
+    current = store.get_sandbox(key)
+    for saved in (record, current):
+        with pytest.raises(Conflict):
+            store.save_app_service(saved, entry, lease, receipt)
+    assert store.app_service_slots("openShell", False) == [(str(key), "8080")]
+    retired = store.exposed_port_entries(key, 8080, include_service=True)["8080"]
+    assert retired["app_service"]["revision"] != retired["revision"]
+    store.save_app_service(current, retired, lease, None)
+    assert store.app_service_slots("openShell", False) == []
+    store.release_lease(lease)
+
+
+def test_app_service_upgrade_keeps_live_hostname_and_attachment(database):
+    from alembic import command
+
+    store = SQLMetadataStore(database)
+    try:
+        with store.engine.begin() as connection:
+            command.upgrade(store._migration_config(connection), "0017_restart_batches")
+        before = create(store, provider="openShell")
+        host = "app-retained.example.test"
+        store.save_exposed_port(before.id, 8080, "none", {"enabled": True, "route": "shared"},
+                                before.revision, new_hostname=host)
+        saved = store.get_sandbox(before.id)
+        entries = store.exposed_port_entries(before.id)
+        store.migrate()
+        assert store.get_sandbox(before.id) == saved
+        assert store.exposed_port_entries(before.id) == entries
+        assert store.lookup_app_route(host) == (before.id, 8080)
+        assert store.exposed_port_entries(before.id, 8080, include_service=True)["8080"]["app_service"] is None
+    finally:
+        store.close()

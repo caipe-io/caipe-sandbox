@@ -86,6 +86,7 @@ attachments = sa.Table(
     sa.Column("reconcile_ingress", sa.Boolean, nullable=False, server_default=sa.true()),
     sa.Column("ownership", sa.String(36), nullable=False),
     sa.Column("object_uid", sa.String(128)),
+    sa.Column("app_service", sa.JSON(none_as_null=True)),
     sa.Column("launch_hash", sa.String(64)),
     sa.Column("next_check", sa.DateTime(timezone=True)),
 )

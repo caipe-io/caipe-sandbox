@@ -1334,3 +1334,27 @@ def test_dedicated_app_listener_is_opt_in(tmp_path):
     assert "requires tls_secret_name" in render(tmp_path, {}, openShell=native).stderr
     config["openshell.supervisor.app_listener"]["base_url"] = "http://example.test"
     assert "requires an HTTPS base_url" in render(tmp_path, {}, openShell=native).stderr
+
+
+def test_openshell_preparation_requires_private_matching_listener(tmp_path):
+    example = Path(__file__).parents[1] / "examples/openshell-app-listener.values.yaml"
+    native = yaml.safe_load(example.read_text())["openShell"]
+    native.update(enabled=True, agentSandbox={"preflight": {"enabled": False}})
+    native["server"]["credentialStorage"] = {"existingSecret": "gateway-key"}
+    ports = {
+        "enabled": True,
+        "sharedRouting": {"domain": "apps.example.test"},
+        "openShellServiceDomain": "services.example.test",
+    }
+
+    def check():
+        return render(tmp_path, {"exposedPorts": ports}, openShell=native)
+
+    result = check()
+    assert result.returncode == 0, result.stderr
+    assert "openShellServiceDomain" in result.stdout
+    ports["openShellServiceDomain"] = "wrong.example.test"
+    assert "matching HTTPS" in check().stderr
+    ports["openShellServiceDomain"] = "services.example.test"
+    native["gatewayConfig"]["openshell.gateway"]["enable_gateway_service_routing"] = True
+    assert "disabled gateway service routing" in check().stderr

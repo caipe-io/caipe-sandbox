@@ -2,3 +2,19 @@
 {{- if ge (int $ports.maxConcurrentRequestsPerSandbox) (int $ports.maxConcurrentRequests) }}
 {{- fail "settings.exposedPorts.maxConcurrentRequestsPerSandbox must be below maxConcurrentRequests" }}
 {{- end }}
+{{- with $ports.openShellServiceDomain }}
+{{- if not $ports.enabled }}
+{{- fail "OpenShell service preparation requires exposedPorts.enabled" }}
+{{- end }}
+{{- if $.Values.openShell.enabled }}
+{{- $config := $.Values.openShell.gatewayConfig | default dict }}
+{{- $gateway := index $config "openshell.gateway" | default dict }}
+{{- $listener := index $config "openshell.supervisor.app_listener" | default dict }}
+{{- if or (not $listener.enabled) (ne (trimSuffix "/" (default "" $listener.base_url)) (printf "https://%s" .)) }}
+{{- fail "openShellServiceDomain requires a matching HTTPS supervisor app listener" }}
+{{- end }}
+{{- if or (ne $gateway.enable_gateway_service_routing false) (ne $gateway.service_hostname_format "hashed") }}
+{{- fail "OpenShell service preparation requires hashed hostnames and disabled gateway service routing" }}
+{{- end }}
+{{- end }}
+{{- end }}
